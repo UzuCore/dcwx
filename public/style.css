@@ -286,3 +286,19 @@ html[data-ui="public"] footer{text-align:left;padding-block:4px 24px}
  html[data-ui="public"] .shell main{padding:14px}
 }
 @media(max-width:360px){html[data-ui="public"] .shell main{padding:12px}}
+/* Public discovery panels: independent of the administrator console. */
+html[data-ui="public"] .home-feed{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:14px;margin:0 0 12px}
+html[data-ui="public"] .home-feed-panel{min-width:0;border:1px solid var(--cb-line);border-radius:6px;background:var(--cb-card);overflow:hidden}
+html[data-ui="public"] .feed-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 15px;background:var(--cb-raised);border-bottom:1px solid var(--cb-line)}
+html[data-ui="public"] .feed-heading h2{margin:0;font-size:15px;font-weight:700}
+html[data-ui="public"] .feed-heading span{white-space:nowrap}
+html[data-ui="public"] .feed-rows{list-style:none;padding:0 13px;margin:0}
+html[data-ui="public"] .feed-rows li{min-width:0;display:grid;grid-template-columns:minmax(0,80px) minmax(0,1fr) auto;gap:9px;align-items:center;padding:11px 1px;border-bottom:1px solid var(--cb-line);font-size:13px}
+html[data-ui="public"] .feed-rows li:last-child{border-bottom:0}
+html[data-ui="public"] .feed-board{min-width:0;color:var(--cb-muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-ui="public"] .feed-title{color:var(--cb-text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
+html[data-ui="public"] .feed-title:hover{color:var(--cb-cyan)}
+html[data-ui="public"] .feed-meta{font-size:11px;color:var(--cb-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+html[data-ui="public"] .home-feed-panel>.empty{margin:0;padding:16px}
+html[data-ui="public"] .feed-note{margin:0 0 24px}
+@media(max-width:480px){html[data-ui="public"] .feed-rows li{grid-template-columns:minmax(0,1fr) auto;gap:3px 9px}html[data-ui="public"] .feed-board{grid-column:1/-1}html[data-ui="public"] .feed-title{grid-column:1}html[data-ui="public"] .feed-meta{grid-column:2}}
