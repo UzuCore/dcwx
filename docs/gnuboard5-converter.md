@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (7차)
+# 그누보드5 전용 오프라인 컨버터 (8차)
 
 ## 범위
 
@@ -232,6 +232,43 @@ pnpm stage:legacy-private --snapshot=D:/private/target.sql --content=D:/private/
 오프라인 함수 bindReviewedMember/revokeReviewedMember는 관리자가 실제 신원을 별도로 검증한 기존 활성 이메일 인증 회원과 원본 일반 회원의 일대일 대응을 기록/철회합니다. 검토 증거의 SHA-256은 검토 결과의 기록이지 신원 인증 자체가 아닙니다. 원본 관리자·탈퇴·차단 등 수동 검토 대상은 이 일반 회원 대응으로 연결하지 않습니다. 자동 가입, 이메일/비밀번호/역할/포인트 승계, 로그인 권한 부여 없음. 실제 승격 전에 계정과 검토 증거를 다시 확인해야 합니다. 공개 승격 및 기존 관리자 대응은 별도 구현이 필요합니다.
 
 백업 검증기는 검토 배치 수량, 본문 해시, 게시판 비공개 상태, 부모 댓글 및 첨부 관계를 검사합니다. 이 단계의 생성 완료는 공개 이관 완료가 아닙니다. 대상 게시판 ID는 사용한 로컬 백업에 따라 달라지며 실 운영 ID로 가정해서는 안 됩니다. 실제 운영 이관은 아직 지원하지 않으며 누락 이미지/외부 이미지/권한 및 재인증/원본 HTML 렌더링 검토와 안전한 승격·파일 적용 작업이 필요합니다.
+
+### 13. 회원 대응 승인과 일반 서비스 테이블 적용 검증
+
+0033은 기존 0032 검토본의 보존된 회원을 실제 활성 계정과 명시적으로 연결하는 기능을 추가합니다. 일반 회원은 활성 이메일 인증 일반 회원으로만, 원본 10등급 관리자 중 유일한 검토 사유가 source_privileged인 계정은 기존 활성 관리자로만 연결합니다. 관리자 연결은 기존 관리자 권한을 부여하거나 변경하지 않습니다. 원본 탈퇴/차단/기타 검토 사유는 보류합니다. 계정 아이디·이메일·비밀번호 해시·권한·활성 및 인증 상태·가입시간 변경 시 대응은 자동 철회되며 감사 기록의 actor는 영향을 받은 계정입니다. 증거 해시는 실제 신원 인증을 대신하지 않습니다.
+
+```powershell
+pnpm reconcile:legacy upgrade --review=D:/private/old-review.sqlite --review-sha=REVIEWED_FILE_SHA256 --output=D:/private/new-review.sqlite --confirm=stage-private
+```
+
+upgrade는 정확한 0032 스키마만 0033 새 파일로 복제·검증합니다. 기존 검토본은 변경하지 않습니다. 운영 SQL이나 R2에 접근하지 않습니다. 입력 파일들은 신뢰할 수 있는 정적 로컬 파일이어야 하며 Windows에서는 비공개 상위 폴더 ACL을 별도로 설정합니다.
+
+실제 신원 확인을 별도로 수행한 운영자가 아래 형식의 승인 파일을 준비합니다. 값은 예시이며 실제 증거와 대상 ID를 확인하기 전에는 연결하지 않습니다.
+
+```json
+{
+  "format": "cloudboard-reviewed-identities-v1",
+  "source": "g5-old-site",
+  "review_digest": "REVIEWED_BATCH_SHA256",
+  "operations": [
+    {"action":"link","source_id":"old_member","user_id":2,"kind":"member","evidence_sha256":"REVIEWED_EVIDENCE_SHA256"}
+  ]
+}
+```
+
+```powershell
+pnpm reconcile:legacy identity --review=D:/private/new-review.sqlite --review-sha=REVIEWED_FILE_SHA256 --mapping=D:/private/approved-identities.json --mapping-sha=REVIEWED_MAPPING_SHA256 --actor=1
+```
+
+기본은 복제본 검토만 수행합니다. 실제 새 검토 SQLite를 생성하려면 `--output=D:/private/linked-review.sqlite --confirm=stage-private`를 추가합니다. action=revoke는 기존 대응과 정확히 일치하는 증거/ID를 요구합니다. 최대 5000개 명시 작업을 원자적으로 수행하고 중복, 잘못된 대응, 증거 불일치는 배치 전체를 거부합니다. 기존 인증 정보와 사용자 행은 변경되지 않습니다.
+
+```powershell
+pnpm reconcile:legacy materialize --review=D:/private/linked-review.sqlite --review-sha=REVIEWED_FILE_SHA256 --source=g5-old-site --batch-sha=REVIEWED_BATCH_SHA256 --offset=540 --actor=1
+```
+
+엄격한 기존 G5 컨버터를 재사용하여 원문을 검증합니다. 검토본의 미리보기 HTML을 그대로 게시하지 않고, 시간대 및 원본 관계를 확인하고 비밀/제한 자료·첨부/인라인 이미지·미지원 HTML·다단계 댓글·추가 필드를 포함한 스레드 전체를 보류합니다. 남은 완전한 스레드도 모든 작성자에 대한 검토 연결이 있어야 합니다. `--snapshot=D:/private/original-target.sql` 추가 시 실제 대상 백업에서 동일한 관리자 및 작성자 계정인지 확인하며 기존 일반 글/댓글 이관 엔진을 메모리에서 실행합니다. 운영 DB에서 사용자 이름/이메일만으로 연결하지 않습니다. 비밀번호 해시 비교는 로컬 메모리에서만 수행되며 출력하지 않습니다.
+
+새 대상 파일이 필요하면 `--output=D:/private/service-review.sqlite --confirm=stage-private-complete`를 사용합니다. 전체 선택 자료가 지원되지 않으면 거부합니다. 명시적으로 부분 검증을 원하는 경우에만 stage-private-subset을 사용합니다. 원본 대상 백업은 비공개 검토 게시판 생성 이전의 정확한 대상 계정이 있는 신뢰 백업이어야 하며 최신 스키마가 필요합니다. 검토본과 다른 계정 상태의 백업은 거부합니다. 새 출력에는 일반 posts/comments와 별도 legacy_review_service_stages 검토 및 대응 증거 집계 해시가 기록되며, 비활성 등급10/빈 비공개 그룹을 유지합니다. 공개·일반 작성·이동·본문 수정·삭제 및 대응표 삭제를 보호 규칙으로 차단합니다. 공개 해제 기능은 제공하지 않습니다. 부분 출력은 원본 전체 이관본이 아니므로 운영 DB를 교체하지 마세요. 누락·제한 자료 및 파일 적용, 최종 공개 승인은 후속 작업입니다.
 
 ### 검증 및 남은 범위
 

@@ -56,10 +56,12 @@ export function normalizeImport(raw,mapping,now=Math.floor(Date.now()/1000)){
  const normalized={source:raw.source,boards:boardRows,posts:postRows,comments:commentRows,authors:authorRows};
  return {...normalized,digest:createHash('sha256').update(JSON.stringify(normalized)).digest('hex')};
 }
-export function checkCurrentSchema(db){
+export function checkCurrentSchema(db,through=null){
  const ref=new DatabaseSync(':memory:');
  try{
-  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())ref.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  const migrations=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort();
+  check(through===null||migrations.includes(through),'unknown_schema_version');
+  for(const f of migrations.filter(f=>through===null||f<=through))ref.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
   const sql="SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY type,name";
   const expected=ref.prepare(sql).all(),actual=db.prepare(sql).all();
   const normalize=s=>s.trim().replace(/\r\n/g,'\n').replace(/;$/,'');
@@ -73,11 +75,37 @@ const counts=(db,table)=>Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).g
 const scalar=(db,sql,...args)=>Object.values(db.prepare(sql).get(...args)||{})[0];
 const countNames=['users','boards','board_groups','posts','comments','point_ledger','notifications','attachments','sessions','audit_log'];
 const stateCounts=db=>Object.fromEntries(countNames.map(t=>[t,counts(db,t)]));
-export function applyImport(db,plan,actor){
- check(id(actor)&&!!db.prepare("SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin'").get(actor),'active_admin_required');
+// Only the offline reviewed-stage path may supply a source review DB. Every
+// author (including a historical administrator) must have an exact, current
+// identity link. Neither a matching username nor a caller-supplied role suffices.
+export function reviewedAuthorRoles(db,reviewDb,plan,actor){
+ checkCurrentSchema(db);checkCurrentSchema(reviewDb);verifyDatabase(reviewDb);
+ const batch=reviewDb.prepare('SELECT digest,board_count,post_count,comment_count FROM legacy_review_batches WHERE source=?').get(plan.source);
+ check(!!batch,'review_batch_required');
+ const account="SELECT id,username,email,password_hash,role,active,withdrawn_at,email_verified_at,created_at FROM users WHERE id=?";
+ const a=db.prepare(account),b=reviewDb.prepare(account);
+ const sameAccount=(id)=>{const left=a.get(id),right=b.get(id);return left&&right&&JSON.stringify(left)===JSON.stringify(right)&&left.active===1&&left.withdrawn_at===null?left:null};
+ check(sameAccount(actor)?.role==='admin','review_actor_changed');
+ const links=reviewDb.prepare("SELECT source_id,user_id,evidence_sha256,'member' AS role FROM legacy_review_identity_links WHERE source=? UNION ALL SELECT source_id,user_id,evidence_sha256,'admin' AS role FROM legacy_review_admin_links WHERE source=?").all(plan.source,plan.source);
+ const bySource=new Map(links.map(r=>[r.source_id,r])),roles=new Map();
+ for(const author of plan.authors){
+  const link=bySource.get(author.source_id),target=sameAccount(author.user_id);
+  check(link&&link.user_id===author.user_id&&target?.role===link.role&&(link.role==='admin'||target.email_verified_at!==null),'reviewed_author_changed');
+  roles.set(author.source_id,link.role);
+ }
+ const approved=plan.authors.map(a=>bySource.get(a.source_id)).sort((a,b)=>a.source_id.localeCompare(b.source_id,'en'));
+ return {roles,receipt:{review_digest:batch.digest,identity_digest:createHash('sha256').update(JSON.stringify(approved)).digest('hex'),source_boards:batch.board_count,source_posts:batch.post_count,source_comments:batch.comment_count}};
+}
+export function applyImport(db,plan,actor,reviewDb=null){
+ check(id(actor)&&!!db.prepare("SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin' AND withdrawn_at IS NULL").get(actor),'active_admin_required');
+ const reviewed=reviewDb?reviewedAuthorRoles(db,reviewDb,plan,actor):null,roles=reviewed?.roles;
  const old=db.prepare('SELECT digest,group_id,board_count,post_count,comment_count FROM legacy_import_batches WHERE source=?').get(plan.source);
  if(old){
   check(old.digest===plan.digest,'source_already_imported_different_input');
+  if(reviewed){
+   const saved=db.prepare('SELECT review_digest,identity_digest,source_boards,source_posts,source_comments FROM legacy_review_service_stages WHERE source=?').get(plan.source);
+   check(saved&&JSON.stringify(saved)===JSON.stringify(reviewed.receipt),'reviewed_service_receipt_conflict');
+  }else if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_review_service_stages'").get())check(!db.prepare('SELECT 1 FROM legacy_review_service_stages WHERE source=?').get(plan.source),'reviewed_service_receipt_required');
   return {status:'already_imported',source:plan.source,boards:old.board_count,posts:old.post_count,comments:old.comment_count,group_id:old.group_id};
  }
  const before=stateCounts(db),settingsBefore=db.prepare('SELECT key,value FROM settings ORDER BY key').all();
@@ -86,9 +114,9 @@ export function applyImport(db,plan,actor){
  check(!db.prepare('SELECT 1 FROM board_groups WHERE name=?').get(groupName),'group_collision');
  const boardExists=db.prepare('SELECT 1 FROM boards WHERE slug=?');
  for(const b of plan.boards)check(!boardExists.get(b.slug),'board_slug_collision');
- const member=db.prepare("SELECT id FROM users WHERE id=? AND role='member' AND active=1");
+ const member=db.prepare("SELECT id FROM users WHERE id=? AND role=? AND active=1 AND withdrawn_at IS NULL");
  const authorIds=new Map();
- for(const a of plan.authors){check(!!member.get(a.user_id),'author_not_active_member');authorIds.set(a.source_id,a.user_id);}
+ for(const a of plan.authors){check(!!member.get(a.user_id,roles?roles.get(a.source_id):'member'),'author_not_active_member');authorIds.set(a.source_id,a.user_id);}
  const boards=new Map(),posts=new Map(),comments=new Map();
  // All changes occur only in an offline DB transaction. Do not disable integrity,
  // moderation, group or post-write triggers. New boards earn zero points.
@@ -116,6 +144,7 @@ export function applyImport(db,plan,actor){
   db.prepare("UPDATE settings SET value=? WHERE key='notifications_enabled'").run(notify);
   db.prepare('UPDATE boards SET enabled=0,list_level=10,read_level=10,write_level=10,comment_level=10,download_level=10,comments_enabled=0,good_enabled=0,bad_enabled=0,scrap_enabled=0,search_enabled=0 WHERE group_id=?').run(gid);
   db.prepare('UPDATE board_groups SET members_only=1 WHERE id=?').run(gid);
+  if(reviewed){const r=reviewed.receipt;db.prepare('INSERT INTO legacy_review_service_stages(source,review_digest,identity_digest,source_boards,source_posts,source_comments) VALUES(?,?,?,?,?,?)').run(plan.source,r.review_digest,r.identity_digest,r.source_boards,r.source_posts,r.source_comments);}
   db.prepare("INSERT INTO audit_log(actor_id,action,target) VALUES(?,'legacy.import',?)").run(actor,plan.source);
   const after=stateCounts(db),expected={...before,boards:before.boards+plan.boards.length,board_groups:before.board_groups+1,posts:before.posts+plan.posts.length,comments:before.comments+plan.comments.length,audit_log:before.audit_log+1};
   check(JSON.stringify(after)===JSON.stringify(expected),'unexpected_side_effect');
