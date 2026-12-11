@@ -20,6 +20,8 @@ import {visitEvent, recordVisit, statsDays, loadStats, type OperationStatus} fro
 import {statsMarkup, backupMarkup} from './stats-views';
 import {contentPolicy,policyGuard,reportReason,reportState,reportTargetSql,targetArgs,reportContent,blockAuthor,reviewReport,reportListSql,literalTerm,moderationFailure,type ReportTarget,type ReportRow,type Policy} from './moderation';
 import {reportLinks,reportForm,reportTable,reportLabels,policyMarkup} from './moderation-views';
+import {bulkAction,selectedPosts,decodeSnapshot,previewBulk,executeBulk,bulkFailure,permissionLevel,signBulkReview,validBulkReview,type PermissionBoard} from './admin-bulk';
+import {bulkLabels,bulkCheckbox,bulkControls,bulkReview,permissionMarkup} from './admin-bulk-views';
 
 type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
 type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
@@ -126,7 +128,7 @@ app.use('*',async(c,next)=>{
  }
  await next();
 });
-app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.14.0'}));
+app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.15.0'}));
 // In personal-use deployments vendor assets pass through the same session checks as admin pages.
 app.get('/vendor/tinymce-8.11.1/*',async c=>{
  const path=new URL(c.req.url).pathname;
@@ -765,15 +767,40 @@ app.post('/admin/points',async c=>{
  }catch(err){const msg=writeFailure(err);if(msg)return error(c,msg,409);throw err;}
  return redir(c,'/admin/points?user_id='+uid);
 });
-type ModeratedPost={id:number;board_id:number;slug:string;board_name:string;title:string;body:string;body_html?:string|null;display_name:string;deleted:number;secret:number;trashed_at:number|null;created_at:number;copied_from?:number|null};
+type ModeratedPost={id:number;board_id:number;slug:string;board_name:string;title:string;body:string;body_html?:string|null;display_name:string;deleted:number;secret:number;pinned?:number;trashed_at:number|null;created_at:number;copied_from?:number|null};
 const moderationSelect='SELECT p.id,p.board_id,b.slug,b.name AS board_name,p.title,p.body,p.body_html,u.display_name,p.deleted,p.secret,p.trashed_at,p.created_at,p.copied_from FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=p.author_id';
 const trashRestorable=(x:ModeratedPost)=>x.deleted===1&&x.trashed_at!==null&&x.trashed_at+TRASH_SECONDS>now();
 app.get('/admin/posts',async c=>{
  const trash=c.req.query('trash')==='1',bid=idOf(c.req.query('board_id')),before=idOf(c.req.query('before'))||Number.MAX_SAFE_INTEGER,q=cut(c.req.query('q')||'',80);
- const [boards,entries]=await Promise.all([all<Board>(c,'SELECT * FROM boards ORDER BY sort_order,id LIMIT 100'),all<Omit<ModeratedPost,'body'>>(c,'SELECT p.id,p.board_id,b.slug,b.name AS board_name,p.title,u.display_name,p.deleted,p.secret,p.trashed_at,p.created_at FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=p.author_id WHERE p.deleted=? AND p.id<?'+(bid?' AND p.board_id=?':'')+(q?" AND p.title LIKE ? ESCAPE '\\'":'')+' ORDER BY p.id DESC LIMIT 51',trash?1:0,before,...(bid?[bid]:[]),...(q?['%'+escapeLike(q)+'%']:[]))]);
+ const [boards,entries]=await Promise.all([all<Board>(c,'SELECT * FROM boards ORDER BY sort_order,id LIMIT 100'),all<Omit<ModeratedPost,'body'>>(c,'SELECT p.id,p.board_id,b.slug,b.name AS board_name,p.title,u.display_name,p.deleted,p.secret,p.pinned,p.trashed_at,p.created_at FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=p.author_id WHERE p.deleted=? AND p.id<?'+(bid?' AND p.board_id=?':'')+(q?" AND p.title LIKE ? ESCAPE '\\'":'')+' ORDER BY p.id DESC LIMIT 51',trash?1:0,before,...(bid?[bid]:[]),...(q?['%'+escapeLike(q)+'%']:[]))]);
  const rows=entries.slice(0,50),url=(n?:number)=>'/admin/posts?'+new URLSearchParams({trash:trash?'1':'0',board_id:bid?String(bid):'',q,...(n?{before:String(n)}:{})});
  const filter='<form method="get" action="/admin/posts"><div class="form-grid">'+select('상태','trash',[[0,'게시 중'],[1,'휴지통']],trash?1:0)+select('게시판','board_id',[['','전체'],...boards.map(b=>[b.id,b.name] as [number,string])],bid||'')+input('제목 검색','q',q,'search','maxlength="80"')+'</div>'+button('검색')+'</form>';
- return page(c,trash?'게시글 휴지통':'게시글 관리',filter+'<p class="muted">삭제 후 7일 동안 복원할 수 있습니다. 이후 첨부파일은 자동 정리되고 글·댓글은 관리자 기록으로 보존됩니다.</p>'+table(['번호','게시판','제목','작성자','상태','날짜','관리'],rows.map(x=>[String(x.id),e(x.board_name),e(x.title),e(x.display_name),x.deleted?(x.trashed_at!==null&&x.trashed_at+TRASH_SECONDS>now()?'복원 가능':'복원 만료'):(x.secret?'비밀글':'게시 중'),fmtDate(x.trashed_at??x.created_at),link('/admin/posts/'+x.id,'관리')]))+'<div class="pagination">'+(before!==Number.MAX_SAFE_INTEGER?link(url(),'처음'):'')+(entries.length>50?link(url(rows[rows.length-1].id),'다음'):'')+'</div>',200,true);
+ return page(c,trash?'게시글 휴지통':'게시글 관리',filter+'<p class="muted">삭제 후 7일 동안 복원할 수 있습니다. 이후 첨부파일은 자동 정리되고 글·댓글은 관리자 기록으로 보존됩니다.</p>'+bulkControls(table(['선택','번호','게시판','제목','작성자','상태','날짜','관리'],rows.map(x=>[bulkCheckbox(x.id,!x.deleted||(x.trashed_at!==null&&x.trashed_at+TRASH_SECONDS>now())),String(x.id),e(x.board_name),e(x.title),e(x.display_name),x.deleted?(x.trashed_at!==null&&x.trashed_at+TRASH_SECONDS>now()?'복원 가능':'복원 만료'):(x.secret?'비밀글':x.pinned?'공지':'게시 중'),fmtDate(x.trashed_at??x.created_at),link('/admin/posts/'+x.id,'관리')])),token(c),trash)+'<div class="pagination">'+(before!==Number.MAX_SAFE_INTEGER?link(url(),'처음'):'')+(entries.length>50?link(url(rows[rows.length-1].id),'다음'):'')+'</div>',200,true);
+});
+app.post('/admin/posts/bulk/preview',async c=>{
+ const action=bulkAction(field(c,'action')),ids=selectedPosts(c.get('fields')??{});
+ if(!action||!ids)return error(c,'작업 종류와 선택한 게시글을 확인하세요. 최대 20개입니다.');
+ if(!await rate(c,'bulk-preview:'+viewer(c)!.id,60,3600))return error(c,'요청이 너무 많습니다.',429);
+ const ts=now(),review=await previewBulk(c.env.DB,ids,action,ts);
+ if(!review)return error(c,'선택한 게시글이 없거나 현재 상태에서 실행할 수 없는 작업입니다.',409);
+ const request=randomToken(),mac=await signBulkReview(getCookie(c,'cb_session')||'',viewer(c)!.id,action,review.snapshot,ts,request);
+ if(!mac)return error(c,'현재 로그인 상태를 확인하세요.',403);
+ return page(c,'게시글 일괄 작업 확인',bulkReview(review.rows,review.snapshot,action,token(c),request,ts,mac),200,true);
+});
+app.post('/admin/posts/bulk/apply',async c=>{
+ const action=bulkAction(field(c,'action')),snapshot=decodeSnapshot(field(c,'snapshot')),issued=idOf(field(c,'issued_at')),request=field(c,'request_id');
+ if(!action||!snapshot||!issued||!/^[a-f0-9]{64}$/.test(request)||field(c,'confirm')!=='1')return error(c,'일괄 작업 확인 정보를 확인하세요.');
+ if(!await validBulkReview(getCookie(c,'cb_session')||'',viewer(c)!.id,action,snapshot,issued,request,field(c,'review_mac'),now()))return error(c,'확인 정보가 변경되었거나 만료되었습니다. 목록에서 다시 선택하세요.',409);
+ if(!await rate(c,'bulk-apply:'+viewer(c)!.id,20,3600))return error(c,'일괄 작업 요청이 너무 많습니다.',429);
+ try{
+  if(!await executeBulk(c.env.DB,viewer(c)!.id,action,snapshot,issued,request))return error(c,'일괄 작업을 완료하지 못했습니다.',409);
+ }catch(err){if(bulkFailure(err))return error(c,'상태가 변경되었거나 이미 처리되었거나 확인 시간이 만료되었습니다. 목록에서 다시 확인하세요. 이번 요청에서 변경된 게시글은 없습니다.',409);throw err;}
+ return page(c,'일괄 작업 완료','<p class="notice">'+e(bulkLabels[action])+' · '+e(snapshot.length)+'개 완료</p>'+link('/admin/posts'+(action==='trash'?'?trash=1':''),'목록 확인','btn secondary')+' '+link('/admin/audit?action=post.bulk_'+action,'운영 기록','btn secondary'),200,true);
+});
+app.get('/admin/permissions',async c=>{
+ const n=permissionLevel(c.req.query('level')),after=idOf(c.req.query('after'));
+ const [boards,s]=await Promise.all([all<PermissionBoard>(c,'SELECT id,name,enabled,list_level,read_level,write_level,comment_level,download_level,upload_level,upload_count,comments_enabled,secret_mode,read_cost,download_cost FROM boards WHERE id>? ORDER BY id LIMIT 101',after),settings(c)]);
+ return page(c,'게시판 권한 비교',permissionMarkup(boards.slice(0,100),n,s.points_enabled==='1',boards.length>100,after),200,true);
 });
 app.get('/admin/posts/:id',async c=>{
  const x=await one<ModeratedPost>(c,moderationSelect+' WHERE p.id=?',idOf(c.req.param('id')));if(!x)return error(c,'게시글이 없습니다.',404);
@@ -894,9 +921,9 @@ app.get('/admin',async c=>{
  if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);
  const [counts,s,q,logs]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8')]);
  const metrics:[string,number,string][]=[['회원 기록',counts?.users??0,'/admin/users'],['게시판',counts?.boards??0,'/admin/boards'],['게시글 기록',counts?.posts??0,'/admin/posts'],['댓글 기록',counts?.comments??0,'/admin/posts']];
- const shortcuts=[['/admin/boards','게시판 설정'],['/admin/users','회원 관리'],['/admin/posts?trash=1','휴지통'],['/admin/points','포인트 내역'],['/admin/storage','파일·비용 관리'],['/admin/settings','환경설정']];
+ const shortcuts=[['/admin/boards','게시판 설정'],['/admin/users','회원 관리'],['/admin/posts?trash=1','휴지통'],['/admin/points','포인트 내역'],['/admin/storage','파일·비용 관리'],['/admin/settings','환경설정'],['/admin/permissions','게시판 권한 비교'],['/admin/reports','신고 관리'],['/admin/moderation','스팸·금지어']];
  const flags=[['회원가입',s.registration==='1'],['포인트',s.points_enabled==='1'],['쪽지',s.messages_enabled==='1'],['알림',s.notifications_enabled==='1']];
- return page(c,'운영 현황','<p class="muted">CloudBoard 0.14.0 · 운영 기록 요약</p><div class="metrics admin-metrics">'+metrics.map(([n,v,path])=>'<a class="metric metric-link" href="'+e(path)+'">'+e(n)+'<strong>'+e(displayCount(v))+'</strong></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p>Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p><h2>저장소</h2><p>예약 포함 용량: '+e(q?(q.used_bytes/1e9).toFixed(3)+' / '+(q.max_bytes/1e9).toFixed(3)+' GB':'확인 불가')+'</p><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name])=>link(path,name,'card')).join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
+ return page(c,'운영 현황','<p class="muted">CloudBoard 0.15.0 · 운영 기록 요약</p><div class="metrics admin-metrics">'+metrics.map(([n,v,path])=>'<a class="metric metric-link" href="'+e(path)+'">'+e(n)+'<strong>'+e(displayCount(v))+'</strong></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p>Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p><h2>저장소</h2><p>예약 포함 용량: '+e(q?(q.used_bytes/1e9).toFixed(3)+' / '+(q.max_bytes/1e9).toFixed(3)+' GB':'확인 불가')+'</p><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name])=>link(path,name,'card')).join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
 });
 // Bounded content management. Disable a record to retain it without public exposure.
 const contentRoot='/admin/site-content';

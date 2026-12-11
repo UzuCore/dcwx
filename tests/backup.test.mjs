@@ -11,6 +11,7 @@ test('isolated restore verifies schema, integrity and materialized state, reject
   writeFileSync(file,schema);const result=verifyDump(file);assert.equal(result.counts.boards,2);assert.equal(result.counts.operation_status,1);
   writeFileSync(file,schema+'\nUPDATE storage_quota SET used_bytes=1 WHERE id=1;');assert.throws(()=>verifyDump(file),/reservation mismatch/);
   writeFileSync(file,schema+'\nUPDATE report_quota SET total_count=1 WHERE id=1;');assert.throws(()=>verifyDump(file),/Report quota mismatch/);
+  writeFileSync(file,schema+'\nUPDATE post_bulk_quota SET job_count=1 WHERE id=1;');assert.throws(()=>verifyDump(file),/Bulk job quota mismatch/);
   writeFileSync(file,schema+"\nATTACH DATABASE ':memory:' AS other;");assert.throws(()=>verifyDump(file),/isolated SQLite/);
   writeFileSync(file,'CREATE TABLE incomplete(id INTEGER);');assert.throws(()=>verifyDump(file),/Required backup table/);
  }finally{rmSync(tmp,{recursive:true,force:true});}

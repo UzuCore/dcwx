@@ -34,7 +34,7 @@ try{
  // Verify the actual browser layout across desktop, tablet, and small mobile widths.
  for(const width of [1920,1366,1024,768,390,320]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
-  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/admin/stats','/admin/backup','/admin/reports','/admin/moderation','/board/free','/search']){
+  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/admin/stats','/admin/backup','/admin/reports','/admin/moderation','/admin/posts','/admin/permissions','/board/free','/search']){
    await call('Page.navigate',{url:base+path});
    await waitFor("location.pathname==="+JSON.stringify(path)+"&&document.readyState==='complete'&&document.querySelector('main')!==null");
    const m=await evalJS("(()=>{const main=document.querySelector('main'),side=document.querySelector('.shell aside'),r=main.getBoundingClientRect(),s=side?.getBoundingClientRect(),client=document.documentElement.clientWidth;return {width:innerWidth,client,scroll:document.documentElement.scrollWidth,main:Math.round(r.width),left:r.left,right:r.right,side:!!side,sideBottom:s?.bottom??0,sideRight:s?.right??0,top:r.top,tableOverflow:[...document.querySelectorAll('.table-wrap')].every(t=>t.getBoundingClientRect().right<=client+1)}})()");
@@ -70,6 +70,24 @@ try{
  await call('Page.navigate',{url:base+written+'/edit'});
  await waitFor("(()=>{const e=window.tinymce?.get('cb-post-body');return e?.initialized&&e.getContent().includes('<strong>Browser QA format</strong>')})()");
  console.log('PASS editor edit restores formatted content');
+ // Exercise only the new bulk-post feature against this run's disposable browser-created post.
+ const bulkId=Number(written.split('/').pop());
+ assert.ok(Number.isSafeInteger(bulkId)&&bulkId>0);
+ for(const action of ['pin','unpin','trash','restore']){
+  const listPath='/admin/posts'+(action==='restore'?'?trash=1':'');
+  await call('Page.navigate',{url:base+listPath});
+  await waitFor("location.pathname==='/admin/posts'&&document.readyState==='complete'&&document.querySelector('input[name=bulk_"+bulkId+"]')");
+  await evalJS("(()=>{const f=document.querySelector('form[action=\"/admin/posts/bulk/preview\"]');f.querySelector('input[name=bulk_"+bulkId+"]').checked=true;f.querySelector('select[name=action]').value="+JSON.stringify(action)+";f.requestSubmit();return true;})()");
+  await waitFor("location.pathname==='/admin/posts/bulk/preview'&&document.readyState==='complete'&&document.querySelector('form[action=\"/admin/posts/bulk/apply\"]')");
+  assert.equal(await evalJS("document.querySelector('input[name=confirm]').checked"),false);
+  assert.equal(await evalJS("JSON.parse(document.querySelector('input[name=snapshot]').value)[0][0]"),bulkId);
+  await evalJS("(()=>{const f=document.querySelector('form[action=\"/admin/posts/bulk/apply\"]');f.querySelector('input[name=confirm]').checked=true;f.requestSubmit();return true;})()");
+  await waitFor("location.pathname==='/admin/posts/bulk/apply'&&document.readyState==='complete'&&document.querySelector('h1')?.textContent==='일괄 작업 완료'");
+  console.log('PASS browser bulk '+action);
+ }
+ await call('Page.navigate',{url:base+written});
+ await waitFor("location.pathname==="+JSON.stringify(written)+"&&document.querySelector('.rich-body strong')?.textContent==='Browser QA format'");
+ console.log('PASS browser bulk restore preserves rich body');
  const relevant=errors.filter(x=>!x.includes('favicon.ico'));
  if(relevant.length)console.log('Browser console diagnostics: '+JSON.stringify(relevant.slice(-8)));
  if(failed.filter(x=>!x.endsWith('/favicon.ico')).length)throw Error('Asset failures: '+JSON.stringify(failed));

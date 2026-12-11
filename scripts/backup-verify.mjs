@@ -29,6 +29,10 @@ export function verifyDump(file){
    const report=db.prepare("SELECT open_count,total_count,(SELECT COUNT(*) FROM content_reports WHERE state='open') AS expected_open,(SELECT COUNT(*) FROM content_reports) AS expected_total FROM report_quota WHERE id=1").get();
    if(!report||report.open_count!==report.expected_open||report.total_count!==report.expected_total)throw Error('Report quota mismatch');
   }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='post_bulk_jobs'").get()){
+   const bulk=db.prepare('SELECT job_count,(SELECT COUNT(*) FROM post_bulk_jobs) AS expected FROM post_bulk_quota WHERE id=1').get();
+   if(!bulk||bulk.job_count!==bulk.expected)throw Error('Bulk job quota mismatch');
+  }
   return {bytes,counts};
  }finally{db.close();}
 }
