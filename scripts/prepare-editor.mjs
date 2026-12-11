@@ -13,7 +13,7 @@ for(const item of readdirSync(join(root,'public'))){
  cpSync(join(root,'public',item),join(localAssets,item),{recursive:true});
 }
 const target=join(localAssets,'vendor','tinymce-'+version);
-const files=['tinymce.min.js','license.md','notices.txt','themes/silver/theme.min.js','icons/default/icons.min.js','models/dom/model.min.js','skins/ui/oxide/skin.min.css','skins/ui/oxide/content.min.css','skins/content/default/content.min.css',...['lists','link','table','fullscreen','wordcount'].map(n=>'plugins/'+n+'/plugin.min.js')];
+const files=['tinymce.min.js','license.md','notices.txt','themes/silver/theme.min.js','icons/default/icons.min.js','models/dom/model.min.js','skins/ui/oxide/skin.min.css','skins/ui/oxide/content.min.css','skins/content/default/content.min.css','skins/ui/oxide-dark/skin.min.css','skins/ui/oxide-dark/content.min.css','skins/content/dark/content.min.css',...['lists','link','table','fullscreen','wordcount'].map(n=>'plugins/'+n+'/plugin.min.js')];
 let total=0;
 function copy(from,to){const dest=join(target,to);mkdirSync(dirname(dest),{recursive:true});copyFileSync(from,dest);total+=statSync(dest).size;}
 for(const name of files)copy(join(source,name),name);
