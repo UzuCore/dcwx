@@ -1,7 +1,7 @@
 // Local browser smoke test; never targets a remote site or an existing browser profile.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {existsSync,readFileSync,mkdtempSync} from 'node:fs';
+import {existsSync,readFileSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 const base='http://127.0.0.1:8794';
@@ -24,10 +24,16 @@ try{
  function call(method,params={}){return new Promise((resolve,reject)=>{const id=++sequence;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});}
  async function evalJS(expression){const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;}
  async function waitFor(expression,ms=12000){const until=Date.now()+ms;while(Date.now()<until){try{const x=await evalJS(expression);if(x)return x;}catch{}await delay(120);}throw Error('Browser assertion timed out: '+expression+'; errors: '+JSON.stringify(errors.slice(-8))+'; HTTP: '+JSON.stringify(failed.slice(-8)));}
+ async function captureUi(name){if(process.argv.includes('--capture-ui')){const r=await call('Page.captureScreenshot',{format:'jpeg',quality:80});writeFileSync(resolve('.wrangler/e2e','ui-'+name+'.jpg'),Buffer.from(r.data,'base64'));}}
  await call('Page.enable');await call('Runtime.enable');await call('Network.enable');await call('Log.enable');
  // Authenticate using only disposable local E2E credentials.
  await call('Page.navigate',{url:base+'/login'});
  await waitFor("document.querySelector('input[name=account]')!==null");
+ await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+ assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'dark');
+ assert.ok(await evalJS("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&document.querySelector('main').getBoundingClientRect().right<=innerWidth"));
+ await captureUi('login-mobile');
+ await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
  await evalJS("(()=>{document.querySelector('input[name=account]').value="+JSON.stringify(creds.username)+";document.querySelector('input[name=password]').value="+JSON.stringify(creds.password)+";document.querySelector('form[action=\"/login\"]').requestSubmit();return true;})()");
  await waitFor("location.pathname==='/admin'&&document.readyState==='complete'");
  if(!process.argv.includes('--editor-only')){
@@ -44,6 +50,14 @@ try{
    if(width<=1000&&m.side){assert.ok(m.sideBottom<=m.top+1,path+' sidebar not stacked');assert.ok(m.main>=m.client-2*Math.max(12,width*.016)-3,path+' mobile content too narrow');}
    if(!m.side)assert.ok(m.main>=m.client-2*Math.max(12,width*.016)-3,path+' public content too narrow');
    console.log('PASS responsive '+width+'px '+path+' main='+m.main+' scroll='+m.scroll);
+   if(width===1366&&['/admin','/board/free','/admin/boards/2'].includes(path))await captureUi(path.replaceAll('/','-').slice(1));
+   if(width===390&&path==='/board/free'){
+    await evalJS("document.querySelector('.account-menu summary').click()");
+    assert.ok(await evalJS("(()=>{const d=document.querySelector('.account-menu'),r=d.querySelector('.account-panel').getBoundingClientRect();return d.open&&r.left>=0&&r.right<=innerWidth+1&&r.width>0})()"));
+    await captureUi('account-mobile');
+    await evalJS("document.querySelector('.account-menu summary').click()");
+    console.log('PASS mobile account menu bounds');
+   }
   }
  }
  // Validate the optional homepage notice without forcing a modal or creating page overflow.
@@ -63,6 +77,9 @@ try{
  await call('Page.navigate',{url:base+'/board/free/write'});
  const init=await waitFor("(()=>{const t=window.tinymce?.get('cb-post-body');return t?.initialized&&document.getElementById('cb-body-format')?.value==='html'&&t.getContainer()?.querySelector('.tox-toolbar__primary,.tox-toolbar,.tox-toolbar-overlord')?{version:tinymce.majorVersion+'.'+tinymce.minorVersion,language:t.options.get('language'),status:document.getElementById('cb-editor-status').textContent,readonly:t.mode.isReadOnly()}:null})()");
  assert.equal(init.version,'8.11.1');assert.equal(init.language,'ko-KR');assert.equal(init.readonly,false);assert.ok(init.status.includes('8.11.1'));
+ assert.equal(await evalJS("tinymce.get('cb-post-body').options.get('skin')"),'oxide-dark');
+ assert.ok(await evalJS("[].concat(tinymce.get('cb-post-body').options.get('content_css')).includes('dark')"));
+ await captureUi('editor');
  console.log('PASS TinyMCE '+init.version+' Korean toolbar initialized');
  await evalJS("(()=>{const e=tinymce.get('cb-post-body');e.setContent('<p><strong>Browser QA format</strong></p>');document.querySelector('input[name=title]').value='Browser QA editor';document.querySelector('form[action=\"/board/free/write\"]').requestSubmit();return true;})()");
  const written=await waitFor("location.pathname.startsWith('/board/free/post/')&&document.querySelector('.rich-body strong')?.textContent==='Browser QA format'?location.pathname:null");

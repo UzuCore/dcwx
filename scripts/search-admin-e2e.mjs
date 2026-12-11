@@ -11,7 +11,7 @@ async function req(j,path,fields){
 }
 const creds=JSON.parse(readFileSync('.wrangler/e2e/private/initial-admin.json','utf8'));
 await req(admin,'/login');check('admin login',(await req(admin,'/login',{account:creds.username,password:creds.password})).status===303);
-const home=await req(guest,'/');check('global search menu',home.body.includes('href="/search">통합 검색'));
+const home=await req(guest,'/');check('global search menu',/<a href="\/search"(?: [^>]*)?><svg[^>]*>[\s\S]*?<\/svg><span>통합 검색<\/span><\/a>/.test(home.body));
 const href=(html,label)=>html.match(new RegExp('href="([^"]+)">'+label+'<\\/a>'))?.[1]?.replaceAll('&amp;','&');
 const titles=html=>[...html.matchAll(/>(QA search (?:\d{3}|older))<\/a>/g)].map(m=>m[1]);
 let page=await req(guest,'/search?q=qa-global-needle&mode=body');
