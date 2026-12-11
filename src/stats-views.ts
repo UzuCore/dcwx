@@ -1,5 +1,6 @@
 import {escapeHtml as e} from './security';
 import {form,select,button,link,table,fmtDate} from './views';
+import {trendChart,activitySeries,visitSeries} from './admin-charts';
 import {VISIT_CAP,VISIT_SECONDS,ACTIVITY_LIMIT,dayStart,type loadStats,type OperationStatus} from './stats';
 export function statsMarkup(data:Awaited<ReturnType<typeof loadStats>>,enabled:boolean,csrf:string,days:7|30){
  const t=data.rows[0],num=(n:number)=>e(n.toLocaleString('ko-KR'));
@@ -9,6 +10,7 @@ export function statsMarkup(data:Awaited<ReturnType<typeof loadStats>>,enabled:b
  '<p class="muted">집계 '+(enabled?'사용 중':'중지')+' · 최근 구간 상한 도달 '+num(data.recent.capped)+'개. 중지 기간은 미수집이며 0은 방문이 없었다는 뜻이 아닙니다.</p>'+
  '<h2>일별 방문 및 회원·게시판 활동 (KST)</h2><div class="pagination">'+link('/admin/stats?days=7','7일',days===7?'active':'')+link('/admin/stats?days=30','30일',days===30?'active':'')+'</div>'+
  '<p class="muted">가입·게시글·댓글은 현재 보존된 레코드의 생성 시각 기준입니다. 삭제/차단 상태도 포함하며 완전 삭제된 기록은 포함되지 않습니다. 각 종류 최대 '+ACTIVITY_LIMIT.toLocaleString('ko-KR')+'건 최근 기록 집계.'+(data.limited.some(Boolean)?' 상한 도달: '+e(['가입','게시글','댓글'].filter((_,i)=>data.limited[i]).join(', '))+'의 이전 기록이 누락될 수 있습니다.':'')+'</p>'+
+ '<div class="stats-chart-grid">'+trendChart('방문 활동 추이',data.rows,visitSeries,enabled?'기록된 5분 구간 활동 · 오늘은 집계 진행 중':'집계 중지 · 보존 기록만 표시, 0에는 미수집 포함')+trendChart('회원·게시판 활동 추이',data.rows,activitySeries,'선택 기간의 보존된 생성 기록 · 오늘은 진행 중'+(data.limited.some(Boolean)?' · 일부 이전 기록 누락 가능':''))+'</div>'+
  table(['날짜','첫 방문(근사)','비회원 활동','회원 활동','상한 구간','가입','게시글','댓글'],data.rows.map(r=>[e(fmtDate(dayStart(r.day))),num(r.first_visits),num(r.guests),num(r.members),num(r.capped),num(r.users),num(r.posts),num(r.comments)]))+
  '<h2>게시판별 생성 기록 (상위 20)</h2>'+table(['게시판','게시글 기록'],data.boards.map(b=>[link('/admin/boards/'+b.id,b.name),num(b.n)]));
 }

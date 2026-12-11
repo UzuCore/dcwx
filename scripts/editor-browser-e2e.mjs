@@ -40,6 +40,21 @@ try{
  if(!process.argv.includes('--editor-only')){
  assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'dark');
  assert.equal(await evalJS("document.documentElement.dataset.ui"),'admin');
+ assert.ok(await evalJS("document.querySelector('link[href^=\"/admin.css\"]')!==null&&getComputedStyle(document.body).fontFamily.includes('Pretendard')&&document.querySelectorAll('.dashboard-kpis .metric').length===4&&document.querySelector('.trend-svg')!==null&&document.querySelector('.quota-ring')!==null"));
+ await call('DOM.enable');await call('CSS.enable');
+ await evalJS('document.fonts.ready.then(()=>true)');
+ const doc=await call('DOM.getDocument');
+ const titleNode=await call('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'main h1'});
+ const fontInfo=await call('CSS.getPlatformFontsForNode',{nodeId:titleNode.nodeId});
+ assert.ok(fontInfo.fonts.some(f=>f.glyphCount>0));
+ console.log('PASS actual admin font '+fontInfo.fonts.map(f=>f.familyName).join(', '));
+ const hit=await evalJS("(()=>{const t=document.querySelector('.chart-hover .chart-hit');t.scrollIntoView({block:'center',inline:'nearest'});const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
+ await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:hit.x,y:hit.y});
+ await waitFor("[...document.querySelectorAll('.chart-tooltip')].some(x=>getComputedStyle(x).display==='block')");
+ console.log('PASS chart date tooltip on mouse hover');
+ await captureUi('admin-chart-hover');
+ await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
+ await evalJS('window.scrollTo(0,0)');
  await waitFor("!document.getElementById('cb-appearance').hidden");
  await evalJS("document.getElementById('cb-appearance').click()");
  assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'light');
@@ -50,7 +65,7 @@ try{
  await captureUi('admin-light');
  await call('Page.navigate',{url:base+'/board/free'});
  await waitFor("location.pathname==='/board/free'&&document.readyState==='complete'");
- assert.ok(await evalJS("document.documentElement.dataset.ui==='public'&&!document.querySelector('#cb-appearance,.nav-pill,.shell aside')&&!!document.querySelector('.public-nav')"));
+ assert.ok(await evalJS("document.documentElement.dataset.ui==='public'&&!document.querySelector('#cb-appearance,.nav-pill,.shell aside')&&!!document.querySelector('.public-nav')&&!document.querySelector('link[href^=\"/admin.css\"]')"));
  await call('Page.navigate',{url:base+'/admin'});
  await waitFor("location.pathname==='/admin'&&document.readyState==='complete'");
  assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'light');
@@ -64,6 +79,7 @@ try{
    await call('Page.navigate',{url:base+path});
    await waitFor("location.pathname==="+JSON.stringify(path)+"&&document.readyState==='complete'&&document.querySelector('main')!==null");
    const m=await evalJS("(()=>{const main=document.querySelector('main'),side=document.querySelector('.shell aside'),r=main.getBoundingClientRect(),s=side?.getBoundingClientRect(),client=document.documentElement.clientWidth;return {width:innerWidth,client,scroll:document.documentElement.scrollWidth,main:Math.round(r.width),left:r.left,right:r.right,side:!!side,sideBottom:s?.bottom??0,sideRight:s?.right??0,top:r.top,tableOverflow:[...document.querySelectorAll('.table-wrap')].every(t=>t.getBoundingClientRect().right<=client+1)}})()");
+   if(path==='/admin'||path==='/admin/stats')assert.ok(await evalJS("[...document.querySelectorAll('.chart-panel,.chart-scroll')].every(t=>t.getBoundingClientRect().right<=document.documentElement.clientWidth+1)&&!!document.querySelector('.trend-svg')"),path+' chart bounds');
    assert.equal(m.width,width);assert.ok(m.scroll<=m.client+1,path+' @ '+width+' horizontal page overflow '+m.scroll);
    assert.ok(m.left>=0&&m.right<=m.client+1&&m.tableOverflow,path+' @ '+width+' out of bounds');
    if(width>=1024&&m.side){assert.ok(m.sideRight<=m.left+1);assert.ok(m.main>=width-330-width*.04,path+' desktop content too narrow');}
@@ -81,13 +97,15 @@ try{
   }
  }
  // Exercise the same administrator form in light mode at each supported viewport.
- await call('Page.navigate',{url:base+'/admin/settings'});
- await waitFor("location.pathname==='/admin/settings'&&document.readyState==='complete'&&!document.getElementById('cb-appearance').hidden");
+ await call('Page.navigate',{url:base+'/admin'});
+ await waitFor("location.pathname==='/admin'&&document.readyState==='complete'&&!document.getElementById('cb-appearance').hidden");
  await evalJS("document.getElementById('cb-appearance').click()");
  for(const width of [1920,1366,1024,768,390,320]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
   assert.ok(await evalJS("getComputedStyle(document.documentElement).colorScheme==='light'&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&document.querySelector('main').getBoundingClientRect().right<=document.documentElement.clientWidth+1"),'light mode bounds '+width);
-  console.log('PASS light admin settings '+width+'px');
+  assert.ok(await evalJS("[...document.querySelectorAll('.chart-panel,.chart-scroll')].every(t=>t.getBoundingClientRect().right<=document.documentElement.clientWidth+1)"));
+  console.log('PASS light admin charts '+width+'px');
+  if(width===1366)await captureUi('admin-light-dashboard');
  }
  await evalJS("document.getElementById('cb-appearance').click()");
  // Validate the optional homepage notice without forcing a modal or creating page overflow.
