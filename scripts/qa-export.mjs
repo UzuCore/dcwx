@@ -5,6 +5,8 @@ import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {verifyDump,restoreTrustedDump,verifyDatabase} from './backup-verify.mjs';
 import {runImport} from './legacy-import.mjs';
+import {runConverter} from './gnuboard5-convert.mjs';
+import {fixtureDump,fixtureConfig} from '../tests/fixtures/gnuboard5.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -23,9 +25,10 @@ try{
  console.log('Local D1 export restore verified: '+verified.bytes+' bytes');
  if(process.argv.includes('--legacy-import')){
   const {db}=restoreTrustedDump(file);
-  let author,actor;
+  let author,secondAuthor,actor;
   try{
    author=db.prepare("SELECT id FROM users WHERE username='qa_service_owner' AND role='member' AND active=1").get()?.id;
+   secondAuthor=db.prepare("SELECT id FROM users WHERE username='qa_service_staff' AND role='member' AND active=1").get()?.id;
    actor=db.prepare("SELECT id FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1").get()?.id;
   }finally{db.close();}
   assert.ok(author&&actor,'Synthetic E2E accounts required');
@@ -44,5 +47,26 @@ try{
    assert.equal(saved.prepare("SELECT COUNT(*) AS n FROM legacy_import_items WHERE source=?").get(source).n,3);
   }finally{saved.close();}
   console.log('Actual Wrangler export -> preview -> staged SQLite -> verified archive PASS');
+  assert.ok(secondAuthor&&secondAuthor!==author,'Second synthetic E2E account required');
+  const g5dump=join(dir,'gnuboard5.sql'),g5config=join(dir,'g5-config.json'),g5dir=join(dir,'g5-converted'),g5stage=join(dir,'g5-stage.sqlite');
+  const config=fixtureConfig();config.source='qa-gnuboard5-export';config.boards[0].slug='qa-gnuboard5-archive';
+  const syntheticDump=fixtureDump();
+  writeFileSync(g5dump,syntheticDump);writeFileSync(g5config,JSON.stringify(config));
+  const conversion=runConverter({dump:g5dump,config:g5config,output:g5dir,confirm:'reviewed-public'});
+  assert.equal(conversion.output_written,true);assert.deepEqual(conversion.included,{boards:1,posts:1,comments:2,authors:2});
+  const g5input=join(g5dir,'legacy.json'),g5map=join(g5dir,'author-map.json'),authorMap=JSON.parse(readFileSync(g5map,'utf8'));
+  for(const a of authorMap.authors)a.user_id=a.source_id==='old_writer'?author:secondAuthor;
+  writeFileSync(g5map,JSON.stringify(authorMap));
+  const g5args={snapshot:file,input:g5input,mapping:g5map,actor};
+  assert.equal((await runImport(g5args)).output_written,false);
+  assert.equal((await runImport({...g5args,output:g5stage})).output_written,true);
+  assert.equal(fingerprint(),before);assert.equal(readFileSync(g5dump,'utf8'),syntheticDump);
+  const g5db=new DatabaseSync(g5stage,{readOnly:true});
+  try{
+   const counts=verifyDatabase(g5db);assert.equal(counts.posts,verified.counts.posts+1);assert.equal(counts.comments,verified.counts.comments+2);assert.equal(counts.users,verified.counts.users);
+   assert.ok(g5db.prepare("SELECT 1 FROM boards b JOIN board_groups g ON g.id=b.group_id WHERE b.slug='qa-gnuboard5-archive' AND b.enabled=0 AND b.list_level=10 AND b.read_level=10 AND g.members_only=1").get());
+   assert.equal(g5db.prepare("SELECT COUNT(*) AS n FROM legacy_import_items WHERE source=?").get(config.source).n,4);
+  }finally{g5db.close()}
+  console.log('Gnuboard5 SQL -> conversion -> actual Wrangler export staging -> verified archive PASS');
  }
 }finally{rmSync(dir,{recursive:true,force:true});}
