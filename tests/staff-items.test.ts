@@ -1,0 +1,102 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {itemKind,itemPermission,itemRevision,faqText,itemAnySql,itemListSql,faqItemSql,pollItemSql,faqWriteSql,faqHideSql,pollVisibilitySql} from '../src/staff-item-access.ts';
+const clock=Math.floor(Date.now()/1000);
+function fixture(before='9999'){
+ const db=new DatabaseSync(':memory:');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')&&f<before).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ db.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'admin','a@invalid.test','Admin','fixture','admin',10),(2,'writer','w@invalid.test','Writer','fixture','member',2),(3,'reader','r@invalid.test','Reader','fixture','member',2);UPDATE settings SET value='1' WHERE key='site_content_enabled'");
+ db.exec("INSERT INTO site_content(id,kind,slug,title,body,enabled,min_level,updated_by) VALUES(1,'faq','faq-one','FAQ One','Original answer',1,0,1),(2,'faq','faq-two','FAQ Two','Separate answer',1,0,1),(3,'faq','faq-secret','Restricted FAQ','Private answer',1,3,1),(4,'page','page-one','Page','Page content',1,0,1),(5,'faq','faq-hidden','Hidden FAQ','Hidden body',0,0,1)");
+ const p=db.prepare("INSERT INTO polls(id,title,options,min_level,closes_at,created_by,reward_points) VALUES(?,?,'[\"A\",\"B\"]',?,?,1,?)");
+ p.run(1,'Approved draft',1,clock+86400,0);p.run(2,'Other draft',1,clock+86400,0);p.run(3,'Reward draft',1,clock+86400,10);p.run(4,'Restricted draft',3,clock+86400,0);
+ return db;
+}
+const grant=(db:DatabaseSync,uid:number,kind:string,id:number,permission:string)=>db.prepare('INSERT INTO staff_item_grants VALUES(?,?,?,?)').run(uid,kind,id,permission);
+const faq=(db:DatabaseSync,id=1)=>db.prepare('SELECT * FROM site_content WHERE id=?').get(id)!;
+const poll=(db:DatabaseSync,id=1)=>db.prepare('SELECT * FROM polls WHERE id=?').get(id)!;
+test('additive item permission migration leaves preexisting FAQ and poll rows intact',()=>{
+ const db=fixture('0025'),a=faq(db),p=poll(db);
+ db.exec(readFileSync(new URL('../migrations/0025_staff_item_permissions.sql',import.meta.url),'utf8'));
+ assert.deepEqual(faq(db),a);
+ assert.deepEqual({...poll(db)},{...p,visibility_revision:0});
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM staff_item_grants').get()!.n,0);
+ db.exec("UPDATE site_content SET title='Admin change',revision=revision+1 WHERE id=1");
+ assert.equal(faq(db).title,'Admin change');
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);db.close();
+});
+test('item input and grant target bounds reject restricted content, inactive accounts, and rewards',()=>{
+ const db=fixture();
+ assert.equal(itemKind('page'),null);assert.equal(itemPermission('delete'),null);assert.equal(itemPermission('write'),'write');assert.equal(itemRevision('0'),0);assert.equal(itemRevision('01'),null);assert.equal(itemRevision('-1'),null);assert.equal(faqText({title:'',body:'x'}),null);assert.equal(faqText({title:'x',body:'x'.repeat(8001)}),null);
+ for(const [uid,kind,id,p] of [[1,'faq',1,'read'],[2,'faq',3,'read'],[2,'faq',4,'write'],[2,'faq',5,'write'],[2,'poll',3,'write'],[2,'poll',4,'write'],[2,'poll',1,'read'],[2,'faq',999,'write']] as [number,string,number,string][])assert.throws(()=>grant(db,uid,kind,id,p),/staff_item_invalid/);
+ db.exec("UPDATE users SET active=0 WHERE id=3");assert.throws(()=>grant(db,3,'faq',1,'read'),/staff_item_invalid/);
+ grant(db,2,'faq',1,'write');grant(db,2,'poll',1,'write');
+ assert.throws(()=>grant(db,2,'faq',1,'write'),/UNIQUE/);assert.throws(()=>db.exec("UPDATE staff_item_grants SET permission='hide' WHERE kind='faq'"),/staff_item_immutable/);
+ db.close();
+});
+test('FAQ read, write and hide scopes are independent and revision checked; immutable policy remains protected',()=>{
+ const db=fixture();
+ grant(db,2,'faq',1,'write');grant(db,3,'faq',1,'read');grant(db,3,'faq',2,'hide');
+ const rows=db.prepare(itemListSql).all(2);assert.equal(rows.length,1);assert.equal(rows[0].can_write,1);assert.equal(rows[0].can_hide,0);
+ assert.ok(db.prepare(itemAnySql).get(2));assert.equal(db.prepare(faqItemSql).get(2,2),undefined);
+ assert.equal(db.prepare(faqItemSql).get(3,2)!.body,null);
+ assert.equal(db.prepare(faqWriteSql).get('Denied','x',3,1,1,3),undefined);
+ assert.equal(db.prepare(faqHideSql).get(2,1,1,2),undefined);
+ assert.ok(db.prepare(faqWriteSql).get('Edited <b>','Plain <script>',2,1,1,2));
+ assert.equal(faq(db).title,'Edited <b>');assert.equal(faq(db).body,'Plain <script>');assert.equal(faq(db).updated_by,2);assert.equal(faq(db).revision,2);
+ assert.equal(db.prepare(faqWriteSql).get('Stale','x',2,1,1,2),undefined);
+ for(const expr of ["min_level=2","sort_order=5","href='/board/free'","enabled=0","starts_at=5"])assert.throws(()=>db.exec("UPDATE site_content SET "+expr+",updated_by=2,revision=revision+1 WHERE id=1"),/site_content_permission/);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE actor_id=2 AND action='content.update' AND target='faq:faq-one'").get()!.n,1);
+ assert.ok(db.prepare(faqHideSql).get(3,2,1,3));
+ assert.equal(faq(db,2).enabled,0);assert.equal(faq(db,2).body,'Separate answer');
+ assert.equal(db.prepare(faqItemSql).get(3,2),undefined);
+ assert.throws(()=>db.exec("UPDATE site_content SET enabled=1,updated_by=3,revision=revision+1 WHERE id=2"),/site_content_permission/);
+ db.close();
+});
+test('current global publication policy and permission revocation prevent stale edits; deactivation removes grants',()=>{
+ const db=fixture();
+ grant(db,2,'faq',1,'write');grant(db,2,'faq',1,'hide');grant(db,2,'poll',1,'write');
+ db.exec("UPDATE settings SET value='0' WHERE key='site_content_enabled'");
+ assert.equal(db.prepare(faqItemSql).get(2,1),undefined);assert.equal(db.prepare(faqWriteSql).get('Denied','x',2,1,1,2),undefined);
+ assert.throws(()=>db.exec("UPDATE site_content SET body='Denied',updated_by=2,revision=revision+1 WHERE id=1"),/site_content_permission/);
+ db.exec("UPDATE settings SET value='1' WHERE key='site_content_enabled';DELETE FROM staff_item_grants WHERE user_id=2 AND kind='faq' AND permission='write'");
+ assert.equal(db.prepare(faqWriteSql).get('Denied','x',2,1,1,2),undefined);
+ assert.ok(db.prepare(faqHideSql).get(2,1,1,2));
+ db.exec('UPDATE users SET active=0 WHERE id=2;UPDATE users SET active=1 WHERE id=2');
+ assert.equal(db.prepare(itemListSql).all(2).length,0);assert.equal(db.prepare(itemAnySql).get(2),undefined);assert.equal(db.prepare(pollVisibilitySql(1)).get(1,0,2),undefined);
+ db.close();
+});
+test('poll publish and hide are exact separate grants; revisions detect admin changes and votes are preserved',()=>{
+ const db=fixture();
+ grant(db,2,'poll',1,'write');
+ assert.ok(db.prepare(pollItemSql).get(2,1));assert.equal(db.prepare(pollItemSql).get(2,2),undefined);
+ assert.equal(db.prepare(pollVisibilitySql(1)).get(2,0,2),undefined);
+ assert.equal(db.prepare(pollVisibilitySql(0)).get(1,0,2),undefined);
+ assert.ok(db.prepare(pollVisibilitySql(1)).get(1,0,2));assert.equal(poll(db).enabled,1);assert.equal(poll(db).visibility_revision,1);
+ grant(db,3,'poll',1,'hide');
+ db.exec("INSERT INTO poll_votes(poll_id,user_id,choice) VALUES(1,2,0)");
+ const original=poll(db);
+ assert.ok(db.prepare(pollVisibilitySql(0)).get(1,1,3));
+ assert.equal(poll(db).vote_count,original.vote_count);assert.equal(poll(db).choice_counts,original.choice_counts);
+ assert.equal(poll(db).options,original.options);assert.equal(poll(db).reward_points,0);
+ assert.equal(db.prepare(pollItemSql).get(3,1),undefined);
+ assert.equal(db.prepare(pollVisibilitySql(1)).get(1,0,2),undefined);
+ db.exec("UPDATE polls SET enabled=1 WHERE id=1;UPDATE polls SET enabled=0 WHERE id=1");
+ assert.equal(poll(db).visibility_revision,4);assert.equal(db.prepare(pollVisibilitySql(1)).get(1,2,2),undefined);
+ assert.ok(db.prepare(pollVisibilitySql(1)).get(1,4,2));
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM poll_votes WHERE poll_id=1').get()!.n,1);
+ db.close();
+});
+test('global grant cap and target cleanup are bounded',()=>{
+ const db=fixture();
+ const add=db.prepare("INSERT INTO site_content(kind,slug,title,body,enabled,updated_by) VALUES('faq',?,'Test','Body',1,1) RETURNING id");
+ const ids=[1,2];for(let i=0;i<96;i++)ids.push(Number(add.get('qa-faq-'+i)!.id));
+ let n=0;
+ for(const id of ids)for(const uid of [2,3])for(const permission of ['read','write','hide'])if(n<500){grant(db,uid,'faq',id,permission);n++;}
+ assert.equal(n,500);assert.throws(()=>grant(db,2,'poll',1,'write'),/staff_item_invalid/);
+ db.exec('DELETE FROM site_content WHERE id=1');
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM staff_item_grants WHERE kind='faq' AND item_id=1").get()!.n,0);
+ grant(db,2,'poll',1,'write');db.exec('DELETE FROM polls WHERE id=1');
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM staff_item_grants WHERE kind='poll' AND item_id=1").get()!.n,0);db.close();
+});

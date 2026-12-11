@@ -28,6 +28,7 @@ import {ENGINE_VERSION} from './version';
 import {mountServiceRoutes} from './service-routes';
 import {mountMemberExtraRoutes} from './member-extra-routes';
 import {mountGroupAccessRoutes} from './group-access-routes';
+import {mountStaffItemRoutes} from './staff-item-routes';
 import {registrationPolicy,registrationFields,signupChoice,signupSql} from './registration-policy';
 import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
 import {photoMarkup} from './profile-photo';
@@ -861,6 +862,7 @@ app.use('/admin/*',async(c,next)=>{if(!isAdmin(c))return error(c,'관리자만 �
 mountServiceRoutes(app,{page,error,rate});
 mountMemberExtraRoutes(app,{page,error,rate});
 mountGroupAccessRoutes(app,{page,error,rate});
+mountStaffItemRoutes(app,{page,error,rate});
 app.get('/admin/password-reset',async c=>{
  const s=await settings(c);
  return page(c,'비밀번호 찾기 설정',form('/admin/password-reset',token(c),select('이메일 재설정','enabled',[[0,'중지'],[1,'사용']],s.password_reset_enabled||'0')+button('저장'))+'<p class="muted">메일 연결 '+(mailReady(c.env)?'설정됨':'미설정')+' · 실제 발송 가능 주소 및 인증은 운영자가 별도 확인해야 합니다. 인증한 일반 회원만 사용할 수 있으며 15분 일회용 코드로 기존 세션을 모두 해지합니다.</p>',200,true);
