@@ -9,12 +9,17 @@ async function get(path){const r=await fetch(base+path,{redirect:'manual'});retu
 function check(name,ok){assert.ok(ok,name);count++;console.log('PASS '+name);}
 const h=await get('/health');check('pages dynamic engine',h.status===200&&JSON.parse(h.body).engine==='CloudBoard'&&JSON.parse(h.body).version===version);check('preview noindex',h.headers.get('x-robots-tag')?.includes('noindex'));
 const home=await get('/');check('home uses dynamic rendering',home.status===200&&home.body.includes('자유게시판')&&home.headers.get('cache-control')?.includes('no-store'));
-const css=await get('/style.css?v=0.13.0');check('static CSS served',css.status===200&&css.headers.get('content-type')?.includes('text/css'));check('static CSS cache policy',css.headers.get('cache-control')?.includes('max-age=300'));
+const css=await get('/style.css?v=0.14.0');check('static CSS served',css.status===200&&css.headers.get('content-type')?.includes('text/css'));check('static CSS cache policy',css.headers.get('cache-control')?.includes('max-age=300'));
 for(const path of ['/editor.js','/upload.js','/site-popup.js']){const r=await get(path);check('static '+path,r.status===200&&/javascript/.test(r.headers.get('content-type')||''));}
 const login=await get('/login');check('login cookie',login.status===200&&login.headers.getSetCookie().some(s=>s.startsWith('cb_csrf=')&&/HttpOnly/i.test(s)&&/SameSite=Lax/i.test(s)&&(!remote||/; Secure/i.test(s))));check('login CSP',login.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
 check('unauthenticated admin denied',(await get('/admin')).status===403);
 check('unauthenticated stats denied',(await get('/admin/stats')).status===403);
 check('unauthenticated backup denied',(await get('/admin/backup')).status===403);
+check('unauthenticated report management denied',(await get('/admin/reports')).status===403);
+check('unauthenticated moderation policy denied',(await get('/admin/moderation')).status===403);
+check('unauthenticated own reports denied',(await get('/account/reports')).status===403);
+check('guest direct post report denied',(await get('/board/free/post/1/report')).status===403);
+check('guest direct comment report denied',(await get('/board/free/post/1/comment/1/report')).status===403);
 check('unknown route is 404',(await get('/qa-pages-unknown')).status===404);
 for(const path of ['/_worker.js','/_worker.js.map','/_routes.json','/_headers','/wrangler.jsonc','/src/index.ts','/.dev.vars','/package.json']){const r=await get(path);check('private artifact not exposed '+path,r.status===404);}
 if(remote){check('registration disabled',(await get('/register')).status===403);check('unlicensed vendor not published',(await get('/vendor/tinymce-8.11.1/tinymce.min.js')).status===404);}

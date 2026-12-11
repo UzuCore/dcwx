@@ -1,0 +1,112 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {literalTerm,containsForbidden,reportReason,reportState,contentPolicy,policyGuard,reportContent,blockAuthor,reviewReport,pruneReports,REPORT_RETENTION,reportTargetSql,targetArgs} from '../src/moderation.ts';
+function fixture(){
+ const sql=new DatabaseSync(':memory:');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','o@invalid.test','Owner','fixture','member',2),(2,'reader','r@invalid.test','Reader','fixture','member',2),(3,'admin','a@invalid.test','Admin','fixture','admin',10),(4,'other','b@invalid.test','Other','fixture','member',2);INSERT INTO posts(id,board_id,author_id,title,body) VALUES(1,2,1,'First','body'),(2,2,1,'Second','other');INSERT INTO posts(id,board_id,author_id,title,body,secret) VALUES(3,2,1,'Private','private',1);INSERT INTO comments(id,post_id,author_id,body) VALUES(1,1,4,'First comment'),(2,2,4,'Other comment');");
+ let reads=0;
+ const stmt=(query:string,a:any[]=[])=>({bind(...args:any[]){return stmt(query,args)},async first(){return sql.prepare(query).get(...a)??null;},async all(){reads++;return {results:sql.prepare(query).all(...a)}},async run(){return {meta:sql.prepare(query).run(...a)}}});
+ const db={prepare:stmt} as unknown as D1Database;
+ return {sql,db,reads:()=>reads};
+}
+const target={uid:2,post:1,slug:'free',comment:0};
+test('normalized literal matching has bounded input and never interprets regular expressions',()=>{
+ assert.equal(literalTerm(' Ａd\u200b   ＴＥＳＴ '),'ad test');
+ assert.equal(literalTerm('x'),null);assert.equal(literalTerm('a'.repeat(65)),null);
+ assert.equal(literalTerm('x\u0000y'),null);assert.equal(literalTerm('.*'),'.*');
+ assert.equal(containsForbidden(['ad test'],'AD\u200d  TEST'),true);
+ assert.equal(containsForbidden(['.*'],'innocent'),false);
+ assert.equal(containsForbidden(['.*'],'a.*b'),true);
+ assert.equal(reportReason('other'),'other');assert.equal(reportReason('arbitrary'),null);
+ assert.equal(reportState('resolved'),'resolved');assert.equal(reportState('unknown'),'open');
+});
+test('default-off policy, bounded rule list, admin exemption and atomic revision guard',async()=>{
+ const {sql,db,reads}=fixture();
+ const initial=await contentPolicy(db,false,'bad');
+ assert.equal(initial.blocked,false);
+ sql.exec("INSERT INTO forbidden_terms(term,created_by) VALUES('bad',3);UPDATE moderation_policy SET filter_enabled=1 WHERE id=1");
+ const next=await contentPolicy(db,false,'ＢＡＤ');
+ assert.equal(next.blocked,true);assert.ok(next.revision!>initial.revision!);
+ const n=reads();assert.deepEqual(await contentPolicy(db,true,'bad'),{revision:null,blocked:false});assert.equal(reads(),n);
+ assert.equal(sql.prepare('SELECT '+policyGuard+' AS ok').get(initial.revision)!.ok,0);
+ assert.equal(sql.prepare('SELECT '+policyGuard+' AS ok').get(next.revision)!.ok,1);
+ assert.equal(sql.prepare('SELECT '+policyGuard+' AS ok').get(null)!.ok,1);
+ const add=sql.prepare('INSERT INTO forbidden_terms(term,created_by) VALUES (?,3)');
+ for(let i=0;i<99;i++)add.run('term'+i);
+ assert.throws(()=>add.run('overflow'),/forbidden_terms_cap/);
+ assert.equal((await contentPolicy(db,false,'term98')).blocked,true);
+ sql.exec("DELETE FROM forbidden_terms WHERE term='bad';UPDATE moderation_policy SET filter_enabled=0 WHERE id=1");
+ assert.equal((await contentPolicy(db,false,'bad')).blocked,false);
+ assert.equal(sql.prepare('SELECT '+policyGuard+' AS ok').get(next.revision)!.ok,0);
+ sql.close();
+});
+test('reports and blocks atomically respect actual target, private/paid visibility, member activity and identity',async()=>{
+ const {sql,db}=fixture();
+ for(const t of [{...target,uid:1},{...target,uid:3},{...target,uid:999},{...target,post:3},{...target,slug:'notice'},{...target,comment:2},{...target,comment:999}]){
+  assert.equal(await reportContent(db,t,'spam',''),false);
+  assert.equal(await blockAuthor(db,t),false);
+ }
+ sql.exec("UPDATE settings SET value='1' WHERE key='points_enabled';UPDATE boards SET read_cost=1 WHERE id=2");
+ assert.equal(await reportContent(db,target,'spam',''),false);
+ assert.equal(await blockAuthor(db,target),false);
+ sql.exec("UPDATE settings SET value='0' WHERE key='points_enabled';UPDATE users SET active=0 WHERE id=2");
+ assert.equal(await reportContent(db,target,'spam',''),false);
+ sql.exec('UPDATE users SET active=1 WHERE id=2;UPDATE boards SET read_level=3 WHERE id=2');
+ assert.equal(await reportContent(db,target,'spam',''),false);
+ sql.exec('UPDATE boards SET read_level=0 WHERE id=2;UPDATE boards SET enabled=0 WHERE id=2');
+ assert.equal(await blockAuthor(db,target),false);
+ sql.exec('UPDATE boards SET enabled=1 WHERE id=2');
+ assert.equal(sql.prepare(reportTargetSql).get(...targetArgs(target))!.target_user_id,1);
+ const results=await Promise.all([reportContent(db,target,'spam','detail'),reportContent(db,target,'spam','duplicate')]);
+ assert.equal(results.filter(Boolean).length,1);
+ assert.equal(await reportContent(db,{...target,comment:1},'abuse',''),true);
+ assert.equal(await blockAuthor(db,{...target,comment:1}),true);
+ assert.equal(await blockAuthor(db,{...target,comment:1}),false);
+ assert.equal(sql.prepare('SELECT blocked_user_id FROM message_blocks WHERE user_id=2').get()!.blocked_user_id,4);
+ assert.throws(()=>sql.exec("INSERT INTO messages(sender_id,recipient_id,request_key,subject,body) VALUES(4,2,'blocked','test','test')"),/message_unavailable/);
+ assert.throws(()=>sql.exec("INSERT INTO messages(sender_id,recipient_id,request_key,subject,body) VALUES(2,4,'blocked2','test','test')"),/message_unavailable/);
+ sql.exec('UPDATE comments SET deleted=1 WHERE id=1');
+ assert.equal(await reportContent(db,{...target,uid:1,comment:1},'spam',''),false);
+ assert.equal(await reviewReport(db,1,2,'resolved'),false);
+ assert.equal(await reviewReport(db,1,3,'resolved'),true);
+ assert.equal(await reviewReport(db,1,3,'dismissed'),false);
+ assert.equal(sql.prepare('SELECT open_count FROM report_quota').get()!.open_count,1);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='report.resolved'").get()!.n,1);
+ assert.equal(sql.prepare('SELECT deleted FROM posts WHERE id=1').get()!.deleted,0);
+ await pruneReports(db,Math.floor(Date.now()/1000)+REPORT_RETENTION+1);
+ assert.equal(sql.prepare('SELECT total_count FROM report_quota').get()!.total_count,1);
+ assert.equal(sql.prepare('SELECT state FROM content_reports').get()!.state,'open');
+ sql.close();
+});
+test('pending report quota is bounded per reporter and review releases only open capacity',async()=>{
+ const {sql,db}=fixture(),add=sql.prepare("INSERT INTO posts(board_id,author_id,title,body) VALUES(2,1,'qa','qa') RETURNING id");
+ let first=0;
+ for(let i=0;i<20;i++){const id=Number(add.get()!.id);if(!i)first=id;assert.equal(await reportContent(db,{...target,post:id},'other',''),true);}
+ const extra=Number(add.get()!.id);
+ await assert.rejects(reportContent(db,{...target,post:extra},'spam',''),/report_capacity/);
+ const report=Number(sql.prepare('SELECT id FROM content_reports WHERE post_id=?').get(first)!.id);
+ assert.equal(await reviewReport(db,report,3,'dismissed'),true);
+ assert.equal(await reportContent(db,{...target,post:extra},'spam',''),true);
+ const q=sql.prepare('SELECT open_count,total_count FROM report_quota').get()!;
+ assert.equal(q.open_count,20);assert.equal(q.total_count,21);
+ sql.close();
+});
+test('spam control enforces atomic cooldown and exact previous body; uses author indexes and exempts administrators',()=>{
+ const {sql}=fixture();
+ sql.exec("UPDATE posts SET created_at=unixepoch()-121;UPDATE comments SET created_at=unixepoch()-121;UPDATE moderation_policy SET spam_enabled=1");
+ const post=sql.prepare("INSERT INTO posts(board_id,author_id,title,body) VALUES(2,1,'test',?) RETURNING id");
+ const a=Number(post.get('new')!.id);assert.throws(()=>post.get('different'),/moderation_flood/);
+ sql.prepare('UPDATE posts SET created_at=unixepoch()-11 WHERE id=?').run(a);
+ assert.throws(()=>post.get('new'),/moderation_flood/);assert.ok(post.get('different')!.id);
+ const c=sql.prepare("INSERT INTO comments(post_id,author_id,body) VALUES(1,4,?) RETURNING id");
+ const cid=Number(c.get('new')!.id);assert.throws(()=>c.get('different'),/moderation_flood/);
+ sql.prepare('UPDATE comments SET created_at=unixepoch()-6 WHERE id=?').run(cid);
+ assert.throws(()=>c.get('new'),/moderation_flood/);assert.ok(c.get('different')!.id);
+ sql.exec("INSERT INTO posts(board_id,author_id,title,body) VALUES(2,3,'admin','same'),(2,3,'admin','same');UPDATE moderation_policy SET spam_enabled=0");
+ assert.ok(post.get('different')!.id);
+ for(const t of ['posts','comments'])assert.match(sql.prepare('EXPLAIN QUERY PLAN SELECT created_at,body FROM '+t+' WHERE author_id=? ORDER BY id DESC LIMIT 1').all(1).map(x=>x.detail).join(' '),new RegExp(t+'_author'));
+ sql.close();
+});

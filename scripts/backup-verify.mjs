@@ -25,6 +25,10 @@ export function verifyDump(file){
   if(!q||q.used_bytes!==q.expected)throw Error('Attachment reservation mismatch');
   const ledger=db.prepare('SELECT 1 FROM users u WHERE u.point_balance<>COALESCE((SELECT SUM(delta) FROM point_ledger l WHERE l.user_id=u.id),0) LIMIT 1').get();
   if(ledger)throw Error('Point ledger balance mismatch');
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='content_reports'").get()){
+   const report=db.prepare("SELECT open_count,total_count,(SELECT COUNT(*) FROM content_reports WHERE state='open') AS expected_open,(SELECT COUNT(*) FROM content_reports) AS expected_total FROM report_quota WHERE id=1").get();
+   if(!report||report.open_count!==report.expected_open||report.total_count!==report.expected_total)throw Error('Report quota mismatch');
+  }
   return {bytes,counts};
  }finally{db.close();}
 }
