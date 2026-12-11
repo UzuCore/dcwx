@@ -42,9 +42,9 @@ export function homeFeed(config:HomeConfig,rows:readonly HomeRow[]){
   (entries.length?'<ul class="feed-rows">'+entries.map(r=>'<li><span class="feed-board">'+e(r.board_name)+'</span><a class="feed-title" href="/board/'+e(encodeURIComponent(r.slug))+'/post/'+r.id+'">'+e(r.title)+'</a><span class="feed-meta">'+(k==='popular'?'추천 '+r.good_count+' · 댓글 '+r.comment_count:e(date.format(new Date(r.created_at*1000))))+'</span></li>').join('')+'</ul>':'<p class="empty">표시할 게시글이 없습니다.</p>')+'</section>';
  }).join('')+'</div><p class="muted feed-note">최신·인기: 최근 '+DISCOVERY_WINDOW+'개 게시 기록 기준 · 공지: 최근 '+NOTICE_WINDOW+'개 공지 후보 · 비밀글과 현재 열람 제한 글은 제외합니다.</p>';
 }
-export type BoardOrder='latest'|'popular'|'comments';
-export const boardOrder=(s:string):BoardOrder|null=>s==='latest'||s==='popular'||s==='comments'?s:null;
-export const rankedOrderSql=(order:Exclude<BoardOrder,'latest'>)=>order==='popular'?'p.good_count DESC,p.comment_count DESC,p.id DESC':'p.comment_count DESC,p.good_count DESC,p.id DESC';
+export type BoardOrder='latest'|'popular'|'comments'|'views';
+export const boardOrder=(s:string):BoardOrder|null=>s==='latest'||s==='popular'||s==='comments'||s==='views'?s:null;
+export const rankedOrderSql=(order:Exclude<BoardOrder,'latest'>)=>order==='views'?'p.view_count DESC,p.id DESC':order==='popular'?'p.good_count DESC,p.comment_count DESC,p.id DESC':'p.comment_count DESC,p.good_count DESC,p.id DESC';
 export const boardCandidatesSql="WITH candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=? AND deleted=0 ORDER BY id DESC LIMIT "+DISCOVERY_WINDOW+") ";
 export function boardSearchClause(mode:'all'|'title'|'body',bodyAllowed:boolean){
  if(mode==='body')return {sql:bodyAllowed?"p.body LIKE ? ESCAPE '\\'":"0",patterns:bodyAllowed?1:0};

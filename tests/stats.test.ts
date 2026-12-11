@@ -49,7 +49,7 @@ test('bounded daily and board activity includes only the selected KST range and 
  sql.prepare('INSERT INTO visit_buckets VALUES(?,1,0,1)').run(ts-300);
  sql.prepare('INSERT INTO visit_buckets VALUES(?,3,0,3)').run(ts-86400);
  const data=await loadStats(db,ts,7);
- assert.equal(data.rows.length,7);assert.equal(data.rows[0].first_visits,3);assert.equal(data.rows[0].users,1);assert.equal(data.rows[0].posts,ACTIVITY_LIMIT);assert.equal(data.rows[0].comments,1);assert.equal(data.rows[1].guests,3);assert.equal(data.recent.guests,3);assert.equal(data.recent.members,1);assert.deepEqual(data.limited,[false,true,false]);assert.equal(data.boards[0].n,ACTIVITY_LIMIT);
+ assert.equal(data.hours.reduce((a,b)=>a+b,0),7);assert.equal(data.weekdays.reduce((a,b)=>a+b,0),7);assert.equal(data.rows.length,7);assert.equal(data.rows[0].first_visits,3);assert.equal(data.rows[0].users,1);assert.equal(data.rows[0].posts,ACTIVITY_LIMIT);assert.equal(data.rows[0].comments,1);assert.equal(data.rows[1].guests,3);assert.equal(data.recent.guests,3);assert.equal(data.recent.members,1);assert.deepEqual(data.limited,[false,true,false]);assert.equal(data.boards[0].n,ACTIVITY_LIMIT);
  for(const s of ['users','posts','comments'] as const){const plan=sql.prepare('EXPLAIN QUERY PLAN '+activitySql(s)).all(ts-7*86400,ts).map(x=>x.detail).join(' ');assert.match(plan,new RegExp(s+'_created_idx'));}
  const dashboard=await loadDashboardTrend(db,ts);assert.equal(dashboard.rows.length,7);assert.equal(dashboard.rows[0].posts,DASHBOARD_LIMIT);assert.deepEqual(dashboard.limited,[false,true,false]);
  assert.match(sql.prepare('EXPLAIN QUERY PLAN '+boardActivitySql).all(ts-7*86400,ts).map(x=>x.detail).join(' '),/posts_created_idx/);

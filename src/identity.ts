@@ -1,7 +1,7 @@
 import {digest,escapeHtml as e,randomToken,validEmail} from './security.ts';
 export const RECOVERY_SECONDS=30*86400;
 export const EMAIL_TTL=900;
-export type ChallengeAction='login'|'register'|'recover';
+export type ChallengeAction='login'|'register'|'recover'|'password-reset';
 export type ChallengeConfig={TURNSTILE_REQUIRED?:string;TURNSTILE_SITE_KEY?:string;TURNSTILE_SECRET_KEY?:string};
 export type MailBinding={send(message:{to:string;from:string;subject:string;text:string}):Promise<unknown>};
 export type MailConfig={EMAIL?:MailBinding;EMAIL_FROM?:string};

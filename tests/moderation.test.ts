@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {reportQueue,openReasonSql,reportSummary} from '../src/report-insights.ts';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -74,6 +75,8 @@ test('reports and blocks atomically respect actual target, private/paid visibili
  assert.equal(await reviewReport(db,1,3,'resolved'),true);
  assert.equal(await reviewReport(db,1,3,'dismissed'),false);
  assert.equal(sql.prepare('SELECT open_count FROM report_quota').get()!.open_count,1);
+ const query=reportQueue('open','abuse',999)!;assert.equal(sql.prepare(query.sql).all(...query.args).length,1);assert.equal(reportQueue('open','invalid',999),null);
+ assert.ok(reportSummary(sql.prepare(openReasonSql).all() as any).includes('괴롭힘·욕설'));
  assert.equal(sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='report.resolved'").get()!.n,1);
  assert.equal(sql.prepare('SELECT deleted FROM posts WHERE id=1').get()!.deleted,0);
  await pruneReports(db,Math.floor(Date.now()/1000)+REPORT_RETENTION+1);

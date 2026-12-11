@@ -301,4 +301,5 @@ html[data-ui="public"] .feed-title:hover{color:var(--cb-cyan)}
 html[data-ui="public"] .feed-meta{font-size:11px;color:var(--cb-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 html[data-ui="public"] .home-feed-panel>.empty{margin:0;padding:16px}
 html[data-ui="public"] .feed-note{margin:0 0 24px}
+.gallery-preview{display:block;width:100%;max-width:100%;height:clamp(100px,14vw,170px);object-fit:cover;border-radius:4px;margin-bottom:8px;background:var(--cb-raised)}
 @media(max-width:480px){html[data-ui="public"] .feed-rows li{grid-template-columns:minmax(0,1fr) auto;gap:3px 9px}html[data-ui="public"] .feed-board{grid-column:1/-1}html[data-ui="public"] .feed-title{grid-column:1}html[data-ui="public"] .feed-meta{grid-column:2}}

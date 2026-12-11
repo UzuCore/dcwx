@@ -18,6 +18,7 @@ export async function recordVisit(db:D1Database,event:VisitEvent){
 }
 export const pruneVisits=(db:D1Database,ts:number)=>db.prepare('DELETE FROM visit_buckets WHERE bucket IN (SELECT bucket FROM visit_buckets WHERE bucket<? ORDER BY bucket LIMIT 300)').bind(visitBucket(ts-VISIT_RETENTION)).run();
 const dailyVisits="SELECT (bucket+32400)/86400 AS day,SUM(guests) AS guests,SUM(members) AS members,SUM(first_visits) AS first_visits,SUM(CASE WHEN guests+members>="+VISIT_CAP+" THEN 1 ELSE 0 END) AS capped FROM visit_buckets WHERE bucket>=? AND bucket<=? GROUP BY day";
+const periodVisits="SELECT ((bucket+32400)/3600)%24 AS hour,(((bucket+32400)/86400)+4)%7 AS weekday,SUM(guests+members) AS n FROM visit_buckets WHERE bucket>=? AND bucket<=? GROUP BY hour,weekday";
 const recentVisits="SELECT COALESCE(SUM(guests),0) AS guests,COALESCE(SUM(members),0) AS members,COALESCE(SUM(CASE WHEN guests+members>="+VISIT_CAP+" THEN 1 ELSE 0 END),0) AS capped FROM visit_buckets WHERE bucket>=? AND bucket<=?";
 export function activitySql(source:'users'|'posts'|'comments',limit:typeof ACTIVITY_LIMIT|typeof DASHBOARD_LIMIT=ACTIVITY_LIMIT){
  // A fixed allowlist is the only source of SQL identifiers.
@@ -39,7 +40,7 @@ export async function loadDashboardTrend(db:D1Database,ts:number){
 }
 export async function loadStats(db:D1Database,ts:number,days:7|30){
  const start=dayStart(kstDay(ts)-days+1),bucket=visitBucket(ts);
- const r=await db.batch([db.prepare(dailyVisits).bind(start,bucket),db.prepare(recentVisits).bind(bucket-2*VISIT_SECONDS,bucket),...activitySources.map(s=>db.prepare(activitySql(s)).bind(start,ts)),db.prepare(boardActivitySql).bind(start,ts)]);
+ const r=await db.batch([db.prepare(dailyVisits).bind(start,bucket),db.prepare(recentVisits).bind(bucket-2*VISIT_SECONDS,bucket),...activitySources.map(s=>db.prepare(activitySql(s)).bind(start,ts)),db.prepare(boardActivitySql).bind(start,ts),db.prepare(periodVisits).bind(start,bucket)]);
  const visits=r[0].results as Visits[],recent=(r[1].results[0] as Recent|undefined)??{guests:0,members:0,capped:0};
  const counts=r.slice(2,5).map(x=>x.results as Count[]);
  const limited=activityLimited(counts,ACTIVITY_LIMIT);
@@ -47,6 +48,9 @@ export async function loadStats(db:D1Database,ts:number,days:7|30){
   const day=kstDay(ts)-i,v=visits.find(x=>x.day===day);
   return {day,first_visits:v?.first_visits??0,guests:v?.guests??0,members:v?.members??0,capped:v?.capped??0,...activityAt(counts,day)};
  });
- return {rows,recent,limited,boards:r[5].results as BoardCount[]};
+ const periods=r[6].results as {hour:number;weekday:number;n:number}[];
+ const hours=Array.from({length:24},(_,i)=>periods.filter(x=>x.hour===i).reduce((s,x)=>s+x.n,0));
+ const weekdays=Array.from({length:7},(_,i)=>periods.filter(x=>x.weekday===i).reduce((s,x)=>s+x.n,0));
+ return {rows,recent,limited,boards:r[5].results as BoardCount[],hours,weekdays};
 }
 export type OperationStatus={maintenance_at:number;backup_verified_at:number;backup_bytes:number};

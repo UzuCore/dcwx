@@ -2,7 +2,7 @@ export const MAX_FILE_BYTES=20_000_000;
 export const STORAGE_LIMIT=9_000_000_000;
 export const STORAGE_WARNING=8_000_000_000;
 export const OP_LIMITS={A:{day:5000,month:800000},B:{day:20000,month:8000000}} as const;
-export type Attachment={id:number;post_id:number;uploader_id:number;object_key:string;name:string;bytes:number;state:'pending'|'active'|'deleting';created_at:number;updated_at:number;image_mime?:string|null};
+export type Attachment={id:number;post_id:number;uploader_id:number;object_key:string;name:string;bytes:number;state:'pending'|'active'|'deleting';created_at:number;updated_at:number;image_mime?:string|null;description:string;download_count:number};
 export type StorageQuota={used_bytes:number;max_bytes:number;warning_bytes:number};
 export function safeFileName(name:string){
  const cleaned=Array.from(name.normalize('NFC').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g,'_').trim()).slice(0,160).join('');
@@ -28,7 +28,7 @@ export async function reserveOperation(db:D1Database,kind:'A'|'B',date=new Date(
  return !!result;
 }
 export async function quota(db:D1Database){return db.prepare('SELECT used_bytes,max_bytes,warning_bytes FROM storage_quota WHERE id=1').first<StorageQuota>();}
-export async function attachmentList(db:D1Database,post:number){return (await db.prepare('SELECT id,name,bytes,image_mime FROM attachments WHERE post_id=? AND state=? ORDER BY id LIMIT 10').bind(post,'active').all<Pick<Attachment,'id'|'name'|'bytes'|'image_mime'>>()).results;}
+export async function attachmentList(db:D1Database,post:number){return (await db.prepare('SELECT id,name,bytes,image_mime,description,download_count FROM attachments WHERE post_id=? AND state=? ORDER BY id LIMIT 10').bind(post,'active').all<Pick<Attachment,'id'|'name'|'bytes'|'image_mime'|'description'|'download_count'>>()).results;}
 export async function reserveAttachment(db:D1Database,post:number,uid:number,key:string,name:string,bytes:number,mime?:string){
  if(mime)return db.prepare('INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes,image_mime) VALUES (?,?,?,?,?,?) RETURNING id').bind(post,uid,key,name,bytes,mime).first<{id:number}>();
  return db.prepare('INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes) VALUES (?,?,?,?,?) RETURNING id').bind(post,uid,key,name,bytes).first<{id:number}>();

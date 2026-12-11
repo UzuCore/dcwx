@@ -1,0 +1,29 @@
+import {escapeHtml as e} from './security.ts';
+import {link,table,fmtDate} from './views.ts';
+export const VIEW_CAP=1000;
+// One coarse, short-lived last-view cookie, not a browser identifier.
+export function viewEvent(post:number,ts:number,previous:string,purpose:string){
+ if(!Number.isSafeInteger(post)||post<=0||!Number.isSafeInteger(ts)||ts<0||/prefetch|prerender/i.test(purpose))return null;
+ const bucket=Math.floor(ts/300),value=post+'.'+bucket;
+ return previous===value?null:value;
+}
+export const recordViewSql="UPDATE posts SET view_count=view_count+1 WHERE id=? AND board_id=? AND deleted=0 AND secret=0 AND view_count<2147483647 AND EXISTS(SELECT 1 FROM boards b WHERE b.id=posts.board_id AND b.enabled=1 AND b.list_level=0 AND b.read_level=0 AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1')) AND EXISTS(SELECT 1 FROM settings WHERE key='post_views_enabled' AND value='1') AND EXISTS(SELECT 1 FROM post_view_quota WHERE id=1 AND (day<unixepoch()/86400 OR (day=unixepoch()/86400 AND hits<"+VIEW_CAP+")))";
+export const recordView=(db:D1Database,post:number,board:number)=>db.prepare(recordViewSql).bind(post,board).run();
+export const recordDownloadSql="UPDATE attachments SET download_count=download_count+1 WHERE id=? AND post_id=? AND state='active' AND download_count<2147483647 AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id WHERE p.id=attachments.post_id AND p.deleted=0 AND p.secret=0 AND b.enabled=1 AND b.list_level=0 AND b.read_level=0 AND b.download_level=0 AND ((b.read_cost=0 AND b.download_cost=0) OR (SELECT value FROM settings WHERE key='points_enabled')<>'1')) AND EXISTS(SELECT 1 FROM settings WHERE key='download_counts_enabled' AND value='1') AND EXISTS(SELECT 1 FROM download_count_quota WHERE id=1 AND (day<unixepoch()/86400 OR (day=unixepoch()/86400 AND hits<1000)))";
+const publicGate="p.deleted=0 AND p.secret=0 AND b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1')";
+export const latestCommentsSql="WITH recent AS MATERIALIZED (SELECT id FROM comments INDEXED BY comments_public_recent_idx WHERE deleted=0 AND id<? ORDER BY id DESC LIMIT 500) SELECT x.id,p.id AS post_id,p.title,b.slug,b.name AS board_name,x.created_at FROM recent r CROSS JOIN comments x ON x.id=r.id CROSS JOIN posts p ON p.id=x.post_id CROSS JOIN boards b ON b.id=p.board_id WHERE x.deleted=0 AND "+publicGate+" ORDER BY x.id DESC LIMIT 21";
+export const memberPostsSql="WITH recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_author_idx WHERE author_id=? AND id<? ORDER BY id DESC LIMIT 500) SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at FROM recent r CROSS JOIN posts p ON p.id=r.id CROSS JOIN boards b ON b.id=p.board_id WHERE "+publicGate+" ORDER BY p.id DESC LIMIT 21";
+export type ActivityItem={id:number;post_id?:number;title:string;slug:string;board_name:string;created_at:number};
+export function activityTable(rows:ActivityItem[]){
+ return table(['게시판','게시글','날짜'],rows.map(r=>[e(r.board_name),link('/board/'+r.slug+'/post/'+(r.post_id??r.id)+(r.post_id?'?comments_after='+Math.max(0,r.id-1)+'#comment-'+r.id:''),r.title),fmtDate(r.created_at)]));
+}
+// Export only non-secret administrative metadata, one bounded page, no emails or hashes.
+export function csvCell(value:unknown){
+ let s=String(value??'').replace(/[\r\n\u0000-\u001f\u007f]/g,' ');
+ if(/^\s*[=+\-@＝＋－＠]/u.test(s))s="'"+s;
+ return '"'+s.replace(/"/g,'""')+'"';
+}
+export type ExportMember={id:number;username:string;display_name:string;role:string;level:number;active:number;created_at:number};
+export function memberCsv(rows:readonly ExportMember[]){
+ return '\uFEFF'+[['ID','아이디','닉네임','역할','등급','활성','가입일(KST)'].map(csvCell).join(','),...rows.map(r=>[r.id,r.username,r.display_name,r.role,r.level,r.active,fmtDate(r.created_at)].map(csvCell).join(','))].join('\r\n')+'\r\n';
+}

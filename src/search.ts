@@ -2,7 +2,7 @@ import {accessGate} from './access-points.ts';
 import {escapeLike} from './security.ts';
 export const SEARCH_SPAN=500;
 export const SEARCH_TAKE=20;
-export type SearchMode='all'|'title'|'body';
+export type SearchMode='all'|'title'|'body'|'author';
 export type SearchActor={uid:number;admin:boolean;level:number};
 export type SearchRow={id:number;title:string;slug:string;board_name:string;created_at:number;author_id:number;display_name:string;profile_public:number;secret:number;readable:number};
 export function searchCursor(raw:string){
@@ -26,8 +26,8 @@ export function searchQuery(actor:SearchActor,query:string,mode:SearchMode,befor
  const gate="(actor.admin=1 OR b.read_level<=actor.lvl) AND "+accessGate('read');
  const body="CASE WHEN "+gate+" THEN p.body LIKE ? ESCAPE '\\' ELSE 0 END";
  const title="p.title LIKE ? ESCAPE '\\'";
- const match=mode==='title'?title:mode==='body'?body:"("+title+" OR "+body+")";
- const sql="WITH actor AS (SELECT CAST(? AS INTEGER) uid,CAST(? AS INTEGER) admin,CAST(? AS INTEGER) lvl) SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at,p.author_id,u.display_name,u.profile_public*u.active AS profile_public,p.secret,CASE WHEN "+gate+" THEN 1 ELSE 0 END AS readable FROM posts p NOT INDEXED JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=p.author_id CROSS JOIN actor WHERE p.id>=? AND p.id<? AND p.deleted=0 AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=actor.lvl AND (p.secret=0 OR p.author_id=actor.uid)))"+(board?" AND b.slug=?":"")+(filters.category?" AND p.category=?":"")+(filters.since?" AND p.created_at>=?":"")+" AND "+match+" ORDER BY p.id DESC LIMIT "+(SEARCH_TAKE+1);
+ const match=mode==='author'?"u.display_name LIKE ? ESCAPE '\\'":mode==='title'?title:mode==='body'?body:"("+title+" OR "+body+")";
+ const sql="WITH actor AS (SELECT CAST(? AS INTEGER) uid,CAST(? AS INTEGER) admin,CAST(? AS INTEGER) lvl) SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at,p.author_id,u.display_name,u.profile_public*u.active AS profile_public,p.secret,CASE WHEN "+gate+" THEN 1 ELSE 0 END AS readable FROM posts p NOT INDEXED JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=p.author_id CROSS JOIN actor WHERE p.id>=? AND p.id<? AND p.deleted=0 AND (actor.admin=1 OR b.search_enabled=1) AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=actor.lvl AND (p.secret=0 OR p.author_id=actor.uid)))"+(board?" AND b.slug=?":"")+(filters.category?" AND p.category=?":"")+(filters.since?" AND p.created_at>=?":"")+" AND "+match+" ORDER BY p.id DESC LIMIT "+(SEARCH_TAKE+1);
  const args=[actor.uid,actor.admin?1:0,actor.level,w.low,w.before,...(board?[board]:[]),...(filters.category?[filters.category]:[]),...(filters.since?[filters.since]:[]),...(mode==='all'?[pattern,pattern]:[pattern])];
  return {sql,args};
 }

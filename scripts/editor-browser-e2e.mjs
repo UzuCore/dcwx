@@ -75,7 +75,7 @@ try{
  // Verify the actual browser layout across desktop, tablet, and small mobile widths.
  for(const width of [1920,1366,1024,768,390,320]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
-  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/admin/stats','/admin/backup','/admin/reports','/admin/moderation','/admin/posts','/admin/permissions','/board/free','/search']){
+  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/admin/stats','/admin/backup','/admin/reports','/admin/moderation','/admin/posts','/admin/permissions','/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/staff/inquiries','/','/latest-comments','/polls','/board/free','/search']){
    await call('Page.navigate',{url:base+path});
    await waitFor("location.pathname==="+JSON.stringify(path)+"&&document.readyState==='complete'&&document.querySelector('main')!==null");
    const m=await evalJS("(()=>{const main=document.querySelector('main'),side=document.querySelector('.shell aside'),r=main.getBoundingClientRect(),s=side?.getBoundingClientRect(),client=document.documentElement.clientWidth;return {width:innerWidth,client,scroll:document.documentElement.scrollWidth,main:Math.round(r.width),left:r.left,right:r.right,side:!!side,sideBottom:s?.bottom??0,sideRight:s?.right??0,top:r.top,tableOverflow:[...document.querySelectorAll('.table-wrap')].every(t=>t.getBoundingClientRect().right<=client+1)}})()");

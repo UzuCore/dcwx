@@ -33,6 +33,13 @@ export function verifyDump(file){
    const bulk=db.prepare('SELECT job_count,(SELECT COUNT(*) FROM post_bulk_jobs) AS expected FROM post_bulk_quota WHERE id=1').get();
    if(!bulk||bulk.job_count!==bulk.expected)throw Error('Bulk job quota mismatch');
   }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='inquiry_quota'").get()){
+   const r=db.prepare('SELECT total_count,(SELECT COUNT(*) FROM inquiries) AS expected FROM inquiry_quota WHERE id=1').get();
+   if(!r||r.total_count!==r.expected)throw Error('Inquiry quota mismatch');
+  }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='polls'").get()){
+   if(db.prepare("SELECT 1 FROM polls p WHERE p.vote_count<>(SELECT COUNT(*) FROM poll_votes v WHERE v.poll_id=p.id) OR EXISTS(SELECT 1 FROM json_each(p.choice_counts) c WHERE c.type<>'integer' OR c.value<>(SELECT COUNT(*) FROM poll_votes v WHERE v.poll_id=p.id AND v.choice=c.key)) LIMIT 1").get())throw Error('Poll vote totals mismatch');
+  }
   return {bytes,counts};
  }finally{db.close();}
 }

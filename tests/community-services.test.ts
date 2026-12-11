@@ -1,0 +1,110 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {grantInput,staffBoardListSql,staffPostListSql,staffPinSql,inquiryAnswerSql,inquiryDetail,pollInput,pollVoteSql,pollCounts,authorPolicy,defaultAuthorPolicy,type Poll} from '../src/community-services.ts';
+import {recordViewSql,recordDownloadSql,viewEvent,latestCommentsSql,memberPostsSql,memberCsv} from '../src/activity-extras.ts';
+import {issuePasswordReset,completePasswordReset,prunePasswordResets} from '../src/password-reset.ts';
+import {digest,verifyPassword} from '../src/security.ts';
+import {searchQuery} from '../src/search.ts';
+function fixture(){
+ const sql=new DatabaseSync(':memory:');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'admin','admin@invalid.test','Admin','fixture','admin',10),(2,'owner','owner@invalid.test','Owner','fixture','member',2),(3,'staff','staff@invalid.test','Staff','fixture','member',3),(4,'other','other@invalid.test','Other','fixture','member',1); INSERT INTO board_groups(id,name) VALUES(2,'Other group'); INSERT INTO boards(id,slug,group_id,name) VALUES(3,'other-board',2,'Other board'); INSERT INTO posts(id,board_id,author_id,title,body,secret) VALUES(1,2,2,'Public','public body',0),(2,2,2,'Private','private body',1),(3,3,2,'Other','other body',0);");
+ function stmt(query:string,args:any[]=[]){return {query,args,bind(...a:any[]){return stmt(query,a);},async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:{changes:Number(sql.prepare(query).run(...args).changes)}};}}}
+ const db={prepare:stmt,async batch(stmts:any[]){sql.exec('BEGIN');try{const r=stmts.map(s=>({results:sql.prepare(s.query).all(...s.args),meta:{changes:0}}));sql.exec('COMMIT');return r;}catch(e){sql.exec('ROLLBACK');throw e;}}} as unknown as D1Database;
+ return {sql,db};
+}
+test('delegated permissions are scoped, current, revocable and do not elevate roles',()=>{
+ const {sql}=fixture();
+ assert.equal(grantInput('inquiry',0),'inquiry');assert.equal(grantInput('admin',0),null);
+ const grant=sql.prepare('INSERT INTO staff_grants(user_id,capability,scope_id) VALUES(?,?,?)');
+ assert.throws(()=>grant.run(1,'board',2),/staff_grant_invalid/);assert.throws(()=>grant.run(3,'board',999),/staff_grant_invalid/);
+ grant.run(3,'board',2);
+ const list=sql.prepare(staffBoardListSql),posts=sql.prepare(staffPostListSql),pin=sql.prepare(staffPinSql);
+ assert.deepEqual(list.all(3).map(x=>x.id),[2]);assert.deepEqual(list.all(4),[]);
+ assert.deepEqual(posts.all(2,3).map(x=>x.id),[1]);assert.deepEqual(posts.all(3,3),[]);
+ assert.equal(pin.get(1,2,2,0,1,3),undefined);assert.equal(pin.get(1,3,3,0,1,3),undefined);
+ assert.equal(pin.get(1,1,2,0,1,3)!.id,1);assert.equal(pin.get(0,1,2,0,0,3),undefined);
+ sql.exec("DELETE FROM staff_grants;INSERT INTO staff_grants VALUES(3,'group',1)");
+ assert.ok(list.all(3).some(x=>x.id===2));assert.ok(!list.all(3).some(x=>x.id===3));
+ sql.exec('UPDATE boards SET read_level=4 WHERE id=2');assert.equal(pin.get(0,1,2,1,0,3),undefined);
+ sql.exec("UPDATE boards SET read_level=0,read_cost=5 WHERE id=2;UPDATE settings SET value='1' WHERE key='points_enabled'");
+ assert.equal(pin.get(0,1,2,1,0,3),undefined);
+ sql.exec("UPDATE settings SET value='0' WHERE key='points_enabled';UPDATE users SET active=0 WHERE id=3");
+ assert.equal(pin.get(0,1,2,1,0,3),undefined);assert.equal(sql.prepare('SELECT role FROM users WHERE id=3').get()!.role,'member');sql.close();
+});
+test('inquiries are immutable; responses are one-time and follow-ups stay with owner',()=>{
+ const {sql}=fixture();sql.exec("INSERT INTO inquiries(owner_id,title,question) VALUES(2,'Question','<script>fixture</script>')");
+ const answer=sql.prepare(inquiryAnswerSql);assert.equal(answer.get('Denied',4,1,4),undefined);
+ assert.throws(()=>sql.exec("INSERT INTO inquiries(owner_id,parent_id,title,question) VALUES(2,1,'Early','test')"),/inquiry_limit/);
+ sql.exec("INSERT INTO staff_grants VALUES(3,'inquiry',0)");
+ assert.equal(answer.get('Answer',3,1,3)!.id,1);assert.equal(answer.get('Again',3,1,3),undefined);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action='inquiry.answer'").get()!.n,1);
+ assert.throws(()=>sql.exec("INSERT INTO inquiries(owner_id,parent_id,title,question) VALUES(4,1,'Other','test')"),/inquiry_limit/);
+ sql.exec("INSERT INTO inquiries(owner_id,parent_id,title,question) VALUES(2,1,'Follow-up','more')");
+ assert.throws(()=>sql.exec("INSERT INTO inquiries(owner_id,parent_id,title,question) VALUES(2,1,'Duplicate','more')"),/UNIQUE/);
+ assert.throws(()=>sql.exec("UPDATE inquiries SET question='changed' WHERE id=1"),/inquiry_answer_denied/);
+ assert.ok(inquiryDetail(sql.prepare('SELECT * FROM inquiries WHERE id=1').get() as any).includes('&lt;script&gt;'));sql.close();
+});
+test('polls have immutable options, atomic counts and current participation checks',()=>{
+ const {sql}=fixture(),ts=Math.floor(Date.now()/1000);
+ assert.equal(pollInput({title:'Test',options:'A\nA',min_level:'1',days:'7'},ts),null);
+ const p=pollInput({title:'Test',options:'A\nB',min_level:'2',days:'7'},ts)!;
+ sql.prepare('INSERT INTO polls(title,options,min_level,closes_at,created_by) VALUES(?,?,?,?,1)').run(p.title,p.options,p.level,p.closes);
+ const vote=sql.prepare(pollVoteSql);assert.throws(()=>vote.get(1,2,0),/poll_vote_denied/);
+ sql.exec('UPDATE polls SET enabled=1 WHERE id=1');
+ assert.throws(()=>vote.get(1,4,0),/poll_vote_denied/);assert.throws(()=>vote.get(1,2,5),/poll_vote_denied/);
+ assert.equal(vote.get(1,2,0)!.poll_id,1);assert.equal(vote.get(1,2,1),undefined);assert.equal(vote.get(1,3,1)!.poll_id,1);
+ const row=sql.prepare('SELECT * FROM polls WHERE id=1').get() as unknown as Poll;
+ assert.equal(row.vote_count,2);assert.deepEqual(pollCounts(row).map(x=>x.n),[1,1,0,0,0,0]);
+ assert.throws(()=>sql.exec('DELETE FROM poll_votes WHERE poll_id=1 AND user_id=2'),/poll_vote_immutable/);
+ sql.exec('UPDATE polls SET enabled=0 WHERE id=1');assert.throws(()=>vote.get(1,1,0),/poll_vote_denied/);sql.close();
+});
+test('author policy validates ranges and search excludes opted-out boards for members',()=>{
+ const {sql}=fixture(),raw=Object.fromEntries(Object.entries(defaultAuthorPolicy).map(([k,v])=>[k,String(v)]));
+ assert.deepEqual(authorPolicy(raw),defaultAuthorPolicy);assert.equal(authorPolicy({...raw,body_min:'20',body_max:'10'}),null);
+ sql.exec('UPDATE boards SET body_min=5,body_max=100,search_enabled=0 WHERE id=2');
+ assert.throws(()=>sql.exec("INSERT INTO posts(board_id,author_id,title,body) VALUES(2,2,'Short','x')"),/board_body_policy/);
+ const q=searchQuery({uid:4,admin:false,level:1},'Owner','author',501);
+ assert.deepEqual(sql.prepare(q.sql).all(...q.args).map(x=>x.id),[3]);
+ const a=searchQuery({uid:1,admin:true,level:10},'Owner','author',501);
+ assert.deepEqual(sql.prepare(a.sql).all(...a.args).map(x=>x.id),[3,2,1]);sql.close();
+});
+test('view and delivery counters are default off, public-only, capped and independent of post revision',()=>{
+ const {sql}=fixture(),view=sql.prepare(recordViewSql);
+ assert.equal(viewEvent(1,600,'',''),'1.2');assert.equal(viewEvent(1,600,'1.2',''),null);assert.equal(viewEvent(1,600,'','prefetch'),null);
+ assert.equal(Number(view.run(1,2).changes),0);sql.exec("UPDATE settings SET value='1' WHERE key='post_views_enabled'");
+ assert.equal(Number(view.run(1,2).changes),1);assert.equal(Number(view.run(2,2).changes),0);
+ assert.equal(sql.prepare('SELECT bulk_revision FROM posts WHERE id=1').get()!.bulk_revision,0);
+ sql.exec("UPDATE post_view_quota SET hits=1000 WHERE id=1");assert.equal(Number(view.run(1,2).changes),0);
+ sql.exec("UPDATE post_view_quota SET day=day-1 WHERE id=1");assert.equal(Number(view.run(1,2).changes),1);
+ sql.exec("INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes) VALUES(1,2,'fixture-object','test.txt',1);UPDATE attachments SET state='active' WHERE id=1;UPDATE boards SET download_level=0 WHERE id=2");
+ const download=sql.prepare(recordDownloadSql);assert.equal(Number(download.run(1,1).changes),0);
+ sql.exec("UPDATE settings SET value='1' WHERE key='download_counts_enabled'");
+ assert.equal(Number(download.run(1,1).changes),1);assert.equal(sql.prepare('SELECT download_count FROM attachments WHERE id=1').get()!.download_count,1);
+ sql.exec("UPDATE boards SET download_level=2 WHERE id=2");assert.equal(Number(download.run(1,1).changes),0);sql.close();
+});
+test('latest activity excludes secret and inaccessible boards, CSV is spreadsheet-safe',()=>{
+ const {sql}=fixture();sql.exec("INSERT INTO comments(post_id,author_id,body) VALUES(1,3,'comment'),(2,2,'private comment'),(3,3,'other comment');UPDATE boards SET read_level=4 WHERE id=3");
+ assert.deepEqual(sql.prepare(latestCommentsSql).all(999,2,2).map(r=>r.post_id),[1]);assert.deepEqual(sql.prepare(memberPostsSql).all(2,999,2,2).map(r=>r.id),[1]);
+ const csv=memberCsv([{id:1,username:'fixture',display_name:' =1+1',role:'member',level:2,active:1,created_at:1}]);
+ assert.ok(csv.includes("' =1+1"));assert.ok(!csv.includes('email')&&!csv.includes('password'));sql.close();
+});
+test('reset uses verified members only, expires and consumes codes, revokes sessions and handles mail failures',async()=>{
+ const {sql,db}=fixture();
+ sql.exec("UPDATE settings SET value='1' WHERE key='password_reset_enabled';UPDATE users SET email_verified_at=unixepoch() WHERE id IN(1,2);INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('fixture-session',2,unixepoch()+1000)");
+ const mail:string[]=[];const config={EMAIL_FROM:'service@invalid.test',EMAIL:{async send(m:{text:string}){mail.push(m.text);}}};
+ await issuePasswordReset(config,db,'admin@invalid.test');await issuePasswordReset(config,db,'staff@invalid.test');assert.equal(mail.length,0);
+ await issuePasswordReset(config,db,'owner@invalid.test');assert.equal(mail.length,1);
+ const first=mail[0].match(/[a-f0-9]{64}/)![0];assert.equal(sql.prepare('SELECT token_hash FROM password_resets WHERE user_id=2').get()!.token_hash,await digest(first));
+ await issuePasswordReset(config,db,'owner@invalid.test');const second=mail[1].match(/[a-f0-9]{64}/)![0];
+ assert.equal(await completePasswordReset(db,first,'new password 123'),false);assert.equal(await completePasswordReset(db,second,'new password 123'),true);assert.equal(await completePasswordReset(db,second,'other password 123'),false);
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id=2').get()!.n,0);assert.equal(await verifyPassword('new password 123',String(sql.prepare('SELECT password_hash FROM users WHERE id=2').get()!.password_hash)),true);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action='password.reset'").get()!.n,1);
+ await issuePasswordReset({...config,EMAIL:{async send(){throw Error('fixture failure');}}},db,'owner@invalid.test');assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM password_resets').get()!.n,0);
+ await issuePasswordReset(config,db,'owner@invalid.test');const expired=mail.at(-1)!.match(/[a-f0-9]{64}/)![0];
+ sql.exec('UPDATE password_resets SET expires_at=unixepoch()-1');assert.equal(await completePasswordReset(db,expired,'other password 123'),false);
+ await prunePasswordResets(db,Math.floor(Date.now()/1000));assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM password_resets').get()!.n,0);
+ await issuePasswordReset(config,db,'owner@invalid.test');sql.exec("UPDATE users SET email='changed@invalid.test' WHERE id=2");assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM password_resets').get()!.n,0);sql.close();
+});

@@ -2,7 +2,7 @@ import {escapeHtml as e,validSlug} from './security.ts';
 export const kinds=['menu','banner','popup','faq','page'] as const;
 export type ContentKind=typeof kinds[number];
 export const kindLabels:Record<ContentKind,string>={menu:'메뉴',banner:'배너',popup:'팝업',faq:'FAQ',page:'콘텐츠'};
-export type SiteContent={id:number;kind:ContentKind;slug:string;title:string;body:string;href:string;enabled:number;min_level:number;sort_order:number;starts_at:number;ends_at:number;updated_by:number;revision:number;updated_at:number};
+export type SiteContent={id:number;kind:ContentKind;slug:string;title:string;body:string;body_html?:string|null;href:string;enabled:number;min_level:number;sort_order:number;starts_at:number;ends_at:number;updated_by:number;revision:number;updated_at:number};
 export type ContentInput=Pick<SiteContent,'kind'|'slug'|'title'|'body'|'href'|'enabled'|'min_level'|'sort_order'|'starts_at'|'ends_at'>;
 export const contentKind=(s:string):s is ContentKind=>(kinds as readonly string[]).includes(s);
 export const contentHref=(s:string)=>s===''||s==='/'||s==='/faq'||s==='/content'||s==='/search'||/^\/(?:board|content)\/[a-z][a-z0-9-]{1,39}$/.test(s);
