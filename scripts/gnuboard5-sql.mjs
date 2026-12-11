@@ -111,7 +111,8 @@ export function readMysqlDump(text,selection,maxRows=100000){
    const {table,names}=create(r);
    if(selection.has(table)){
     check(!seen.has(table),'duplicate_table');
-    check(selection.get(table).every(k=>names.includes(k)),'missing_required_columns');schemas.set(table,names);seen.add(table);
+    const spec=selection.get(table),required=Array.isArray(spec)?spec:spec.required;
+    check(required.every(k=>names.includes(k)),'missing_required_columns');schemas.set(table,names);seen.add(table);
    }
    continue;
   }
@@ -120,10 +121,11 @@ export function readMysqlDump(text,selection,maxRows=100000){
    r.expectWord('VALUES');
    if(!selection.has(table)){r.rest();continue}
    check(!!names,'missing_insert_columns');
-   const required=selection.get(table);
+   const spec=selection.get(table),required=Array.isArray(spec)?spec:spec.required,optional=Array.isArray(spec)?[]:spec.optional;
    check(required.every(k=>names.includes(k)),'missing_required_columns');
    if(schemas.has(table))check(names.every(k=>schemas.get(table).includes(k)),'unknown_insert_columns');
-   const keep=names.map(k=>required.includes(k));
+   if(schemas.has(table))check(optional.every(k=>!schemas.get(table).includes(k)||names.includes(k)),'missing_optional_source_column');
+   const keep=names.map(k=>required.includes(k)||optional.includes(k));
    do{
     r.expect('(');const row=Object.create(null);
     for(let i=0;i<names.length;i++){if(i)r.expect(',');const value=r.value();if(keep[i]){check(value===null||typeof value==='string','unsupported_binary_column');row[names[i]]=value}}
@@ -145,5 +147,5 @@ export function readMysqlDump(text,selection,maxRows=100000){
   fail('unsupported_sql');
  }
  for(const name of selection.keys())check(seen.has(name),'missing_required_table');
- return {tables,retained,statements};
+ return {tables,retained,statements,schemas};
 }

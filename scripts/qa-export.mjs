@@ -6,7 +6,8 @@ import {spawnSync} from 'node:child_process';
 import {verifyDump,restoreTrustedDump,verifyDatabase} from './backup-verify.mjs';
 import {runImport} from './legacy-import.mjs';
 import {runConverter} from './gnuboard5-convert.mjs';
-import {fixtureDump,fixtureConfig} from '../tests/fixtures/gnuboard5.mjs';
+import {fixtureDump,fixtureConfig,post,comment} from '../tests/fixtures/gnuboard5.mjs';
+import {inventoryGnuboard5} from './gnuboard5-files.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -49,11 +50,11 @@ try{
   console.log('Actual Wrangler export -> preview -> staged SQLite -> verified archive PASS');
   assert.ok(secondAuthor&&secondAuthor!==author,'Second synthetic E2E account required');
   const g5dump=join(dir,'gnuboard5.sql'),g5config=join(dir,'g5-config.json'),g5dir=join(dir,'g5-converted'),g5stage=join(dir,'g5-stage.sqlite');
-  const config=fixtureConfig();config.source='qa-gnuboard5-export';config.boards[0].slug='qa-gnuboard5-archive';
-  const syntheticDump=fixtureDump();
+  const config=fixtureConfig();config.source='qa-gnuboard5-export';config.boards[0].slug='qa-gnuboard5-archive';config.html_mode='safe';
+  const syntheticDump=fixtureDump({boards:[{table:'free',rows:[post(1,{wr_option:'html1',wr_subject:'QA historical rich text',wr_content:'<p>Archived <b>formatted</b> text</p>',wr_comment:2}),comment(2,1),comment(3,1,{wr_comment_reply:'A',wr_datetime:'2024-01-02 09:00:02',mb_id:'old_writer'})]}]});
   writeFileSync(g5dump,syntheticDump);writeFileSync(g5config,JSON.stringify(config));
   const conversion=runConverter({dump:g5dump,config:g5config,output:g5dir,confirm:'reviewed-public'});
-  assert.equal(conversion.output_written,true);assert.deepEqual(conversion.included,{boards:1,posts:1,comments:2,authors:2});
+  assert.equal(conversion.output_written,true);assert.equal(conversion.rich_posts,1);assert.deepEqual(conversion.included,{boards:1,posts:1,comments:2,authors:2});
   const g5input=join(g5dir,'legacy.json'),g5map=join(g5dir,'author-map.json'),authorMap=JSON.parse(readFileSync(g5map,'utf8'));
   for(const a of authorMap.authors)a.user_id=a.source_id==='old_writer'?author:secondAuthor;
   writeFileSync(g5map,JSON.stringify(authorMap));
@@ -66,7 +67,15 @@ try{
    const counts=verifyDatabase(g5db);assert.equal(counts.posts,verified.counts.posts+1);assert.equal(counts.comments,verified.counts.comments+2);assert.equal(counts.users,verified.counts.users);
    assert.ok(g5db.prepare("SELECT 1 FROM boards b JOIN board_groups g ON g.id=b.group_id WHERE b.slug='qa-gnuboard5-archive' AND b.enabled=0 AND b.list_level=10 AND b.read_level=10 AND g.members_only=1").get());
    assert.equal(g5db.prepare("SELECT COUNT(*) AS n FROM legacy_import_items WHERE source=?").get(config.source).n,4);
+   assert.deepEqual({...g5db.prepare("SELECT body,body_html FROM posts WHERE title='QA historical rich text'").get()},{body:'Archived formatted text',body_html:'<p>Archived <strong>formatted</strong> text</p>'});
   }finally{g5db.close()}
   console.log('Gnuboard5 SQL -> conversion -> actual Wrangler export staging -> verified archive PASS');
+  const fileRoot=join(dir,'g5-data-file');mkdirSync(join(fileRoot,'free'),{recursive:true});
+  const fileBytes=Buffer.from('QA file fixture');
+  writeFileSync(join(fileRoot,'free','qa.bin'),fileBytes);
+  const fileDump=fixtureDump({boards:[{table:'free',rows:[post(1,{wr_file:1})]}],files:[{bo_table:'free',wr_id:1,bf_source:'QA.bin',bf_file:'qa.bin',bf_filesize:fileBytes.length}]});
+  const inventory=inventoryGnuboard5(fileDump,config,fileRoot);
+  assert.equal(inventory.complete,true);assert.equal(inventory.verified_bytes,fileBytes.length);assert.equal(inventory.files[0].sha256,createHash('sha256').update(fileBytes).digest('hex'));
+  console.log('Gnuboard5 local attachment inventory and SHA-256 PASS');
  }
 }finally{rmSync(dir,{recursive:true,force:true});}

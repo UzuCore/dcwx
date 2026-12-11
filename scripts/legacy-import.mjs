@@ -6,6 +6,7 @@ import {existsSync,statSync,readFileSync,readdirSync,mkdtempSync,rmSync,linkSync
 import {dirname,join,resolve,extname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {restoreTrustedDump,verifyDatabase} from './backup-verify.mjs';
+import {legacyRich} from './legacy-rich.mjs';
 
 const MAX_INPUT=16*1024*1024,MAX_SNAPSHOT=64*1024*1024;
 const limits={boards:20,posts:5000,comments:15000,authors:5000};
@@ -25,12 +26,16 @@ function readJSON(path,limit){
  try{return JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));}catch{fail('invalid_json');}
 }
 export function normalizeImport(raw,mapping,now=Math.floor(Date.now()/1000)){
- check(own(raw,['format','source','boards','posts','comments'])&&raw.format==='cloudboard-public-text-v1'&&typeof raw.source==='string'&&/^[a-z][a-z0-9-]{1,29}$/.test(raw.source),'format_or_source');
+ check(own(raw,['format','source','boards','posts','comments'])&&['cloudboard-public-text-v1','cloudboard-public-rich-v1'].includes(raw.format)&&typeof raw.source==='string'&&/^[a-z][a-z0-9-]{1,29}$/.test(raw.source),'format_or_source');
  check(arr(raw.boards,1,limits.boards)&&arr(raw.posts,1,limits.posts)&&arr(raw.comments,0,limits.comments),'record_limit');
  check(own(mapping,['format','source','authors'])&&mapping.format==='cloudboard-author-map-v1'&&mapping.source===raw.source&&arr(mapping.authors,1,limits.authors),'mapping_format');
  for(const b of raw.boards)check(own(b,['id','slug','name','visibility'])&&key(b.id)&&slug(b.slug)&&str(b.name,80)&&b.visibility==='public','board_format');
  const boards=unique(raw.boards,'id','duplicate_board');unique(raw.boards,'slug','duplicate_slug');
- for(const p of raw.posts)check(own(p,['id','board_id','author','title','body','created_at','updated_at','visibility','format','attachment_count','pinned'])&&key(p.id)&&boards.has(p.board_id)&&key(p.author)&&str(p.title,150)&&str(p.body,20000)&&timestamp(p.created_at,now)&&timestamp(p.updated_at,now)&&p.updated_at>=p.created_at&&p.visibility==='public'&&p.format==='text'&&p.attachment_count===0&&p.pinned===false,'post_format_or_unsupported');
+ for(const p of raw.posts){
+  const rich=p?.format==='html',fields=['id','board_id','author','title','body','created_at','updated_at','visibility','format','attachment_count','pinned'];
+  check(own(p,rich?[...fields,'body_html']:fields)&&key(p.id)&&boards.has(p.board_id)&&key(p.author)&&str(p.title,150)&&str(p.body,20000)&&timestamp(p.created_at,now)&&timestamp(p.updated_at,now)&&p.updated_at>=p.created_at&&p.visibility==='public'&&(p.format==='text'||rich&&raw.format==='cloudboard-public-rich-v1')&&p.attachment_count===0&&p.pinned===false,'post_format_or_unsupported');
+  if(rich){const safe=legacyRich(p.body_html);check(safe&&safe.html===p.body_html&&safe.text===p.body,'rich_body_not_canonical');}
+ }
  const posts=unique(raw.posts,'id','duplicate_post');
  for(const c of raw.comments)check(own(c,['id','post_id','author','body','created_at','parent_id','visibility','format'])&&key(c.id)&&posts.has(c.post_id)&&key(c.author)&&str(c.body,4000)&&timestamp(c.created_at,now)&&c.created_at>=posts.get(c.post_id).created_at&&(c.parent_id===null||key(c.parent_id))&&c.visibility==='public'&&c.format==='text','comment_format_or_unsupported');
  const comments=unique(raw.comments,'id','duplicate_comment');
@@ -45,7 +50,7 @@ export function normalizeImport(raw,mapping,now=Math.floor(Date.now()/1000)){
  check(required.size===authors.size&&[...required].every(a=>authors.has(a)),'missing_or_unused_author_mapping');
  // Canonicalize property order and record order so harmless JSON ordering changes do not cause duplicate import.
  const boardRows=raw.boards.map(({id,slug,name,visibility})=>({id,slug,name,visibility})).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
- const postRows=raw.posts.map(({id,board_id,author,title,body,created_at,updated_at,visibility,format,attachment_count,pinned})=>({id,board_id,author,title,body,created_at,updated_at,visibility,format,attachment_count,pinned})).sort(order);
+ const postRows=raw.posts.map(({id,board_id,author,title,body,created_at,updated_at,visibility,format,attachment_count,pinned,body_html})=>({id,board_id,author,title,body,created_at,updated_at,visibility,format,attachment_count,pinned,...(format==='html'?{body_html}:{})})).sort(order);
  const commentRows=raw.comments.map(({id,post_id,author,body,created_at,parent_id,visibility,format})=>({id,post_id,author,body,created_at,parent_id,visibility,format})).sort(order);
  const authorRows=mapping.authors.map(({source_id,user_id})=>({source_id,user_id})).sort((a,b)=>a.source_id<b.source_id?-1:a.source_id>b.source_id?1:0);
  const normalized={source:raw.source,boards:boardRows,posts:postRows,comments:commentRows,authors:authorRows};
@@ -94,8 +99,8 @@ export function applyImport(db,plan,actor){
   const item=db.prepare('INSERT INTO legacy_import_items(source,kind,external_id,target_id) VALUES(?,?,?,?)');
   const putBoard=db.prepare("INSERT INTO boards(group_id,slug,name,description,enabled,list_level,read_level,write_level,comment_level,download_level,write_points,comment_points,upload_count,secret_mode,sort_order,reply_enabled) VALUES(?,?,?,'이관 검토용 게시판',1,0,0,1,1,10,0,0,0,0,9999,0) RETURNING id");
   for(const b of plan.boards){const bid=Number(putBoard.get(gid,b.slug,b.name).id);boards.set(b.id,bid);item.run(plan.source,'board',b.id,bid);}
-  const putPost=db.prepare("INSERT INTO posts(board_id,author_id,title,body,created_at,updated_at,secret,pinned) VALUES(?,?,?,?,?,?,0,0) RETURNING id");
-  for(const p of plan.posts){const target=Number(putPost.get(boards.get(p.board_id),authorIds.get(p.author),p.title,p.body,p.created_at,p.updated_at).id);posts.set(p.id,target);item.run(plan.source,'post',p.id,target);}
+  const putPost=db.prepare("INSERT INTO posts(board_id,author_id,title,body,body_html,created_at,updated_at,secret,pinned) VALUES(?,?,?,?,?,?,?,0,0) RETURNING id");
+  for(const p of plan.posts){const target=Number(putPost.get(boards.get(p.board_id),authorIds.get(p.author),p.title,p.body,p.body_html??null,p.created_at,p.updated_at).id);posts.set(p.id,target);item.run(plan.source,'post',p.id,target);}
   // Suppress only retroactive notifications, locally within this transaction; restore the exact setting.
   const notify=scalar(db,"SELECT value FROM settings WHERE key='notifications_enabled'");
   check(typeof notify==='string','snapshot_notification_setting');

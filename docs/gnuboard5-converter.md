@@ -1,10 +1,10 @@
-# 그누보드5 전용 오프라인 컨버터 (1차)
+# 그누보드5 전용 오프라인 컨버터 (2차)
 
 ## 범위
 
 CloudBoard 개발 작업트리에서 실행하는 전용 CLI입니다. 그누보드5의 MySQL/MariaDB SQL 덤프를 직접 **읽어** 기존 CloudBoard 이관 도구의 JSON 형식으로 바꿉니다. SQL 실행, MySQL 접속, 사이트 변경, 자동 회원 생성 또는 클라우드 업로드는 하지 않습니다. 그누보드 원본에서 내보낼 권한을 확보한 자료만 사용하세요.
 
-공식 구조 참고: https://github.com/gnuboard/gnuboard5/blob/master/install/gnuboard5.sql 및 https://github.com/gnuboard/gnuboard5/blob/master/bbs/write_comment_update.php . 실제 설치 버전, 커스텀 스킨/플러그인, 데이터 일관성은 별도 확인해야 합니다.
+공식 구조 참고: https://github.com/gnuboard/gnuboard5/blob/master/install/gnuboard5.sql , https://github.com/gnuboard/gnuboard5/blob/master/bbs/write_comment_update.php 및 HTML 표시 규칙 https://github.com/gnuboard/gnuboard5/blob/master/lib/common.lib.php . 실제 설치 버전, 커스텀 스킨/플러그인, 데이터 일관성은 별도 확인해야 합니다.
 
 ### 1. 원본 덤프 준비
 
@@ -50,7 +50,9 @@ pnpm convert:gnuboard5 --dump=D:/private-import/gnuboard.sql --config=D:/private
 
 기본은 파일을 만들지 않는 미리보기입니다. 선택한 게시판 메타데이터의 글/댓글 개수와 실제 덤프를 대조합니다. 누락 테이블/컬럼, 중복 원본 ID, 고아 댓글/첨부, 잘못된 공지 ID, 지원하지 않는 SQL은 전체 분석 실패로 처리합니다. 덤프의 작성 당시 권한 및 플러그인별 공개 조건은 이 도구만으로 입증할 수 없습니다.
 
-게시글과 모든 댓글이 지원되는 일반 공개 텍스트에 해당할 때만 포함합니다. 제한 그룹/게시판, 인증/기기 제한, 읽기 포인트가 0이 아닌 게시판, 비밀글/댓글, HTML 옵션, 첨부, 공지, 비회원 작성자, 링크 필드/사용 중인 커스텀 여분필드, 계층형 게시글 답변 및 2단계 이상의 댓글 답글은 보류합니다. 한 댓글이 보류되면 전체 원글과 그 댓글을 보류합니다. 글의 댓글 수 불일치나 잘못된 댓글 관계도 해당 글 전체를 보류합니다. 분류는 글 단위 최초 원인 1개이며 모든 문제의 완전한 목록은 아닙니다.
+기본은 일반 공개 텍스트만 포함합니다. 제한 그룹/게시판, 인증/기기 제한, 읽기 포인트가 0이 아닌 게시판, 비밀글/댓글, 기본 모드의 HTML 옵션, 실제 첨부, 공지, 비회원 작성자, 링크 필드/사용 중인 커스텀 여분필드, 계층형 게시글 답변 및 2단계 이상의 댓글 답글은 보류합니다. 파일 테이블 정의와 메타데이터가 모두 존재하는 완전한 빈 첨부 슬롯만 무시합니다. 인라인 이미지 자리표시자도 보류합니다. 한 댓글이 보류되면 전체 원글과 그 댓글을 보류합니다. 글의 댓글 수 불일치나 잘못된 댓글 관계도 해당 글 전체를 보류합니다. 분류는 글 단위 최초 원인 1개이며 모든 문제의 완전한 목록은 아닙니다.
+
+**선택 사항 — HTML 서식**: conversion.json의 최상위에 `"html_mode": "safe"`를 추가하면 HTML1 및 단순 HTML2의 공개 게시글을 안전한 서식으로 변환합니다. 기존 렌더러의 허용 태그/속성 검사와 정규화를 사용하며 굵게/기울임, 문단, 줄바꿈, 목록, 표, 인용, 코드, HTTP(S) 절대 링크를 지원합니다. 단순 HTML2는 줄바꿈을 br로 바꿉니다. HTML2의 태그 내부 줄바꿈, 표/코드/사전 서식 내부 줄바꿈은 보류합니다. 상대 주소, 앵커, 이미지·동영상·임베드, 스크립트, 인라인 스타일/클래스 등 지원하지 않는 구조·속성, 비밀글, HTML 댓글은 강제 삭제/텍스트 변환하지 않고 해당 글 스레드를 보류합니다. 원문 HTML 최대 50,000자와 정규화 결과 텍스트 최대 20,000자, DOM 4,000 노드/깊이 48 한도. 출력에는 HTML과 검색용 일반 텍스트를 함께 보존하며 이관 도구에서도 둘의 일치 여부를 다시 확인합니다. 원래 사이트와 픽셀 단위 동일한 서식이나 모든 HTMLPurifier 동작을 보장하지 않습니다.
 
 결과의 included/held, reasons, held_records(게시판 ID, 글 ID, 댓글 수, 사유)를 확인하세요. 보류 목록에 원문이나 비밀글 내용은 포함하지 않습니다. 덤프의 UTF-8 디코딩 텍스트 SHA-256을 기록합니다. 원본 파일의 바이트 해시(예: BOM 포함 여부)와 반드시 같지는 않습니다. complete는 선택한 공개 텍스트 배치에서 보류 자료가 없다는 뜻이지 전체 그누보드 데이터의 완전 이전을 보장하지 않습니다.
 
@@ -63,11 +65,11 @@ pnpm convert:gnuboard5 --dump=D:/private-import/gnuboard.sql --config=D:/private
 지원하지 않는 자료가 있으면 위 명령은 출력하지 않습니다. 원본 권한과 보류 목록을 충분히 확인하고 지원되는 공개 부분만 별도로 이전하기로 결정했다면 명시적으로 --confirm=reviewed-public-subset을 사용하세요. 기존 폴더를 덮어쓰지 않습니다.
 
 생성 파일:
-- legacy.json: 기존 CloudBoard 이관 형식. 게시글 제목·본문·날짜·작성자 식별자, 댓글 및 1단계 답글 관계, 게시판별 원본 ID.
+- legacy.json: 기존 CloudBoard 이관 형식. 게시글 제목·본문·날짜·작성자 식별자, 댓글 및 1단계 답글 관계, 게시판별 원본 ID. HTML 글이 있으면 cloudboard-public-rich-v1 형식 및 정규화 body_html을 사용하며 기존 일반 텍스트 형식은 그대로 호환됩니다.
 - author-map.json: 실제 사용된 그누보드 회원 ID 목록과 비어 있는 user_id(null). 사용자가 확인한 현재 CloudBoard 활성 일반 회원 ID를 직접 입력해야 합니다. 이메일 일치 자동 연결, 비밀번호/해시 이관, 새 계정 생성은 하지 않습니다.
 - report.json: 건수, 보류 사유와 원본 식별자, 변환 조건.
 
-그누보드 wr_datetime은 원래 생성 시각으로 처리합니다. wr_last는 최근 활동 시각이므로 수정 시각으로 사용하지 않습니다. CloudBoard updated_at은 생성 시각으로 설정합니다. 조회수/추천수/카테고리/원래 그룹/스킨/회원 포인트 등은 아직 보존되지 않습니다. HTML 원문을 일반 텍스트로 강제 전환하지 않으며 파일 데이터는 읽거나 이동하지 않습니다.
+그누보드 wr_datetime은 원래 생성 시각으로 처리합니다. wr_last는 최근 활동 시각이므로 수정 시각으로 사용하지 않습니다. CloudBoard updated_at은 생성 시각으로 설정합니다. 조회수/추천수/카테고리/원래 그룹/스킨/회원 포인트 등은 아직 보존되지 않습니다. 지원하지 않는 HTML을 일반 텍스트로 강제 전환하지 않으며 이 변환 명령 자체는 파일 데이터를 읽거나 이동하지 않습니다.
 
 ### 6. CloudBoard 이관 검토본 생성
 
@@ -79,6 +81,23 @@ pnpm import:legacy --snapshot=D:/private-import/current.sql --input=D:/private-i
 
 검토본 파일을 별도로 생성하려면 --output=D:/private-import/review.sqlite --confirm=stage-only 를 추가합니다. 기존 회원·게시물·설정은 보존되며 이관된 게시판은 제한 그룹/비활성/10등급 상태입니다. 원격 D1에 직접 쓰거나 게시판을 공개하지 않습니다. 상세 조건은 [기존 이관 도구](legacy-import.md)를 참고하세요.
 
+### 7. 첨부파일 이관 전 검사 (별도 CLI)
+
+첨부가 있는 게시글은 아직 본문 이관 대상에서 보류됩니다. 그누보드 데이터 폴더의 백업을 확보한 뒤 별도 검사 명령을 사용할 수 있습니다.
+
+```powershell
+pnpm inventory:gnuboard5 --dump=D:/private-import/gnuboard.sql --config=D:/private-import/conversion.json
+pnpm inventory:gnuboard5 --dump=D:/private-import/gnuboard.sql --config=D:/private-import/conversion.json --files-root=D:/private-import/data/file --output=D:/private-import/attachments.json
+```
+
+첫 번째는 SQL 메타데이터만 검사합니다. 두 번째는 그누보드 data/file 폴더의 승인된 로컬 복사본을 대상으로 크기와 SHA-256을 검증합니다. 이 경로 바로 아래에 게시판별 폴더가 있어야 합니다. 원본 DB와 파일은 같은 시점의 변경되지 않는 백업이어야 합니다. 사용자가 확인한 로컬 절대 경로 및 새 JSON 출력 파일만 사용하세요. 검사 중 다른 프로세스가 파일/경로를 변경하지 않아야 합니다. Windows ACL을 제한하고 보고서는 비공개로 보관하세요.
+
+첨부 테이블의 CREATE TABLE 정의와 bf_no, bf_source, bf_file, bf_filesize가 필요합니다. 신형 bf_fileurl/bf_thumburl/bf_storage가 스키마에 있으면 해당 필드도 빠짐없이 내보내야 합니다. 빈 슬롯, 중복 번호, 고아 파일, wr_file 개수 불일치, 공개/다운로드 제한 및 비밀 스레드, 외부 저장소 참조, 중복 저장 경로를 확인합니다. 제한 스레드·외부 저장소 파일의 경로/원래 이름/내용은 보고서에 내보내지 않고 파일을 열지 않습니다.
+
+로컬 파일은 안전한 단일 경로 이름과 실제 경로·일반 파일·링크 수를 확인하고, 크기가 정확하면 64KiB 고정 버퍼로 SHA-256을 계산합니다. 심볼릭 링크/디렉터리 접합점/하드링크를 거부합니다. 검사 전후 파일 상태를 비교하지만 악성 동시 경로 변경을 완전히 방지하는 파일 샌드박스는 아닙니다. 파일당 20,000,000 bytes, 게시글당 10개, 선택 파일 슬롯 20,000개, 해시 읽기 예산 512MiB입니다. 초과 자료는 보류하거나 입력 한도를 초과하면 거부합니다.
+
+`metadata_only`는 파일 미검사, `verified_local`은 크기와 해시 확인 완료입니다. 이 상태는 바이러스 검사, MIME 검증, 실제 공개 적합성 또는 R2 업로드 성공을 뜻하지 않습니다. complete는 검사한 선택 파일 목록의 로컬 검증 여부이며 전체 데이터 이관 완료가 아닙니다. 이 단계는 파일 복사·첨부 DB 행 생성·실제 업로드·권한 변경을 하지 않습니다. R2 연결, 인라인 이미지 재작성, 업로드 예약/용량 한도와 장애 복구는 후속 개발 및 검증 범위입니다.
+
 ### 검증 및 남은 범위
 
-`node --experimental-strip-types --test tests/gnuboard5-converter.test.mjs` 및 `node scripts/bench-gnuboard5-converter.mjs`. 합성 G5 SQL 덤프와 실제 Wrangler 로컬 SQL 백업을 연결한 검증을 수행합니다. 실제 그누보드 사이트 백업은 아직 제공되지 않았습니다. HTML, 첨부/R2, 신규 회원 이전 및 재인증, 포인트, 제한 글, 모든 정책/메타데이터, 대형 배치 분할 및 원격 적용은 후속 개발·검증이 필요합니다.
+`node --experimental-strip-types --test tests/gnuboard5-converter.test.mjs tests/gnuboard5-rich-files.test.mjs`, `node scripts/bench-gnuboard5-converter.mjs`, `node scripts/bench-gnuboard5-rich-files.mjs`. 합성 G5 SQL 덤프와 실제 Wrangler 로컬 SQL 백업을 연결하고 HTML 서식 및 로컬 첨부 검사를 검증합니다. 실제 그누보드 사이트 백업은 아직 제공되지 않았습니다. 미지원 HTML, 첨부/R2 적용, 신규 회원 이전 및 재인증, 포인트, 제한 글, 모든 정책/메타데이터, 대형 배치 분할 및 원격 적용은 후속 개발·검증이 필요합니다.
