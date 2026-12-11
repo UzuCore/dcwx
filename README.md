@@ -53,9 +53,13 @@ node scripts/pagination-e2e.mjs
 
 재실행 시 서버를 종료하고 테스트 전용 `.wrangler/e2e`만 지웁니다.
 
-## 운영 배포 주의
+## 개발 웹사이트와 운영 배포 주의
 
-현재 개발판은 운영용 배포 준비가 완료되지 않았습니다. `wrangler.jsonc`의 D1 ID는 로컬 테스트용 자리표시자이며 R2 버킷명도 원격으로 생성하지 않았습니다. 원격 리소스 연결, 운영 관리자 생성, Turnstile, 이메일 검증, 원격 성능·보안 및 실제 브라우저 QA 전에는 배포하지 않습니다. KV, 포인트, 테마 확장, 백업·이관은 후속 작업입니다. 자료실과 질문답변 스킨 선택은 현재 기본 목록으로 표시되는 예약 기능입니다.
+사용자 승인에 따라 기존 DCWX 주소 `https://dcwx.terabox-jiu.workers.dev`를 개발판 직접 확인용으로 사용합니다. 정식 공개 운영과는 구분합니다. 실제 접속 가능한 주소이므로 미공개 주소라는 이유로 접근 통제를 생략하지 않습니다. 개발판 검색엔진 수집 제한, 신규 가입 기본 중지, 관리자 인증을 유지합니다.
+
+로컬 개발 설정 `wrangler.jsonc`와 원격 개발 사이트 설정 `wrangler.preview.jsonc`를 분리합니다. 원격 설정 및 초기 관리자 정보 `.cloudboard-local/preview/initial-admin.json`은 Git에서 제외합니다. 원격 관리자 초기화는 최초에만 `node scripts/init-admin.mjs --remote-preview`로 실행하며 기존 계정을 덮어쓰지 않습니다. 후속 배치는 현재 원격 상태를 확인하고 검증한 뒤 `pnpm exec wrangler deploy --config wrangler.preview.jsonc --keep-vars`로 배포합니다. 원격 DB 마이그레이션은 변경 내용을 먼저 검토하며 기존 DB를 보존합니다.
+
+Turnstile, 이메일 검증, 원격 성능·보안 및 실제 브라우저 QA는 정식 공개 운영 전 완료해야 합니다. KV, 포인트, 테마 확장, 백업·이관은 후속 작업입니다. 자료실과 질문답변 스킨 선택은 현재 기본 목록으로 표시되는 예약 기능입니다.
 
 ### R2 비용 보호
 

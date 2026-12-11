@@ -5,7 +5,7 @@ import { layout, csrfField, form, input, area, select, button, link, table, fmtD
 import { MAX_FILE_BYTES, OP_LIMITS, safeFileName, disposition, reserveOperation, quota, attachmentList, reserveAttachment, activateAttachment, deleteAttachment, storageLimitMessage, utcKeys, type Attachment } from './storage';
 import { maintain } from './maintenance';
 
-type Bindings={DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket};
+type Bindings={DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string};
 type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<Board[]>};
 type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number};
@@ -62,6 +62,7 @@ app.use('*',async(c,next)=>{
  c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
  c.header('X-Frame-Options','DENY');
  c.header('Cache-Control','private, no-store'); if(secure(c))c.header('Strict-Transport-Security','max-age=31536000');
+ if(c.env.DEVELOPMENT_PREVIEW==='1')c.header('X-Robots-Tag','noindex, nofollow');
  if(c.req.path==='/health'&&c.req.method==='GET'){return next();}
  let csrf=getCookie(c,'cb_csrf')||'';
  if(!/^[a-f0-9]{64}$/.test(csrf)){csrf=randomToken();cookie(c,'cb_csrf',csrf,SESSION_TTL);}
@@ -85,6 +86,7 @@ app.use('*',async(c,next)=>{
  await next();
 });
 app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.2.0'}));
+app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\nDisallow: /\n':'User-agent: *\nDisallow: /admin\nDisallow: /account\n'));
 app.get('/',async c=>{
  const [groups,boards]=await Promise.all([all<Group>(c,'SELECT * FROM board_groups ORDER BY sort_order,id LIMIT 100'),visibleBoards(c)]);
 
