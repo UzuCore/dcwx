@@ -82,6 +82,10 @@ jobs:
           node scripts/social-disabled-e2e.mjs
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'DELETE FROM rate_limits'
           node scripts/mail-announcements-e2e.mjs
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'DELETE FROM rate_limits'
+          node scripts/board-presentation-e2e.mjs
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command "SELECT b.description,b.page_size,b.presentation_revision,g.members_only,(SELECT COUNT(*) FROM staff_board_presentation_grants s WHERE s.board_id=b.id AND s.permission='read') AS reads,(SELECT COUNT(*) FROM staff_board_presentation_grants s WHERE s.board_id=b.id AND s.permission='write') AS writes,(SELECT COUNT(*) FROM audit_log a WHERE a.action='staff.board_display_edit' AND a.target=CAST(b.id AS TEXT)) AS edits FROM boards b JOIN board_groups g ON g.id=b.group_id WHERE b.slug='qa-display'" --json > /tmp/cloudboard-display.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/cloudboard-display.json','utf8'))[0].results[0];if(r.description!=='Reviewed display'||r.page_size!==40||r.presentation_revision!==3||r.members_only!==0||r.reads!==1||r.writes!==0||r.edits!==2)process.exit(1);console.log('D1 board display and audit PASS')"
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'SELECT used_bytes,(SELECT COUNT(*) FROM attachments) AS attachments FROM storage_quota WHERE id=1' --json > /tmp/cloudboard-image-gc.json
           node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/cloudboard-image-gc.json','utf8'))[0].results[0];if(r.used_bytes!==0||r.attachments!==0)process.exit(1)"
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/post-bulk.sql

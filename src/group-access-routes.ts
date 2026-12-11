@@ -37,8 +37,8 @@ export function mountGroupAccessRoutes(app:Hono<{Bindings:Bindings;Variables:Var
   const id=idOf(c.req.param('id')),next=field(c,'members_only'),previous=field(c,'previous');
   if(!id||!['0','1'].includes(next)||!['0','1'].includes(previous)||field(c,'confirm')!=='1')return error(c,'변경 내용과 확인을 입력하세요.');
   if(!await rate(c,'group-policy:'+uid(c),30,3600))return error(c,'요청이 너무 많습니다.',429);
-  const result=await c.env.DB.batch([stmt(c,'UPDATE board_groups SET members_only=? WHERE id=? AND members_only=? AND '+adminGuard,Number(next),id,Number(previous),uid(c)),audit(c,'group.access',id+':'+next)]);
-  if(result[0].meta.changes!==1)return error(c,'그룹 또는 설정이 변경되었습니다.',409);
+  const result=await c.env.DB.batch([stmt(c,'UPDATE board_groups SET members_only=? WHERE id=? AND members_only=? AND '+adminGuard+' RETURNING id',Number(next),id,Number(previous),uid(c)),audit(c,'group.access',id+':'+next)]);
+  if(result[0].results.length!==1)return error(c,'그룹 또는 설정이 변경되었습니다.',409);
   return redir(c,'/admin/group-access/'+id);
  });
  app.post('/admin/group-access/:id/grant',async c=>{
@@ -59,7 +59,7 @@ export function mountGroupAccessRoutes(app:Hono<{Bindings:Bindings;Variables:Var
  });
  app.get('/admin/staff-menus',async c=>{
   const rows=await all<{user_id:number;username:string;menu:StaffMenu}>(c,'SELECT m.user_id,u.username,m.menu FROM staff_menu_grants m JOIN users u ON u.id=m.user_id ORDER BY m.user_id,m.menu LIMIT 500');
-  return page(c,'메뉴별 위임 권한','<p class="muted">조회 전용 메뉴 권한입니다. 기존 문의 답변 및 공지 위임과 별도로 부여합니다. 최고관리자 메뉴, 회원 개인정보, 비공개 게시글, 신고, 비용 설정 및 데이터 변경 권한은 부여하지 않습니다.</p>'+table(['회원','메뉴','권한'],rows.map(r=>[e(r.username)+' (#'+r.user_id+')',e(MENU_LABELS[r.menu]),form('/admin/staff-menus/revoke',token(c),'<input type="hidden" name="user_id" value="'+r.user_id+'"><input type="hidden" name="menu" value="'+e(r.menu)+'">'+button('회수'))]))+form('/admin/staff-menus',token(c),input('활성 일반 회원 번호','user_id','','number','required min="1"')+select('조회 전용 메뉴','menu',menuOptions,'storage')+button('권한 부여'))+link('/admin/staff','문의·공지 위임','btn secondary')+' '+link('/admin/staff-items','항목별 수정·숨김 위임','btn secondary'),200,true);
+  return page(c,'메뉴별 위임 권한','<p class="muted">조회 전용 메뉴 권한입니다. 기존 문의 답변 및 공지 위임과 별도로 부여합니다. 최고관리자 메뉴, 회원 개인정보, 비공개 게시글, 신고, 비용 설정 및 데이터 변경 권한은 부여하지 않습니다.</p>'+table(['회원','메뉴','권한'],rows.map(r=>[e(r.username)+' (#'+r.user_id+')',e(MENU_LABELS[r.menu]),form('/admin/staff-menus/revoke',token(c),'<input type="hidden" name="user_id" value="'+r.user_id+'"><input type="hidden" name="menu" value="'+e(r.menu)+'">'+button('회수'))]))+form('/admin/staff-menus',token(c),input('활성 일반 회원 번호','user_id','','number','required min="1"')+select('조회 전용 메뉴','menu',menuOptions,'storage')+button('권한 부여'))+link('/admin/staff','문의·공지 위임','btn secondary')+' '+link('/admin/staff-items','항목별 수정·숨김 위임','btn secondary')+' '+link('/admin/staff-board-display','게시판 표시 설정 위임','btn secondary'),200,true);
  });
  app.post('/admin/staff-menus',async c=>{
   const user=idOf(field(c,'user_id')),menu=staffMenu(field(c,'menu'));

@@ -3,6 +3,7 @@ import type {C,Bindings,Vars} from './index.ts';
 import {escapeHtml as e} from './security.ts';
 import {staffMenuListSql} from './group-access-routes.ts';
 import {itemAnySql} from './staff-item-access.ts';
+import {presentationAnySql} from './board-presentation.ts';
 import {input,area,select,button,form,link,table,fmtDate,type Board} from './views.ts';
 import {grantInput,inquiryStaffGate,boardStaffGate,staffBoardListSql,staffPostListSql,staffPinSql,inquiryAnswerSql,inquiryList,inquiryDetail,pollInput,pollVoteSql,pollDetail,pollCounts,authorPolicy,authorPolicyForm,authorPolicyFields,defaultAuthorPolicy,selectedBoards,type Inquiry,type Grant,type Poll} from './community-services.ts';
 
@@ -24,10 +25,10 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
  // Delegates never gain the administrator role or enter existing admin routes.
  app.get('/staff',async c=>{
   const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
-  const scopes=await c.env.DB.batch([stmt(c,'SELECT 1 WHERE '+inquiryStaffGate,v.id),stmt(c,staffBoardListSql,v.id),stmt(c,staffMenuListSql,v.id),stmt(c,itemAnySql,v.id)]);
-  const inquiry=scopes[0].results.length,boards=scopes[1].results as {id:number;name:string}[],menus=scopes[2].results,items=scopes[3].results.length;
-  if(!inquiry&&!boards.length&&!menus.length&&!items)return error(c,'위임된 관리 권한이 없습니다.',403);
-  return page(c,'위임 관리',(items?'<p>'+link('/staff/items','위임 항목 수정·숨김','btn secondary')+'</p>':'')+(menus.length?'<p>'+link('/staff/console','위임 운영 현황','btn secondary')+'</p>':'')+(inquiry?'<p>'+link('/staff/inquiries','1:1 문의 답변','btn secondary')+'</p>':'')+table(['게시판','관리'],boards.map(b=>[e(b.name),link('/staff/boards/'+b.id,'공지 관리')])));
+  const scopes=await c.env.DB.batch([stmt(c,'SELECT 1 WHERE '+inquiryStaffGate,v.id),stmt(c,staffBoardListSql,v.id),stmt(c,staffMenuListSql,v.id),stmt(c,itemAnySql,v.id),stmt(c,presentationAnySql,v.id)]);
+  const inquiry=scopes[0].results.length,boards=scopes[1].results as {id:number;name:string}[],menus=scopes[2].results,items=scopes[3].results.length,presentation=scopes[4].results.length;
+  if(!inquiry&&!boards.length&&!menus.length&&!items&&!presentation)return error(c,'위임된 관리 권한이 없습니다.',403);
+  return page(c,'위임 관리',(presentation?'<p>'+link('/staff/board-display','위임 게시판 표시 설정','btn secondary')+'</p>':'')+(items?'<p>'+link('/staff/items','위임 항목 수정·숨김','btn secondary')+'</p>':'')+(menus.length?'<p>'+link('/staff/console','위임 운영 현황','btn secondary')+'</p>':'')+(inquiry?'<p>'+link('/staff/inquiries','1:1 문의 답변','btn secondary')+'</p>':'')+table(['게시판','관리'],boards.map(b=>[e(b.name),link('/staff/boards/'+b.id,'공지 관리')])));
  });
  app.get('/staff/boards/:id',async c=>{
   const v=viewer(c),id=idOf(c.req.param('id'));if(!v||!id)return error(c,'접근 권한이 없습니다.',403);
