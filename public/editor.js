@@ -15,6 +15,7 @@
  const escape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const plainToHtml=s=>s?'<p>'+escape(s).replace(/\r\n|\r|\n/g,'<br>')+'</p>':'';
  let ready=false;
+ const dark=document.documentElement.dataset.mode==='dark';
  const config={
   target:textarea,
   license_key:'gpl',
@@ -23,9 +24,9 @@
   language:'ko-KR',
   language_url:'/vendor/tinymce-8.11.1/langs/ko-KR.js',
   language_load:false,
-  skin:'oxide-dark',
-  content_css:'dark',
-  content_style:'body{background-color:#11151b;color:#e8ebf0;font-family:system-ui,-apple-system,Segoe UI,Malgun Gothic,sans-serif;font-size:14px;line-height:1.6}a{color:#5fc5ed}',
+  skin:dark?'oxide-dark':'oxide',
+  content_css:dark?'dark':'default',
+  content_style:'body{background-color:'+(dark?'#11151b':'#ffffff')+';color:'+(dark?'#e8ebf0':'#20262e')+';font-family:system-ui,-apple-system,Segoe UI,Malgun Gothic,sans-serif;font-size:14px;line-height:1.6}a{color:'+(dark?'#5fc5ed':'#245db1')+'}',
   promotion:false,
   branding:false,
   menubar:false,

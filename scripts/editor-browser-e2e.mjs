@@ -30,13 +30,33 @@ try{
  await call('Page.navigate',{url:base+'/login'});
  await waitFor("document.querySelector('input[name=account]')!==null");
  await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
- assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'dark');
+ assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'light');
+ assert.equal(await evalJS("document.documentElement.dataset.ui"),'public');
  assert.ok(await evalJS("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&document.querySelector('main').getBoundingClientRect().right<=innerWidth"));
  await captureUi('login-mobile');
  await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
  await evalJS("(()=>{document.querySelector('input[name=account]').value="+JSON.stringify(creds.username)+";document.querySelector('input[name=password]').value="+JSON.stringify(creds.password)+";document.querySelector('form[action=\"/login\"]').requestSubmit();return true;})()");
  await waitFor("location.pathname==='/admin'&&document.readyState==='complete'");
  if(!process.argv.includes('--editor-only')){
+ assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'dark');
+ assert.equal(await evalJS("document.documentElement.dataset.ui"),'admin');
+ await waitFor("!document.getElementById('cb-appearance').hidden");
+ await evalJS("document.getElementById('cb-appearance').click()");
+ assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'light');
+ assert.equal(await evalJS("document.getElementById('cb-appearance').getAttribute('aria-pressed')"),'true');
+ await call('Page.navigate',{url:base+'/admin/settings'});
+ await waitFor("location.pathname==='/admin/settings'&&document.readyState==='complete'");
+ assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'light');
+ await captureUi('admin-light');
+ await call('Page.navigate',{url:base+'/board/free'});
+ await waitFor("location.pathname==='/board/free'&&document.readyState==='complete'");
+ assert.ok(await evalJS("document.documentElement.dataset.ui==='public'&&!document.querySelector('#cb-appearance,.nav-pill,.shell aside')&&!!document.querySelector('.public-nav')"));
+ await call('Page.navigate',{url:base+'/admin'});
+ await waitFor("location.pathname==='/admin'&&document.readyState==='complete'");
+ assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'light');
+ await evalJS("document.getElementById('cb-appearance').click()");
+ assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'dark');
+ console.log('PASS admin light/dark mode persistence and public layout isolation');
  // Verify the actual browser layout across desktop, tablet, and small mobile widths.
  for(const width of [1920,1366,1024,768,390,320]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
@@ -60,6 +80,16 @@ try{
    }
   }
  }
+ // Exercise the same administrator form in light mode at each supported viewport.
+ await call('Page.navigate',{url:base+'/admin/settings'});
+ await waitFor("location.pathname==='/admin/settings'&&document.readyState==='complete'&&!document.getElementById('cb-appearance').hidden");
+ await evalJS("document.getElementById('cb-appearance').click()");
+ for(const width of [1920,1366,1024,768,390,320]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+  assert.ok(await evalJS("getComputedStyle(document.documentElement).colorScheme==='light'&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&document.querySelector('main').getBoundingClientRect().right<=document.documentElement.clientWidth+1"),'light mode bounds '+width);
+  console.log('PASS light admin settings '+width+'px');
+ }
+ await evalJS("document.getElementById('cb-appearance').click()");
  // Validate the optional homepage notice without forcing a modal or creating page overflow.
  await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
  await call('Page.navigate',{url:base+'/'});
@@ -77,8 +107,8 @@ try{
  await call('Page.navigate',{url:base+'/board/free/write'});
  const init=await waitFor("(()=>{const t=window.tinymce?.get('cb-post-body');return t?.initialized&&document.getElementById('cb-body-format')?.value==='html'&&t.getContainer()?.querySelector('.tox-toolbar__primary,.tox-toolbar,.tox-toolbar-overlord')?{version:tinymce.majorVersion+'.'+tinymce.minorVersion,language:t.options.get('language'),status:document.getElementById('cb-editor-status').textContent,readonly:t.mode.isReadOnly()}:null})()");
  assert.equal(init.version,'8.11.1');assert.equal(init.language,'ko-KR');assert.equal(init.readonly,false);assert.ok(init.status.includes('8.11.1'));
- assert.equal(await evalJS("tinymce.get('cb-post-body').options.get('skin')"),'oxide-dark');
- assert.ok(await evalJS("[].concat(tinymce.get('cb-post-body').options.get('content_css')).includes('dark')"));
+ assert.equal(await evalJS("tinymce.get('cb-post-body').options.get('skin')"),'oxide');
+ assert.ok(await evalJS("[].concat(tinymce.get('cb-post-body').options.get('content_css')).includes('default')"));
  await captureUi('editor');
  console.log('PASS TinyMCE '+init.version+' Korean toolbar initialized');
  await evalJS("(()=>{const e=tinymce.get('cb-post-body');e.setContent('<p><strong>Browser QA format</strong></p>');document.querySelector('input[name=title]').value='Browser QA editor';document.querySelector('form[action=\"/board/free/write\"]').requestSubmit();return true;})()");
