@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {sanitizeRich,renderBody,editorField,editorEnabled,MAX_RICH_LENGTH,MAX_TEXT_LENGTH,EDITOR_VERSION} from '../src/editor.ts';
+import {privateEditorAsset} from '../src/editor-assets.ts';
+test('personal editor requires administrator access and only known static assets',()=>{
+ const env={EDITOR_GPL:'1',EDITOR_PRIVATE:'1'};
+ assert.equal(editorEnabled(env),false);assert.equal(editorEnabled(env,true),true);assert.equal(editorEnabled({...env,EDITOR_GPL:'0'},true),false);
+ assert.equal(privateEditorAsset('/vendor/tinymce-8.11.1/tinymce.min.js'),true);assert.equal(privateEditorAsset('/vendor/tinymce-8.11.1/SOURCE.txt'),true);
+ for(const path of ['/vendor/tinymce-8.11.1/../secret','/vendor/tinymce-8.11.1/%74inymce.min.js','/vendor/tinymce-8.11.1/_worker.js','/vendor/other/tinymce.min.js'])assert.equal(privateEditorAsset(path),false);
+});
 test('editor version pinned, optional local mode and legacy textarea fallback',()=>{
  assert.equal(EDITOR_VERSION,'8.11.1');assert.equal(editorEnabled({}),false);assert.equal(editorEnabled({EDITOR_GPL:'1'}),true);
  const plain=editorField({body:'<script>old text</script>'},false);

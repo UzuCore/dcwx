@@ -1,7 +1,7 @@
 name: CloudBoard CI
 on:
   push:
-    branches: ['setup/cloudboard', 'main']
+    branches: ['setup/cloudboard', 'main', 'fix/private-editor-v0.13']
   pull_request:
 jobs:
   test:

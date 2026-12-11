@@ -30,6 +30,7 @@ try{
  await waitFor("document.querySelector('input[name=account]')!==null");
  await evalJS("(()=>{document.querySelector('input[name=account]').value="+JSON.stringify(creds.username)+";document.querySelector('input[name=password]').value="+JSON.stringify(creds.password)+";document.querySelector('form[action=\"/login\"]').requestSubmit();return true;})()");
  await waitFor("location.pathname==='/admin'&&document.readyState==='complete'");
+ if(!process.argv.includes('--editor-only')){
  // Verify the actual browser layout across desktop, tablet, and small mobile widths.
  for(const width of [1920,1366,1024,768,390,320]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
@@ -57,6 +58,7 @@ try{
  await waitFor("document.readyState==='complete'&&document.querySelector('dialog.site-popup')!==null");
  assert.equal(await evalJS("document.querySelector('dialog.site-popup').open"),false);
  console.log('PASS mobile popup bounds and session dismissal');
+ }
  await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
  await call('Page.navigate',{url:base+'/board/free/write'});
  const init=await waitFor("(()=>{const t=window.tinymce?.get('cb-post-body');return t?.initialized&&document.getElementById('cb-body-format')?.value==='html'&&t.getContainer()?.querySelector('.tox-toolbar__primary,.tox-toolbar,.tox-toolbar-overlord')?{version:tinymce.majorVersion+'.'+tinymce.minorVersion,language:t.options.get('language'),status:document.getElementById('cb-editor-status').textContent,readonly:t.mode.isReadOnly()}:null})()");

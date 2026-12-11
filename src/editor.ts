@@ -68,7 +68,7 @@ export function renderBody(post:{body:string;body_html?:string|null},scope?:Imag
  // Rich HTML is only written by sanitizeRich; re-validate to guard legacy/imported rows.
  return post.body_html?(sanitizeRich(post.body_html,scope)?.html??e(post.body)):e(post.body);
 }
-export function editorEnabled(env:{EDITOR_GPL?:string}){return env.EDITOR_GPL==='1';}
+export function editorEnabled(env:{EDITOR_GPL?:string;EDITOR_PRIVATE?:string},admin=false){return env.EDITOR_GPL==='1'&&(env.EDITOR_PRIVATE!=='1'||admin);}
 export function editorField(post:{body:string;body_html?:string|null}|undefined,enabled:boolean,images?:EditorImages){
  const scope=images?{postId:images.postId,ids:new Set(images.items.map(x=>x.id))}:undefined;
  const html=post?.body_html?sanitizeRich(post.body_html,scope)?.html??null:null;

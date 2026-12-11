@@ -7,7 +7,7 @@ Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판
 - 메인 접속 주소: https://dcwxx.pages.dev (사용자가 생성한 프로젝트의 고정 접속 주소; 현재 프로젝트 이름 `dcwx`, 이전 `dcwx-a15.pages.dev` 프로젝트는 삭제 완료). Cloudflare Pages Advanced Mode에서 `src/pages.ts`가 기존 Hono 엔진의 HTTP 요청을 직접 처리합니다. 별도 HTTP Worker 프록시를 호출하지 않습니다. D1·R2는 기존 자원을 연결하며 스키마·계정·파일의 이전이나 복제는 필요하지 않습니다.
 - `pnpm dev:pages`로 로컬 Pages 에디터 개발 서버(http://127.0.0.1:8787)를 실행합니다. `pnpm db:local` 선행. `pnpm build:pages`는 라이선스 제한이 있는 에디터 자산을 제외한 로컬 빌드입니다. `pnpm deploy:pages`는 실제 개발 사이트 직접 업로드이므로 권한과 기존 `wrangler.preview.jsonc`의 바인딩을 확인한 경우에만 실행합니다. 배포 시 고정 호스트와 정확히 일치하는 기존 프로젝트를 조회하여 프로젝트 이름 변경에도 대응하며, 불일치하면 배포하지 않습니다. CI는 배포하지 않고 격리 로컬 DB의 Pages HTTP 및 예약 작업을 검증합니다.
 - 생성된 빌드만 별도 Pages 설정 디렉터리로 복사해 배포합니다. `.wrangler/pages-*`에는 D1/R2 설정과 생성된 번들만 보존하고 비밀값은 포함하지 않습니다. `_routes.json`으로 정적 CSS/JS를 엣지에서 직접 제공하고 엔진 요청을 Functions에서 실행합니다. 소스·설정 파일은 배포하지 않습니다. 미리보기 호스트의 동적 요청은 정식 Pages 주소 외 차단하며, 검색 엔진 노출 및 가입 기본 중지를 유지합니다. 도메인 변경으로 기존 로그인 쿠키는 재사용되지 않아 새 주소에서 로그인해야 합니다.
-- 기존 Worker는 `src/cron.ts`의 30분 간격 자동 정리 전용으로 유지합니다. `node scripts/prepare-cron.mjs --live`로 생성한 `wrangler.cron.preview.jsonc`를 명시적으로 지정하여 배포하며, `workers_dev:false`, `preview_urls:false`로 HTTP 접속을 차단합니다. 기존 전체 Worker 설정과 소스는 향후 복귀를 위해 보존합니다. TinyMCE의 공개 배포 제한, 이메일/Turnstile 실제 연결 미완료, 운영 보안 검증 조건은 기존과 같습니다.
+- 기존 Worker는 `src/cron.ts`의 30분 간격 자동 정리 전용으로 유지합니다. `node scripts/prepare-cron.mjs --live`로 생성한 `wrangler.cron.preview.jsonc`를 명시적으로 지정하여 배포하며, `workers_dev:false`, `preview_urls:false`로 HTTP 접속을 차단합니다. 기존 전체 Worker 설정과 소스는 향후 복귀를 위해 보존합니다. 개인용 관리자 전용 TinyMCE, 이메일/Turnstile 실제 연결 미완료, 운영 보안 검증 조건은 기존과 같습니다.
 
 ## v0.13.0 — 방문·활동 통계 및 백업 관리
 
@@ -53,8 +53,8 @@ Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판
 - 사용자 요청에 따라 테마/스킨 확장 계획은 제외합니다. 기존 사이트 디자인과 게시판 렌더링 기능은 유지합니다. TinyMCE 자체 구동에 필요한 기본 UI 파일은 별도 정적 자산입니다.
 - TinyMCE Community 8.11.1(2026-12-03)과 한국어 언어팩을 버전 고정했습니다. 글 작성/수정 화면에서만 로드하고 기본 텍스트 폴백을 유지합니다. 굵게, 기울임, 밑줄, 취소선, 제목, 인용, 목록, 표, 링크, 전체화면, 실행취소/다시실행을 지원합니다. 임의 스타일과 외부 임베드는 허용하지 않으며 본문 이미지 지원은 v0.9.0의 제한을 따릅니다.
 - 서버에서 parse5 기반 HTML 허용 목록을 적용합니다. 스크립트/이벤트/위험 URL/임의 CSS/외부 이미지/임베드 제거, HTML 50,000자 및 평문 20,000자, 노드 4,000개·깊이 48 제한. 기존 평문·검색·첨부파일·권한을 보존하고 HTML은 별도 `body_html` 컬럼에 기록합니다. 조회 시 재검증하고 복사·수정 시 서식과 평문을 일관되게 처리합니다. 에디터 화면의 style-src만 inline 스타일을 허용하며 스크립트 및 일반 페이지 CSP는 유지합니다.
-- **라이선스 및 배포 게이트:** TinyMCE 8 자체 호스팅판은 GPLv2+ 또는 유효 상용 키가 필요합니다. CloudBoard 저장소는 현재 라이선스 미지정 상태이므로 프로젝트 전체 라이선스를 임의 변경하지 않습니다. 로컬 테스트에서 GPL 모드를 사용하고, 공개 배포 전 적용 라이선스와 소스 제공 의무를 확인해야 합니다. 실제 공개 개발 사이트에서의 에디터 활성화는 보류합니다. 유료 서비스는 사용하지 않습니다.
-- `pnpm editor:prepare`는 필요한 버전 고정 에디터 파일/한국어팩/라이선스 고지를 `.wrangler/editor-assets`에만 생성합니다. 기본 `public/`에는 벤더 파일이 없으므로 일반 배포에 GPL 자산이 섞이지 않습니다. 로컬 테스트: `pnpm db:local` 후 `pnpm dev:editor` (`http://127.0.0.1:8787`). 기존 로컬 관리자 계정 이용. `pnpm dev`는 에디터 비활성 기본 모드입니다.
+- **라이선스 및 배포 게이트:** TinyMCE 8 자체 호스팅판은 GPLv2+ 또는 유효 상용 키가 필요합니다. CloudBoard 저장소는 현재 라이선스 미지정 상태이므로 프로젝트 전체 라이선스를 임의 변경하지 않습니다. 로컬 테스트에서 GPL 모드를 사용하고, 공개 배포 전 적용 라이선스와 소스 제공 의무를 확인해야 합니다. 사용자 지정 개인 사용에 한해 Pages에서 관리자 세션으로만 GPL 에디터와 버전 고정 파일을 제공합니다. 외부 배포·다른 이용자에게 제공할 경우 라이선스 및 소스 제공 의무를 재검토해야 합니다. 유료 서비스는 사용하지 않습니다.
+- `pnpm editor:prepare`는 필요한 버전 고정 에디터 파일/한국어팩/라이선스 고지를 `.wrangler/editor-assets`에만 생성합니다. 기본 `public/`에는 벤더 파일이 없으므로 기본 빌드에 GPL 자산이 섞이지 않습니다. 개인용 Pages 실배포는 `--private-editor`로 준비하며 vendor 요청은 Functions의 관리자 권한 확인을 거칩니다. 정적 캐시 우회 금지 및 GPL 고지/소스 위치를 유지합니다. 로컬 테스트: `pnpm db:local` 후 `pnpm dev:editor` (`http://127.0.0.1:8787`). 기존 로컬 관리자 계정 이용. `pnpm dev`는 에디터 비활성 기본 모드입니다.
 - 공식 참고: https://www.tiny.cloud/docs/tinymce/latest/changelog/ · https://www.tiny.cloud/docs/tinymce/latest/license-key/ · https://www.tiny.cloud/get-tiny/self-hosted/ .
 
 ### 기존 v0.6.0 기능
