@@ -2,7 +2,7 @@
 import {DatabaseSync,constants} from 'node:sqlite';
 import {readFileSync,statSync} from 'node:fs';
 export const MAX_DUMP_BYTES=64*1024*1024;
-export function verifyDump(file){
+export function restoreTrustedDump(file){
  const bytes=statSync(file).size;
  if(bytes<=0||bytes>MAX_DUMP_BYTES)throw Error('SQL backup is empty or exceeds the 64 MiB verifier limit');
  const db=new DatabaseSync(':memory:',{enableForeignKeyConstraints:false,allowExtension:false});
@@ -12,6 +12,15 @@ export function verifyDump(file){
    return constants.SQLITE_OK;
   });
   try{db.exec(readFileSync(file,'utf8'));}catch{throw Error('SQL dump could not be restored in isolated SQLite');}
+  const counts=verifyDatabase(db);
+  return {db,bytes,counts};
+ }catch(err){db.close();throw err;}
+}
+export function verifyDump(file){
+ const {db,bytes,counts}=restoreTrustedDump(file);
+ try{return {bytes,counts};}finally{db.close();}
+}
+export function verifyDatabase(db){
   const integrity=db.prepare('PRAGMA quick_check').all();
   if(integrity.length!==1||Object.values(integrity[0])[0]!=='ok')throw Error('SQLite integrity validation failed');
   if(db.prepare('PRAGMA foreign_key_check').get())throw Error('Foreign key validation failed');
@@ -58,6 +67,8 @@ export function verifyDump(file){
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='polls'").get()){
    if(db.prepare("SELECT 1 FROM polls p WHERE p.vote_count<>(SELECT COUNT(*) FROM poll_votes v WHERE v.poll_id=p.id) OR EXISTS(SELECT 1 FROM json_each(p.choice_counts) c WHERE c.type<>'integer' OR c.value<>(SELECT COUNT(*) FROM poll_votes v WHERE v.poll_id=p.id AND v.choice=c.key)) LIMIT 1").get())throw Error('Poll vote totals mismatch');
   }
-  return {bytes,counts};
- }finally{db.close();}
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_import_batches'").get()){
+   if(db.prepare("SELECT 1 FROM legacy_import_batches b WHERE b.board_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='board') OR b.post_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='post') OR b.comment_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='comment') LIMIT 1").get())throw Error('Legacy import provenance mismatch');
+  }
+  return counts;
 }

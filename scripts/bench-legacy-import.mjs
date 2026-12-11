@@ -1,0 +1,22 @@
+// Maximum-sized isolated fixture for offline importer only.
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {performance} from 'node:perf_hooks';
+import assert from 'node:assert/strict';
+import {normalizeImport,applyImport} from './legacy-import.mjs';
+const db=new DatabaseSync(':memory:');
+for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+db.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'admin','a@invalid.test','Admin','fixture','admin',10),(2,'member','m@invalid.test','Member','fixture','member',2);UPDATE settings SET value='1' WHERE key IN('points_enabled','notifications_enabled')");
+const source='bench-archive',t=946684800;
+const raw={format:'cloudboard-public-text-v1',source,boards:Array.from({length:20},(_,i)=>({id:'b'+i,slug:'archive-'+i,name:'Archive '+i,visibility:'public'})),posts:Array.from({length:5000},(_,i)=>({id:'p'+i,board_id:'b'+(i%20),author:'a',title:'Synthetic post '+i,body:'Historical plain text fixture',created_at:t+i,updated_at:t+i,visibility:'public',format:'text',attachment_count:0,pinned:false})),comments:Array.from({length:15000},(_,i)=>({id:'c'+i,post_id:'p'+Math.floor(i/3),author:'a',body:'Synthetic historical comment',created_at:t+5001+i,parent_id:i%3===0?null:'c'+(i-i%3),visibility:'public',format:'text'}))};
+const mapping={format:'cloudboard-author-map-v1',source,authors:[{source_id:'a',user_id:2}]};
+const start=performance.now(),plan=normalizeImport(raw,mapping),validated=performance.now();
+const result=applyImport(db,plan,1),end=performance.now();
+assert.equal(result.posts,5000);assert.equal(result.comments,15000);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM legacy_import_items').get().n,20020);
+assert.equal(db.prepare('SELECT SUM(comment_count) AS n FROM posts').get().n,15000);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM point_ledger').get().n,0);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM notifications').get().n,0);
+const retry=performance.now();assert.equal(applyImport(db,plan,1).status,'already_imported');
+console.log(JSON.stringify({boards:20,posts:5000,comments:15000,input_bytes:Buffer.byteLength(JSON.stringify(raw)),validation_ms:Number((validated-start).toFixed(2)),transaction_and_verify_ms:Number((end-validated).toFixed(2)),retry_ms:Number((performance.now()-retry).toFixed(3)),heap_used_mib:Number((process.memoryUsage().heapUsed/1048576).toFixed(2)),sqlite_mib:Number((db.prepare('PRAGMA page_count').get().page_count*db.prepare('PRAGMA page_size').get().page_size/1048576).toFixed(2))}));
+db.close();

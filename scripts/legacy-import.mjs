@@ -1,0 +1,155 @@
+// Offline, trusted backup and explicitly mapped public-text export only.
+// No Cloudflare credentials, HTTP, arbitrary source SQL, or live database writes.
+import {DatabaseSync,backup} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+import {existsSync,statSync,readFileSync,readdirSync,mkdtempSync,rmSync,linkSync,chmodSync} from 'node:fs';
+import {dirname,join,resolve,extname} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {restoreTrustedDump,verifyDatabase} from './backup-verify.mjs';
+
+const MAX_INPUT=16*1024*1024,MAX_SNAPSHOT=64*1024*1024;
+const limits={boards:20,posts:5000,comments:15000,authors:5000};
+const own=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const fail=code=>{throw Error(code);};
+const check=(ok,code)=>{if(!ok)fail(code);};
+const key=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(v);
+const slug=v=>typeof v==='string'&&/^[a-z][a-z0-9-]{1,39}$/.test(v);
+const id=v=>Number.isSafeInteger(v)&&v>0;
+const str=(v,max)=>typeof v==='string'&&v.length<=max&&v.trim().length>0&&!/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(v)&&!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v);
+const timestamp=(v,now)=>Number.isSafeInteger(v)&&v>=0&&v<=now;
+const arr=(v,min,max)=>Array.isArray(v)&&v.length>=min&&v.length<=max;
+const unique=(rows,field,code)=>{const m=new Map();for(const row of rows){check(!m.has(row[field]),code);m.set(row[field],row);}return m;};
+const order=(a,b)=>a.created_at-b.created_at||(a.id<b.id?-1:a.id>b.id?1:0);
+function readJSON(path,limit){
+ const s=statSync(path);check(s.isFile()&&s.size>0&&s.size<=limit,'input_size');
+ try{return JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));}catch{fail('invalid_json');}
+}
+export function normalizeImport(raw,mapping,now=Math.floor(Date.now()/1000)){
+ check(own(raw,['format','source','boards','posts','comments'])&&raw.format==='cloudboard-public-text-v1'&&typeof raw.source==='string'&&/^[a-z][a-z0-9-]{1,29}$/.test(raw.source),'format_or_source');
+ check(arr(raw.boards,1,limits.boards)&&arr(raw.posts,1,limits.posts)&&arr(raw.comments,0,limits.comments),'record_limit');
+ check(own(mapping,['format','source','authors'])&&mapping.format==='cloudboard-author-map-v1'&&mapping.source===raw.source&&arr(mapping.authors,1,limits.authors),'mapping_format');
+ for(const b of raw.boards)check(own(b,['id','slug','name','visibility'])&&key(b.id)&&slug(b.slug)&&str(b.name,80)&&b.visibility==='public','board_format');
+ const boards=unique(raw.boards,'id','duplicate_board');unique(raw.boards,'slug','duplicate_slug');
+ for(const p of raw.posts)check(own(p,['id','board_id','author','title','body','created_at','updated_at','visibility','format','attachment_count','pinned'])&&key(p.id)&&boards.has(p.board_id)&&key(p.author)&&str(p.title,150)&&str(p.body,20000)&&timestamp(p.created_at,now)&&timestamp(p.updated_at,now)&&p.updated_at>=p.created_at&&p.visibility==='public'&&p.format==='text'&&p.attachment_count===0&&p.pinned===false,'post_format_or_unsupported');
+ const posts=unique(raw.posts,'id','duplicate_post');
+ for(const c of raw.comments)check(own(c,['id','post_id','author','body','created_at','parent_id','visibility','format'])&&key(c.id)&&posts.has(c.post_id)&&key(c.author)&&str(c.body,4000)&&timestamp(c.created_at,now)&&c.created_at>=posts.get(c.post_id).created_at&&(c.parent_id===null||key(c.parent_id))&&c.visibility==='public'&&c.format==='text','comment_format_or_unsupported');
+ const comments=unique(raw.comments,'id','duplicate_comment');
+ for(const c of raw.comments)if(c.parent_id!==null){
+  const p=comments.get(c.parent_id);
+  check(p&&p.id!==c.id&&p.parent_id===null&&p.post_id===c.post_id&&p.created_at<=c.created_at,'unsupported_comment_tree');
+ }
+ for(const a of mapping.authors)check(own(a,['source_id','user_id'])&&key(a.source_id)&&id(a.user_id),'author_mapping');
+ const authors=unique(mapping.authors,'source_id','duplicate_author_mapping');
+ unique(mapping.authors,'user_id','author_target_collision');
+ const required=new Set([...raw.posts,...raw.comments].map(r=>r.author));
+ check(required.size===authors.size&&[...required].every(a=>authors.has(a)),'missing_or_unused_author_mapping');
+ // Canonicalize property order and record order so harmless JSON ordering changes do not cause duplicate import.
+ const boardRows=raw.boards.map(({id,slug,name,visibility})=>({id,slug,name,visibility})).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+ const postRows=raw.posts.map(({id,board_id,author,title,body,created_at,updated_at,visibility,format,attachment_count,pinned})=>({id,board_id,author,title,body,created_at,updated_at,visibility,format,attachment_count,pinned})).sort(order);
+ const commentRows=raw.comments.map(({id,post_id,author,body,created_at,parent_id,visibility,format})=>({id,post_id,author,body,created_at,parent_id,visibility,format})).sort(order);
+ const authorRows=mapping.authors.map(({source_id,user_id})=>({source_id,user_id})).sort((a,b)=>a.source_id<b.source_id?-1:a.source_id>b.source_id?1:0);
+ const normalized={source:raw.source,boards:boardRows,posts:postRows,comments:commentRows,authors:authorRows};
+ return {...normalized,digest:createHash('sha256').update(JSON.stringify(normalized)).digest('hex')};
+}
+export function checkCurrentSchema(db){
+ const ref=new DatabaseSync(':memory:');
+ try{
+  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())ref.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  const sql="SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY type,name";
+  const expected=ref.prepare(sql).all(),actual=db.prepare(sql).all();
+  const normalize=s=>s.trim().replace(/\r\n/g,'\n').replace(/;$/,'');
+  const byName=new Map(actual.map(r=>[r.type+':'+r.name,r.sql]));
+  for(const r of expected)check(byName.has(r.type+':'+r.name)&&normalize(byName.get(r.type+':'+r.name))===normalize(r.sql),'snapshot_schema_mismatch');
+  const known=new Set(expected.map(r=>r.type+':'+r.name));
+  for(const r of actual)check(known.has(r.type+':'+r.name)||r.type==='table'&&['d1_migrations','_cf_KV'].includes(r.name),'unexpected_snapshot_schema');
+ }finally{ref.close();}
+}
+const counts=(db,table)=>Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n);
+const scalar=(db,sql,...args)=>Object.values(db.prepare(sql).get(...args)||{})[0];
+const countNames=['users','boards','board_groups','posts','comments','point_ledger','notifications','attachments','sessions','audit_log'];
+const stateCounts=db=>Object.fromEntries(countNames.map(t=>[t,counts(db,t)]));
+export function applyImport(db,plan,actor){
+ check(id(actor)&&!!db.prepare("SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin'").get(actor),'active_admin_required');
+ const old=db.prepare('SELECT digest,group_id,board_count,post_count,comment_count FROM legacy_import_batches WHERE source=?').get(plan.source);
+ if(old){
+  check(old.digest===plan.digest,'source_already_imported_different_input');
+  return {status:'already_imported',source:plan.source,boards:old.board_count,posts:old.post_count,comments:old.comment_count,group_id:old.group_id};
+ }
+ const before=stateCounts(db),settingsBefore=db.prepare('SELECT key,value FROM settings ORDER BY key').all();
+ const groupName='이관 검토 · '+plan.source;
+ check(before.boards+plan.boards.length<=100&&before.board_groups<100&&counts(db,'legacy_import_batches')<20,'destination_limit');
+ check(!db.prepare('SELECT 1 FROM board_groups WHERE name=?').get(groupName),'group_collision');
+ const boardExists=db.prepare('SELECT 1 FROM boards WHERE slug=?');
+ for(const b of plan.boards)check(!boardExists.get(b.slug),'board_slug_collision');
+ const member=db.prepare("SELECT id FROM users WHERE id=? AND role='member' AND active=1");
+ const authorIds=new Map();
+ for(const a of plan.authors){check(!!member.get(a.user_id),'author_not_active_member');authorIds.set(a.source_id,a.user_id);}
+ const boards=new Map(),posts=new Map(),comments=new Map();
+ // All changes occur only in an offline DB transaction. Do not disable integrity,
+ // moderation, group or post-write triggers. New boards earn zero points.
+ db.exec('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE');
+ try{
+  const gid=Number(db.prepare('INSERT INTO board_groups(name,members_only,sort_order) VALUES(?,0,9999) RETURNING id').get(groupName).id);
+  db.prepare('INSERT INTO legacy_import_batches(source,digest,group_id,actor_id,board_count,post_count,comment_count) VALUES(?,?,?,?,?,?,?)').run(plan.source,plan.digest,gid,actor,plan.boards.length,plan.posts.length,plan.comments.length);
+  const item=db.prepare('INSERT INTO legacy_import_items(source,kind,external_id,target_id) VALUES(?,?,?,?)');
+  const putBoard=db.prepare("INSERT INTO boards(group_id,slug,name,description,enabled,list_level,read_level,write_level,comment_level,download_level,write_points,comment_points,upload_count,secret_mode,sort_order,reply_enabled) VALUES(?,?,?,'이관 검토용 게시판',1,0,0,1,1,10,0,0,0,0,9999,0) RETURNING id");
+  for(const b of plan.boards){const bid=Number(putBoard.get(gid,b.slug,b.name).id);boards.set(b.id,bid);item.run(plan.source,'board',b.id,bid);}
+  const putPost=db.prepare("INSERT INTO posts(board_id,author_id,title,body,created_at,updated_at,secret,pinned) VALUES(?,?,?,?,?,?,0,0) RETURNING id");
+  for(const p of plan.posts){const target=Number(putPost.get(boards.get(p.board_id),authorIds.get(p.author),p.title,p.body,p.created_at,p.updated_at).id);posts.set(p.id,target);item.run(plan.source,'post',p.id,target);}
+  // Suppress only retroactive notifications, locally within this transaction; restore the exact setting.
+  const notify=scalar(db,"SELECT value FROM settings WHERE key='notifications_enabled'");
+  check(typeof notify==='string','snapshot_notification_setting');
+  db.prepare("UPDATE settings SET value='0' WHERE key='notifications_enabled'").run();
+  const putComment=db.prepare("INSERT INTO comments(post_id,author_id,body,created_at,parent_id) VALUES(?,?,?,?,?) RETURNING id");
+  const addComment=c=>{const target=Number(putComment.get(posts.get(c.post_id),authorIds.get(c.author),c.body,c.created_at,c.parent_id===null?null:comments.get(c.parent_id)).id);comments.set(c.id,target);item.run(plan.source,'comment',c.id,target);};
+  for(const c of plan.comments)if(c.parent_id===null)addComment(c);
+  for(const c of plan.comments)if(c.parent_id!==null)addComment(c);
+  db.prepare("UPDATE settings SET value=? WHERE key='notifications_enabled'").run(notify);
+  db.prepare('UPDATE boards SET enabled=0,list_level=10,read_level=10,write_level=10,comment_level=10,download_level=10,comments_enabled=0,good_enabled=0,bad_enabled=0,scrap_enabled=0,search_enabled=0 WHERE group_id=?').run(gid);
+  db.prepare('UPDATE board_groups SET members_only=1 WHERE id=?').run(gid);
+  db.prepare("INSERT INTO audit_log(actor_id,action,target) VALUES(?,'legacy.import',?)").run(actor,plan.source);
+  const after=stateCounts(db),expected={...before,boards:before.boards+plan.boards.length,board_groups:before.board_groups+1,posts:before.posts+plan.posts.length,comments:before.comments+plan.comments.length,audit_log:before.audit_log+1};
+  check(JSON.stringify(after)===JSON.stringify(expected),'unexpected_side_effect');
+  check(JSON.stringify(db.prepare('SELECT key,value FROM settings ORDER BY key').all())===JSON.stringify(settingsBefore),'settings_changed');
+  check(!db.prepare('SELECT 1 FROM boards WHERE group_id=? AND (enabled<>0 OR list_level<>10 OR read_level<>10 OR upload_count<>0 OR write_points<>0 OR comment_points<>0)').get(gid),'archive_visibility');
+  verifyDatabase(db);
+  db.exec('COMMIT');
+  return {status:'staged',source:plan.source,boards:plan.boards.length,posts:plan.posts.length,comments:plan.comments.length,group_id:gid};
+ }catch(err){db.exec('ROLLBACK');throw err;}
+}
+export async function runImport({snapshot,input,mapping,actor,output}){
+ // Snapshot is an explicit trusted local Wrangler export. Never read a live D1 database.
+ const plan=normalizeImport(readJSON(input,MAX_INPUT),readJSON(mapping,MAX_INPUT));
+ const source=statSync(snapshot);check(source.isFile()&&source.size>0&&source.size<=MAX_SNAPSHOT,'snapshot_size');
+ const {db}=restoreTrustedDump(snapshot);
+ try{
+  checkCurrentSchema(db);
+  const summary=applyImport(db,plan,actor);
+  if(!output)return {...summary,mode:'preview',output_written:false};
+  const dest=resolve(output);check(extname(dest).toLowerCase()==='.sqlite'&&!existsSync(dest),'output_must_be_new_sqlite');
+  const dir=mkdtempSync(join(dirname(dest),'.cb-import-')),file=join(dir,'stage.sqlite');
+  try{
+   await backup(db,file);if(process.platform!=='win32')chmodSync(file,0o600);
+   const saved=new DatabaseSync(file,{readOnly:true});
+   try{checkCurrentSchema(saved);verifyDatabase(saved);check(scalar(saved,'SELECT digest FROM legacy_import_batches WHERE source=?',plan.source)===plan.digest,'stage_verification');}finally{saved.close();}
+   // Publish a complete file without ever overwriting an existing destination.
+   linkSync(file,dest);
+   return {...summary,mode:'stage',output_written:true};
+  }finally{rmSync(dir,{recursive:true,force:true});}
+ }finally{db.close();}
+}
+function cli(args){
+ const flags=new Map();
+ for(const arg of args){const pos=arg.indexOf('=');check(pos>2,'invalid_argument');const k=arg.slice(0,pos),v=arg.slice(pos+1);check(['--snapshot','--input','--mapping','--actor','--output','--confirm'].includes(k)&&v&&!flags.has(k),'invalid_argument');flags.set(k,v);}
+ for(const name of ['--snapshot','--input','--mapping','--actor'])check(flags.has(name),'missing_argument');
+ const actor=Number(flags.get('--actor'));check(id(actor),'active_admin_required');
+ check(flags.has('--output')?flags.get('--confirm')==='stage-only':!flags.has('--confirm'),'stage_confirmation_required');
+ return {snapshot:flags.get('--snapshot'),input:flags.get('--input'),mapping:flags.get('--mapping'),actor,output:flags.get('--output')};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+ try{
+  if(process.argv.length===3&&process.argv[2]==='--help')console.log('Offline preview: pnpm import:legacy --snapshot=trusted.sql --input=legacy.json --mapping=author-map.json --actor=1\nStage to a new private local file: add --output=review.sqlite --confirm=stage-only\nSee docs/legacy-import.md. No remote operations.');
+  else console.log(JSON.stringify(await runImport(cli(process.argv.slice(2)))));
+ }
+ catch(err){const msg=String(err.message||'');console.error('Offline import refused: '+(/^[a-z_]{3,80}$/.test(msg)?msg:'validation_or_io_failure'));process.exitCode=1;}
+}

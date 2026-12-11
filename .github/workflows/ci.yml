@@ -81,4 +81,4 @@ jobs:
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command "SELECT (SELECT COUNT(*) FROM posts WHERE id IN (900001,900002) AND deleted=0 AND pinned=0 AND bulk_revision>=4) AS restored,(SELECT job_count FROM post_bulk_quota WHERE id=1) AS jobs,(SELECT COUNT(*) FROM audit_log WHERE action LIKE 'post.bulk_%' AND target IN ('900001','900002')) AS audit_count" --json > /tmp/cloudboard-bulk.json
           node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/cloudboard-bulk.json','utf8'))[0].results[0];if(r.restored!==2||r.jobs!==4||r.audit_count!==8)process.exit(1);console.log('D1 bulk lifecycle and audit PASS')"
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/backup-group-access.sql
-          node scripts/qa-export.mjs
+          node scripts/qa-export.mjs --legacy-import
