@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {safeFileName,disposition,utcKeys,reserveOperation,reserveAttachment,activateAttachment,deleteAttachment,maintainStorage,quota,OP_LIMITS} from '../src/storage.ts';
 function database(){
  const sql=new DatabaseSync(':memory:');
- for(const f of ['0001_core.sql','0002_operations.sql','0003_attachments.sql','0004_community.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_core.sql','0002_operations.sql','0003_attachments.sql','0004_community.sql','0005_points_moderation.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash) VALUES (1,'test','test@example.invalid','Test','fixture'); INSERT INTO posts(id,board_id,author_id,title,body) VALUES (1,2,1,'test','test');");
  const db={
   prepare(query:string){return {bind(...args:any[]){return statement(query,args);},...statement(query,[])};},
@@ -63,7 +63,8 @@ test('post attachment cap and upload activation after post removal',async()=>{
  await assert.rejects(reserveAttachment(db,1,1,'eleven','f.txt',1),/attachment_count_limit/);
  assert.ok(await activateAttachment(db,1));
  sql.exec('UPDATE posts SET deleted=1 WHERE id=1');
- assert.equal(sql.prepare('SELECT state FROM attachments WHERE id=1').get()!.state,'deleting');
+ assert.equal(sql.prepare('SELECT state FROM attachments WHERE id=1').get()!.state,'active');
+ assert.ok(sql.prepare('SELECT purge_after FROM attachments WHERE id=1').get()!.purge_after);
  assert.equal(await activateAttachment(db,2),false);
  await assert.rejects(reserveAttachment(db,1,1,'blocked','f.txt',1),/attachment_post_unavailable/);
  sql.close();
@@ -93,5 +94,15 @@ test('materialized comment count matches active rows',()=>{
  sql.exec('UPDATE comments SET deleted=1 WHERE id=1');assert.equal(count(),1);
  sql.exec('UPDATE comments SET deleted=0 WHERE id=1');assert.equal(count(),2);
  sql.exec('DELETE FROM comments WHERE id=1');assert.equal(count(),1);
+ sql.close();
+});
+test('trash files are retained until expiry, then deleted and released',async()=>{
+ const {db,sql}=database();
+ const a=await reserveAttachment(db,1,1,'trash','trash.txt',4);assert.ok(a);assert.ok(await activateAttachment(db,a!.id));
+ sql.exec('UPDATE posts SET deleted=1 WHERE id=1');
+ const due=Number(sql.prepare('SELECT purge_after FROM attachments').get()!.purge_after);
+ let deletes=0;const bucket={delete:async()=>{deletes++;}} as any;
+ assert.equal(await maintainStorage(db,bucket,due-1),0);assert.equal(deletes,0);assert.equal((await quota(db))?.used_bytes,4);
+ assert.equal(await maintainStorage(db,bucket,due),1);assert.equal(deletes,1);assert.equal((await quota(db))?.used_bytes,0);
  sql.close();
 });

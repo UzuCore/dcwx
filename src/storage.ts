@@ -41,6 +41,8 @@ export async function deleteAttachment(db:D1Database,bucket:R2Bucket,id:number,k
  await db.prepare("DELETE FROM attachments WHERE id=? AND object_key=? AND state='deleting'").bind(id,key).run();
 }
 export async function maintainStorage(db:D1Database,bucket:R2Bucket,ts:number){
+ // Active objects in trash stay reserved until the restoration window expires.
+ await db.prepare("UPDATE attachments SET state='deleting',updated_at=? WHERE id IN (SELECT id FROM attachments WHERE state='active' AND purge_after IS NOT NULL AND purge_after<=? ORDER BY purge_after,id LIMIT 20)").bind(ts,ts).run();
  // A day-long grace period exceeds the bounded upload window; no capacity is released before delete.
  await db.prepare("UPDATE attachments SET state='deleting',updated_at=? WHERE id IN (SELECT id FROM attachments WHERE state='pending' AND updated_at<? ORDER BY updated_at LIMIT 20)").bind(ts,ts-86400).run();
  const rows=(await db.prepare("SELECT id,object_key FROM attachments WHERE state='deleting' ORDER BY updated_at,id LIMIT 20").all<Pick<Attachment,'id'|'object_key'>>()).results;

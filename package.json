@@ -1,12 +1,12 @@
 {
   "name": "cloudboard",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/unit.test.ts tests/storage.test.ts tests/community.test.ts",
+    "test": "node --experimental-strip-types --test tests/unit.test.ts tests/storage.test.ts tests/community.test.ts tests/operations.test.ts",
     "bench": "node scripts/bench-db.mjs",
     "bench:members": "node scripts/bench-members.mjs",
     "db:local": "wrangler d1 migrations apply cloudboard-db --local",
