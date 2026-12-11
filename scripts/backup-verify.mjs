@@ -71,6 +71,9 @@ export function verifyDatabase(db){
    if(!db.prepare('SELECT 1 FROM mail_usage WHERE id=1 AND day_attempts<=month_attempts AND day_attempts BETWEEN 0 AND 100 AND month_attempts BETWEEN 0 AND 1000').get())throw Error('Mail budget mismatch');
    if(db.prepare("SELECT 1 FROM mail_subscriptions s JOIN users u ON u.id=s.user_id WHERE u.role<>'member' OR u.active<>1 OR u.withdrawn_at IS NOT NULL OR u.email_verified_at IS NULL LIMIT 1").get()||db.prepare('SELECT COUNT(*) AS n FROM mail_subscriptions').get().n>5000)throw Error('Mail subscription invariant failed');
   }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mail_announcement_plans'").get()){
+   if(db.prepare('SELECT COUNT(*) AS n FROM mail_announcement_plans').get().n>100||db.prepare("WITH actions AS MATERIALIZED(SELECT action,target,actor_id FROM audit_log WHERE action IN('mail.plan.create','mail.plan.edit','mail.plan.review','mail.plan.reopen','mail.plan.cancel')) SELECT 1 FROM mail_announcement_plans p WHERE (p.status='reviewed' AND p.reviewed_at IS NULL) OR NOT EXISTS(SELECT 1 FROM actions a WHERE a.action='mail.plan.create' AND a.target=CAST(p.id AS TEXT)||':0' AND a.actor_id=p.created_by) OR NOT EXISTS(SELECT 1 FROM actions a WHERE a.target=CAST(p.id AS TEXT)||':'||CAST(p.revision AS TEXT) AND a.actor_id=p.last_actor_id) LIMIT 1").get())throw Error('Mail announcement plan invariant failed');
+  }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='social_accounts'").get()){
    if(db.prepare("SELECT 1 FROM social_accounts a JOIN users u ON u.id=a.user_id WHERE u.role<>'member' OR u.active<>1 OR u.withdrawn_at IS NOT NULL OR u.email_verified_at IS NULL LIMIT 1").get()||db.prepare('SELECT COUNT(*) AS n FROM social_accounts').get().n>5000||db.prepare('SELECT COUNT(*) AS n FROM social_pending').get().n>1000)throw Error('Social account invariant failed');
   }

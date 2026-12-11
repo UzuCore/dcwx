@@ -30,6 +30,7 @@ import {mountMemberExtraRoutes} from './member-extra-routes';
 import {mountGroupAccessRoutes} from './group-access-routes';
 import {mountStaffItemRoutes} from './staff-item-routes';
 import {mountMailRoutes} from './mail-routes';
+import {mountAnnouncementRoutes} from './mail-announcement-routes';
 import {mountSocialRoutes} from './social-routes';
 import {socialMode,type SocialConfig} from './social-login';
 import {registrationPolicy,registrationFields,signupChoice,signupSql} from './registration-policy';
@@ -867,6 +868,7 @@ mountMemberExtraRoutes(app,{page,error,rate});
 mountGroupAccessRoutes(app,{page,error,rate});
 mountStaffItemRoutes(app,{page,error,rate});
 mountMailRoutes(app,{page,error,rate});
+mountAnnouncementRoutes(app,{page,error,rate});
 mountSocialRoutes(app,{page,error,rate,challenge});
 app.get('/admin/password-reset',async c=>{
  const s=await settings(c);

@@ -42,6 +42,12 @@ Resend는 공식 REST API `POST https://api.resend.com/emails`를 사용하며 S
 
 ## 로컬 검증
 
+### 공지 메일 검토 계획
+
+최고관리자는 메일 연동 현황에서 `/admin/mail-announcements`를 열어 일반 텍스트 제목·본문을 저장하고 미리 볼 수 있습니다. 검토 완료 버튼은 발송 승인이 아니라 현재 동의 기준과 초안 내용을 확인했다는 기록입니다. 검토 당시 집계와 현재 동의 인원은 별개이며 주소 및 수신자 목록은 조회·저장하지 않습니다. 표시된 한도는 계정 보호용 메일과 공유하는 앱 내부 계산값으로 실제 발송 가능 여부나 제공자 비용을 보장하지 않습니다. 검토를 해제하면 초안을 수정할 수 있고 취소한 계획은 다시 열 수 없습니다. 최대 100개 계획 및 감사 기록을 보존하며 자동 삭제하지 않습니다. 실제 공지 메일 발송·예약·직접 수신거부 링크·반송 및 신고 처리는 아직 지원하지 않습니다.
+
+공지 계획 테스트: `node --experimental-strip-types --test tests/mail-announcements.test.ts`, 성능: `node --experimental-strip-types scripts/bench-mail-announcements.mjs`.
+
 `node --experimental-strip-types --test tests/mail.test.ts`
 
 `node --experimental-strip-types scripts/bench-mail.mjs`
