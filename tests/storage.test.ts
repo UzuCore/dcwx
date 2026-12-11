@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {safeFileName,disposition,utcKeys,reserveOperation,reserveAttachment,activateAttachment,deleteAttachment,maintainStorage,quota,OP_LIMITS} from '../src/storage.ts';
 function database(){
  const sql=new DatabaseSync(':memory:');
- for(const f of ['0001_core.sql','0002_operations.sql','0003_attachments.sql','0004_community.sql','0005_points_moderation.sql','0006_communications.sql','0007_identity.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash) VALUES (1,'test','test@example.invalid','Test','fixture'); INSERT INTO posts(id,board_id,author_id,title,body) VALUES (1,2,1,'test','test');");
  const db={
   prepare(query:string){return {bind(...args:any[]){return statement(query,args);},...statement(query,[])};},

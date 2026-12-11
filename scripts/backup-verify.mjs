@@ -37,6 +37,10 @@ export function verifyDump(file){
    const r=db.prepare('SELECT total_count,(SELECT COUNT(*) FROM inquiries) AS expected FROM inquiry_quota WHERE id=1').get();
    if(!r||r.total_count!==r.expected)throw Error('Inquiry quota mismatch');
   }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='group_members'").get()){
+   if(db.prepare("SELECT 1 FROM group_members m JOIN users u ON u.id=m.user_id WHERE u.active<>1 OR u.role<>'member' LIMIT 1").get()||db.prepare('SELECT 1 FROM group_members GROUP BY group_id HAVING COUNT(*)>500 LIMIT 1').get()||db.prepare('SELECT COUNT(*) AS n FROM group_members').get().n>10000)throw Error('Group member grant invariant failed');
+   if(db.prepare("SELECT 1 FROM staff_menu_grants m JOIN users u ON u.id=m.user_id WHERE u.active<>1 OR u.role<>'member' LIMIT 1").get()||db.prepare('SELECT COUNT(*) AS n FROM staff_menu_grants').get().n>500)throw Error('Staff menu grant invariant failed');
+  }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='thumbnail_quota'").get()){
    const r=db.prepare('SELECT thumbnail_count,(SELECT COUNT(*) FROM attachment_thumbnails) AS expected FROM thumbnail_quota WHERE id=1').get();
    if(!r||r.thumbnail_count!==r.expected)throw Error('Thumbnail quota mismatch');

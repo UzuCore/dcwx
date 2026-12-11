@@ -2,6 +2,7 @@ export const MAX_FILE_BYTES=20_000_000;
 export const STORAGE_LIMIT=9_000_000_000;
 export const STORAGE_WARNING=8_000_000_000;
 export const OP_LIMITS={A:{day:5000,month:800000},B:{day:20000,month:8000000}} as const;
+import {groupGate} from './group-access.ts';
 export type Attachment={id:number;post_id:number;uploader_id:number;object_key:string;name:string;bytes:number;state:'pending'|'active'|'deleting';created_at:number;updated_at:number;image_mime?:string|null;description:string;download_count:number};
 export type StorageQuota={used_bytes:number;max_bytes:number;warning_bytes:number};
 export function safeFileName(name:string){
@@ -34,7 +35,7 @@ export async function reserveAttachment(db:D1Database,post:number,uid:number,key
  return db.prepare('INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes) VALUES (?,?,?,?,?) RETURNING id').bind(post,uid,key,name,bytes).first<{id:number}>();
 }
 export async function activateAttachment(db:D1Database,id:number){
- return !!await db.prepare("UPDATE attachments SET state='active',updated_at=unixepoch() WHERE id=? AND state='pending' AND EXISTS(SELECT 1 FROM posts WHERE posts.id=attachments.post_id AND deleted=0) RETURNING id").bind(id).first<{id:number}>();
+ return !!await db.prepare("UPDATE attachments SET state='active',updated_at=unixepoch() WHERE id=? AND state='pending' AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=attachments.uploader_id WHERE p.id=attachments.post_id AND p.deleted=0 AND "+groupGate('b.group_id','u.id',"u.role='admin'")+") RETURNING id").bind(id).first<{id:number}>();
 }
 export async function deleteAttachment(db:D1Database,bucket:R2Bucket,id:number,key:string){
  // Only release reserved capacity after successful object deletion; retries are idempotent.

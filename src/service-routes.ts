@@ -1,6 +1,7 @@
 import type {Hono} from 'hono';
 import type {C,Bindings,Vars} from './index.ts';
 import {escapeHtml as e} from './security.ts';
+import {staffMenuListSql} from './group-access-routes.ts';
 import {input,area,select,button,form,link,table,fmtDate,type Board} from './views.ts';
 import {grantInput,inquiryStaffGate,boardStaffGate,staffBoardListSql,staffPostListSql,staffPinSql,inquiryAnswerSql,inquiryList,inquiryDetail,pollInput,pollVoteSql,pollDetail,pollCounts,authorPolicy,authorPolicyForm,authorPolicyFields,defaultAuthorPolicy,selectedBoards,type Inquiry,type Grant,type Poll} from './community-services.ts';
 
@@ -22,9 +23,9 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
  // Delegates never gain the administrator role or enter existing admin routes.
  app.get('/staff',async c=>{
   const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
-  const [inquiry,boards]=await Promise.all([one(c,'SELECT 1 WHERE '+inquiryStaffGate,v.id),all<{id:number;name:string}>(c,staffBoardListSql,v.id)]);
-  if(!inquiry&&!boards.length)return error(c,'위임된 관리 권한이 없습니다.',403);
-  return page(c,'위임 관리',(inquiry?'<p>'+link('/staff/inquiries','1:1 문의 답변','btn secondary')+'</p>':'')+table(['게시판','관리'],boards.map(b=>[e(b.name),link('/staff/boards/'+b.id,'공지 관리')])));
+  const [inquiry,boards,menus]=await Promise.all([one(c,'SELECT 1 WHERE '+inquiryStaffGate,v.id),all<{id:number;name:string}>(c,staffBoardListSql,v.id),all<{menu:string}>(c,staffMenuListSql,v.id)]);
+  if(!inquiry&&!boards.length&&!menus.length)return error(c,'위임된 관리 권한이 없습니다.',403);
+  return page(c,'위임 관리',(menus.length?'<p>'+link('/staff/console','위임 운영 현황','btn secondary')+'</p>':'')+(inquiry?'<p>'+link('/staff/inquiries','1:1 문의 답변','btn secondary')+'</p>':'')+table(['게시판','관리'],boards.map(b=>[e(b.name),link('/staff/boards/'+b.id,'공지 관리')])));
  });
  app.get('/staff/boards/:id',async c=>{
   const v=viewer(c),id=idOf(c.req.param('id'));if(!v||!id)return error(c,'접근 권한이 없습니다.',403);

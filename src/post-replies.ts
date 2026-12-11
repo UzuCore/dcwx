@@ -1,4 +1,5 @@
 import type {Board} from './views.ts';
+import {groupGate} from './group-access.ts';
 import {link} from './views.ts';
 export type ReplyPost={id:number;title:string;parent_post_id:number|null;secret:number};
 export type ReplyLink={id:number;title:string};
@@ -9,7 +10,7 @@ export function replyId(raw:string){
  if(!raw)return null;
  return /^[1-9]\d{0,15}$/.test(raw)&&Number.isSafeInteger(Number(raw))?Number(raw):undefined;
 }
-const boardGate="EXISTS(SELECT 1 FROM boards b WHERE b.id=p.board_id AND b.enabled=1 AND b.reply_enabled=1 AND b.secret_mode<>2 AND b.list_level<=? AND b.read_level<=? AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')='0'))";
+const boardGate="EXISTS(SELECT 1 FROM boards b WHERE b.id=p.board_id AND b.enabled=1 AND b.reply_enabled=1 AND b.secret_mode<>2 AND b.list_level<=? AND b.read_level<=? AND "+groupGate('b.group_id','?','?=1')+" AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')='0'))";
 export const replyRootSql="SELECT p.id,p.title FROM posts p WHERE p.id=? AND p.board_id=? AND p.parent_post_id IS NULL AND p.deleted=0 AND p.secret=0 AND "+boardGate;
 export const replyChildrenSql="SELECT p.id,p.title FROM posts p INDEXED BY posts_reply_idx WHERE p.board_id=? AND p.parent_post_id=? AND p.parent_post_id IS NOT NULL AND p.deleted=0 AND p.secret=0 AND "+boardGate+" AND EXISTS(SELECT 1 FROM posts parent WHERE parent.id=p.parent_post_id AND parent.board_id=p.board_id AND parent.deleted=0 AND parent.secret=0 AND parent.parent_post_id IS NULL) ORDER BY p.id DESC LIMIT 21";
 export function replyMarkup(slug:string,p:ReplyPost,root:ReplyLink|null,children:ReplyLink[],canReply:boolean){

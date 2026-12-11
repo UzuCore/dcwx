@@ -1,4 +1,5 @@
 import {escapeHtml as e} from './security.ts';
+import {groupGate} from './group-access.ts';
 import {extraLabel,type ExtraLabels} from './post-extras.ts';
 import {input,area,select,button,form,link,table,fmtDate} from './views.ts';
 export type GrantKind='inquiry'|'board'|'group';
@@ -22,7 +23,7 @@ export function grantInput(kind:string,scope:number):GrantKind|null{
  return kind==='inquiry'&&scope===0?'inquiry':Number.isSafeInteger(scope)&&scope>0&&(kind==='board'||kind==='group')?kind:null;
 }
 export const inquiryStaffGate="EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.active=1 AND (u.role='admin' OR EXISTS(SELECT 1 FROM staff_grants g WHERE g.user_id=u.id AND g.capability='inquiry' AND g.scope_id=0)))";
-export const boardStaffGate="EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.active=1 AND (u.role='admin' OR (u.level>=b.list_level AND u.level>=b.read_level AND b.enabled=1 AND EXISTS(SELECT 1 FROM staff_grants g WHERE g.user_id=u.id AND ((g.capability='board' AND g.scope_id=b.id) OR (g.capability='group' AND g.scope_id=b.group_id))))))";
+export const boardStaffGate="EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.active=1 AND (u.role='admin' OR (u.level>=b.list_level AND u.level>=b.read_level AND b.enabled=1 AND "+groupGate('b.group_id','u.id',"u.role='admin'")+" AND EXISTS(SELECT 1 FROM staff_grants g WHERE g.user_id=u.id AND ((g.capability='board' AND g.scope_id=b.id) OR (g.capability='group' AND g.scope_id=b.group_id))))))";
 export const inquiryAnswerSql="UPDATE inquiries SET answer=?,answered_by=?,answered_at=unixepoch() WHERE id=? AND answered_at IS NULL AND "+inquiryStaffGate+" RETURNING id";
 export const staffBoardListSql="SELECT b.id,b.name,b.slug FROM boards b WHERE "+boardStaffGate+" ORDER BY b.id LIMIT 100";
 export const staffPostListSql="WITH recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=? AND deleted=0 ORDER BY id DESC LIMIT 500) SELECT p.id,p.title,p.pinned,p.bulk_revision FROM recent r CROSS JOIN posts p ON p.id=r.id CROSS JOIN boards b ON b.id=p.board_id WHERE p.deleted=0 AND p.secret=0 AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1') AND "+boardStaffGate+" ORDER BY p.id DESC LIMIT 50";

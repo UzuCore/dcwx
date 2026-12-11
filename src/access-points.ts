@@ -1,3 +1,4 @@
+import {groupGate} from './group-access.ts';
 export type AccessKind='read'|'download';
 export const accessKey=(kind:AccessKind,uid:number,post:number)=>'access:'+kind+':'+uid+':'+post;
 // SQL aliases are fixed by the caller. Only internal enum values are interpolated.
@@ -16,6 +17,6 @@ export async function purchaseAccess(db:D1Database,kind:AccessKind,uid:number,po
  // One INSERT SELECT checks current price, account, policy, existing access, and charges atomically.
  // Existing point ledger triggers apply the balance or abort the entire statement.
  const download=kind==='download'?' AND u.level>=b.download_level AND '+accessGate('read','u.id',"u.role='admin'")+" AND EXISTS(SELECT 1 FROM attachments a WHERE a.post_id=p.id AND a.state='active')":'';
- const row=await db.prepare("INSERT INTO point_ledger(user_id,event_key,kind,delta,reason,balance_after) SELECT u.id,?,'adjustment',-b."+cost+",?,u.point_balance-b."+cost+" FROM users u JOIN posts p ON p.id=? JOIN boards b ON b.id=p.board_id WHERE u.id=? AND u.active=1 AND u.role='member' AND p.board_id=? AND p.deleted=0 AND p.author_id<>u.id AND p.secret=0 AND b.enabled=1 AND u.level>=b.list_level AND u.level>=b.read_level AND b."+cost+"=? AND (SELECT value FROM settings WHERE key='points_enabled')='1' AND NOT EXISTS(SELECT 1 FROM point_ledger WHERE event_key=?)"+download+" RETURNING id").bind(key,(kind==='read'?'게시글 열람 #':'첨부파일 이용 #')+post,post,uid,board,price,key).first<{id:number}>();
+ const row=await db.prepare("INSERT INTO point_ledger(user_id,event_key,kind,delta,reason,balance_after) SELECT u.id,?,'adjustment',-b."+cost+",?,u.point_balance-b."+cost+" FROM users u JOIN posts p ON p.id=? JOIN boards b ON b.id=p.board_id WHERE u.id=? AND u.active=1 AND u.role='member' AND p.board_id=? AND p.deleted=0 AND p.author_id<>u.id AND p.secret=0 AND b.enabled=1 AND "+groupGate('b.group_id','u.id',"u.role='admin'")+" AND u.level>=b.list_level AND u.level>=b.read_level AND b."+cost+"=? AND (SELECT value FROM settings WHERE key='points_enabled')='1' AND NOT EXISTS(SELECT 1 FROM point_ledger WHERE event_key=?)"+download+" RETURNING id").bind(key,(kind==='read'?'게시글 열람 #':'첨부파일 이용 #')+post,post,uid,board,price,key).first<{id:number}>();
  return !!row;
 }
