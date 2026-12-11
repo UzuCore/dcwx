@@ -9,6 +9,7 @@ import { TRASH_SECONDS, signedPoints, pointMessage, writeFailure } from './opera
 import { mailBox, mailCondition, messageFailure, type MailBox } from './communications';
 import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mailReady, issueEmailChallenge, confirmEmailChallenge, memberState, type ChallengeConfig, type ChallengeAction, type MailConfig } from './identity';
 import { editorEnabled, editorField, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
+import {privateEditorAsset} from './editor-assets';
 import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImages, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
 import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH_TAKE, type SearchMode } from './search';
@@ -20,7 +21,7 @@ import {statsMarkup, backupMarkup} from './stats-views';
 import {contentPolicy,policyGuard,reportReason,reportState,reportTargetSql,targetArgs,reportContent,blockAuthor,reviewReport,reportListSql,literalTerm,moderationFailure,type ReportTarget,type ReportRow,type Policy} from './moderation';
 import {reportLinks,reportForm,reportTable,reportLabels,policyMarkup} from './moderation-views';
 
-type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string};
+type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
 type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
 type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
@@ -97,7 +98,7 @@ const canManage=(c:C,p:{author_id:number})=>!!viewer(c)&&(isAdmin(c)||viewer(c)!
 app.use('*',async(c,next)=>{
  c.header('X-Content-Type-Options','nosniff'); c.header('Referrer-Policy','same-origin');
  const challengePage=challengeMode(c.env)==='ready'&&['/login','/register','/account/recover'].includes(c.req.path);
- const richEditorPage=c.req.method==='GET'&&editorEnabled(c.env)&&/^\/board\/[a-z0-9-]+\/(?:write|post\/\d+\/edit)$/.test(c.req.path);
+ const richEditorPage=c.req.method==='GET'&&editorEnabled(c.env,true)&&/^\/board\/[a-z0-9-]+\/(?:write|post\/\d+\/edit)$/.test(c.req.path);
  const origin=challengePage?' https://challenges.cloudflare.com':'';
  c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'"+origin+"; style-src 'self'"+(richEditorPage?" 'unsafe-inline'":"")+"; img-src 'self' data:; frame-src "+(challengePage?"https://challenges.cloudflare.com":richEditorPage?"'self'":"'none'")+"; connect-src 'self'"+origin+"; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
  c.header('X-Frame-Options','DENY');
@@ -126,6 +127,15 @@ app.use('*',async(c,next)=>{
  await next();
 });
 app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.14.0'}));
+// In personal-use deployments vendor assets pass through the same session checks as admin pages.
+app.get('/vendor/tinymce-8.11.1/*',async c=>{
+ const path=new URL(c.req.url).pathname;
+ if(c.env.EDITOR_PRIVATE!=='1'||!isAdmin(c)||!editorEnabled(c.env,true)||!privateEditorAsset(path))return c.text('Not found',404);
+ const asset=await c.env.ASSETS.fetch(new URL(path,c.req.url).toString());
+ if(asset.status!==200)return c.text('Not found',404);
+ const headers=new Headers(asset.headers);headers.delete('set-cookie');headers.set('Cache-Control','private, no-store');headers.set('Vary','Cookie');headers.set('Cross-Origin-Resource-Policy','same-origin');headers.set('X-Content-Type-Options','nosniff');headers.set('X-Robots-Tag','noindex, nofollow');
+ return new Response(asset.body,{status:200,headers});
+});
 app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\nDisallow: /\n':'User-agent: *\nDisallow: /admin\nDisallow: /account\n'));
 app.get('/',async c=>{
  const {groups,boards,settings:s}=await pageFrame(c,true);
@@ -255,7 +265,7 @@ function editor(b:Board,csrf:string,p?:Post,admin=false,rich=false,images?:Edito
  const action='/board/'+b.slug+(p?'/post/'+p.id+'/edit':'/write');
  return form(action,csrf,(cats.length?select('분류','category',[['','미분류'],...cats.map(x=>[x,x] as [string,string])],p?.category||''):'')+(!p?(b.secret_mode===1?select('공개 범위','secret',[[0,'전체 공개'],[1,'작성자·관리자만 보기']],0):b.secret_mode===2?'<p class="muted">이 게시판은 비밀글 전용입니다.</p>':''):(p.secret?'<p class="muted">비밀글 · 공개 범위 유지</p>':''))+input('제목','title',p?.title||'','text','required maxlength="150"')+editorField(p,rich,images)+(admin?select('공지','pinned',[[0,'일반'],[1,'공지']],p?.pinned||0):'')+button('저장'));
 }
-app.get('/board/:slug/write',async c=>{const b=await findBoard(c,c.req.param('slug'));if(!b||!viewer(c)||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'글쓰기 권한이 없습니다.',403);return page(c,b.name+' 글쓰기',editor(b,token(c),undefined,isAdmin(c),editorEnabled(c.env)));});
+app.get('/board/:slug/write',async c=>{const b=await findBoard(c,c.req.param('slug'));if(!b||!viewer(c)||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'글쓰기 권한이 없습니다.',403);return page(c,b.name+' 글쓰기',editor(b,token(c),undefined,isAdmin(c),editorEnabled(c.env,isAdmin(c))));});
 const postFields=(c:C,b:Board,scope?:ImageScope)=>{
  const title=cut(field(c,'title'),150),raw=field(c,'body').trim(),category=cut(field(c,'category'),50),format=field(c,'body_format');
  const rich=format==='html'?sanitizeRich(raw,scope):null;
@@ -292,7 +302,7 @@ app.get('/board/:slug/post/:id',async c=>{
 app.get('/board/:slug/post/:id/edit',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
  const p=await findPost(c,b,idOf(c.req.param('id')));if(!p||!canManage(c,p))return error(c,'수정 권한이 없습니다.',403);
- const rich=editorEnabled(c.env),items=await postImages(c.env.DB,p.id);
+ const rich=editorEnabled(c.env,isAdmin(c)),items=await postImages(c.env.DB,p.id);
  const images:EditorImages={postId:p.id,items:items.map(f=>({id:f.id,name:f.name})),...(rich&&allow(c,b.upload_level)&&allow(c,b.download_level)&&b.upload_count>0?{uploadUrl:'/board/'+b.slug+'/post/'+p.id+'/attachments'}:{})};
  return page(c,'글 수정',editor(b,token(c),p,isAdmin(c),rich,images));
 });

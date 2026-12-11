@@ -22,5 +22,6 @@ check('guest direct post report denied',(await get('/board/free/post/1/report'))
 check('guest direct comment report denied',(await get('/board/free/post/1/comment/1/report')).status===403);
 check('unknown route is 404',(await get('/qa-pages-unknown')).status===404);
 for(const path of ['/_worker.js','/_worker.js.map','/_routes.json','/_headers','/wrangler.jsonc','/src/index.ts','/.dev.vars','/package.json']){const r=await get(path);check('private artifact not exposed '+path,r.status===404);}
-if(remote){check('registration disabled',(await get('/register')).status===403);check('unlicensed vendor not published',(await get('/vendor/tinymce-8.11.1/tinymce.min.js')).status===404);}
+if(remote)check('registration disabled',(await get('/register')).status===403);
+if(remote||process.argv.includes('--private-editor'))for(const path of ['/vendor/tinymce-8.11.1/tinymce.min.js','/vendor/tinymce-8.11.1/langs/ko-KR.js','/vendor/tinymce-8.11.1/skins/ui/oxide/skin.min.css','/vendor/tinymce-8.11.1/SOURCE.txt']){const r=await get(path);check('anonymous editor asset denied '+path,r.status===404&&r.headers.get('cache-control')?.includes('no-store'));}
 console.log('Pages smoke '+count+' passed');
