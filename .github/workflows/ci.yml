@@ -52,5 +52,7 @@ jobs:
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'UPDATE storage_quota SET max_bytes=10000000, warning_bytes=8000000 WHERE id=1'
           node scripts/image-e2e.mjs
           node scripts/access-e2e.mjs
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/search-admin.sql
+          node scripts/search-admin-e2e.mjs
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'SELECT used_bytes,(SELECT COUNT(*) FROM attachments) AS attachments FROM storage_quota WHERE id=1' --json > /tmp/cloudboard-image-gc.json
           node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/cloudboard-image-gc.json','utf8'))[0].results[0];if(r.used_bytes!==0||r.attachments!==0)process.exit(1)"

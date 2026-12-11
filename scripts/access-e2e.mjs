@@ -42,6 +42,10 @@ check('no guest charge',(await req(guest,post+'/access/read',{price:'10'})).stat
 check('GET approval has no side effects',(await req(reader,post+'/access/read?price=10')).status===404&&await balance(reader,30));
 check('member sees gate before purchase',!(await req(reader,post)).body.includes(marker)&&await balance(reader,30));
 check('locked search never exposes body match',!(await req(reader,'/board/qa-paid?q='+marker)).body.includes('QA paid post'));
+const globalSearch='/search?mode=body&q='+marker;
+check('global search hides locked paid body',!(await req(reader,globalSearch)).body.includes('QA paid post'));
+check('global search guest paid body hidden',!(await req(guest,globalSearch)).body.includes('QA paid post'));
+check('global search paid title visible',(await req(reader,'/search?mode=title&q=QA%20paid')).body.includes('href="'+post+'"'));
 check('direct image locked',(await req(reader,media)).status===404);
 check('direct file locked',(await req(reader,download)).status===404);
 check('comment requires read access',(await req(reader,post+'/comment',{body:'before access'})).status===404);
@@ -53,6 +57,9 @@ const reads=await Promise.all([req(reader,post+'/access/read',{price:'10'}),req(
 check('concurrent read approvals idempotent',reads.every(r=>r.status===303)&&await balance(reader,20));
 const view=await req(reader,post);
 check('paid body available',view.body.includes(marker)&&view.body.includes('첨부파일 이용 포인트'));
+check('global search purchased body visible',(await req(reader,globalSearch)).body.includes('href="'+post+'"'));
+check('global search other member still locked',!(await req(other,globalSearch)).body.includes('QA paid post'));
+check('global search no automatic points charge',await balance(reader,20)&&await balance(other,30));
 check('download gate hides inline media',!view.body.includes('<img src="'+media+'"'));
 check('file still locked after read approval',(await req(reader,download)).status===403);
 check('image still locked after read approval',(await req(reader,media)).status===404);
@@ -72,6 +79,8 @@ check('insufficient funds fail atomically',(await req(other,post+'/access/downlo
 const secret=await req(admin,'/board/qa-paid/write',{title:'private fixture',body:'hidden body',secret:'1'});
 check('private post fixture',secret.status===303);
 check('points cannot buy private access',(await req(reader,secret.location+'/access/read',{price:'20'})).status===404&&await balance(reader,13));
+check('global search private title hidden',!(await req(reader,'/search?mode=title&q=private%20fixture')).body.includes('href="'+secret.location+'"'));
+check('global search admin private title visible',(await req(admin,'/search?mode=title&q=private%20fixture')).body.includes('href="'+secret.location+'"'));
 const own=await req(reader,'/board/qa-paid/write',{title:'Reader owned',body:'owner exempt'});
 check('owner post created',own.status===303);
 check('owner is exempt from paid read',(await req(reader,own.location)).body.includes('owner exempt')&&(await req(reader,own.location+'/access/read',{price:'20'})).status===303&&await balance(reader,13));
@@ -80,6 +89,7 @@ const copyForm=await req(admin,'/admin/posts/'+id+'/copy'),copyKey=copyForm.body
 check('copy form available',!!copyKey);
 check('copy cannot weaken fee',(await req(admin,'/admin/posts/'+id+'/copy',{source_id:bid,target_id:'2',request_id:copyKey})).status===409);
 check('block existing reader access by board level',(await req(admin,'/admin/boards/'+bid,{...vals,read_cost:'20',download_cost:'20',read_level:'3'})).status===303&&(await req(reader,post)).status===403&&(await req(reader,media)).status===404);
+check('global search current board level overrides purchase',!(await req(reader,globalSearch)).body.includes('QA paid post'));
 check('restore board level',(await req(admin,'/admin/boards/'+bid,{...vals,read_cost:'20',download_cost:'20'})).status===303);
 check('delete attachment',(await req(admin,post+'/attachments/'+file.id+'/delete',{})).status===303);
 check('removed file is not served',(await req(reader,media)).status===404);

@@ -1,6 +1,6 @@
 {
   "name": "cloudboard",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,13 +8,14 @@
     "editor:prepare": "node scripts/prepare-editor.mjs",
     "dev:editor": "pnpm editor:prepare && wrangler dev --local --ip 127.0.0.1 --assets .wrangler/editor-assets --var EDITOR_GPL:1",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/unit.test.ts tests/storage.test.ts tests/community.test.ts tests/operations.test.ts tests/communications.test.ts tests/identity.test.ts tests/editor.test.ts tests/images.test.ts tests/access-points.test.ts",
+    "test": "node --experimental-strip-types --test tests/unit.test.ts tests/storage.test.ts tests/community.test.ts tests/operations.test.ts tests/communications.test.ts tests/identity.test.ts tests/editor.test.ts tests/images.test.ts tests/access-points.test.ts tests/search-admin.test.ts",
     "bench": "node scripts/bench-db.mjs",
     "bench:members": "node scripts/bench-members.mjs",
     "bench:communications": "node scripts/bench-communications.mjs",
     "bench:identity": "node scripts/bench-identity.mjs",
     "bench:editor": "node --experimental-strip-types scripts/bench-editor.mjs",
     "bench:access": "node scripts/bench-access.mjs",
+    "bench:search": "node --experimental-strip-types scripts/bench-search.mjs",
     "db:local": "wrangler d1 migrations apply cloudboard-db --local",
     "db:remote": "wrangler d1 migrations apply cloudboard-db --remote",
     "admin:init": "node scripts/init-admin.mjs",

@@ -11,6 +11,8 @@ import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mail
 import { editorEnabled, editorField, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
 import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImages, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
+import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH_TAKE, type SearchMode } from './search';
+import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
 
 type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string};
 type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<Board[]>};
@@ -44,7 +46,7 @@ function visibleBoards(c:C){let p=c.get('navPromise');if(!p){p=all<Board>(c,'SEL
 async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|500=200,admin=false){
  const [s,boards]=await Promise.all([settings(c),visibleBoards(c)]);
  c.header('Cache-Control','private, no-store');
- return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin),status);
+ return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1'),status);
 }
 const error=(c:C,msg:string,status:400|403|404|409|429|500=400)=>page(c,'안내','<p class="error">'+e(msg)+'</p>'+link('/','홈으로','btn secondary'),status);
 const audit=(c:C,action:string,target:string)=>run(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,action,target);
@@ -104,7 +106,7 @@ app.use('*',async(c,next)=>{
  }
  await next();
 });
-app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.9.0'}));
+app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.10.0'}));
 app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\nDisallow: /\n':'User-agent: *\nDisallow: /admin\nDisallow: /account\n'));
 app.get('/',async c=>{
  const [groups,boards]=await Promise.all([all<Group>(c,'SELECT * FROM board_groups ORDER BY sort_order,id LIMIT 100'),visibleBoards(c)]);
@@ -159,6 +161,21 @@ app.post('/board/:slug/post/:id/access/:kind',async c=>{
   }
  }catch(err){const msg=String(err);if(msg.includes('point_insufficient'))return error(c,'포인트가 부족합니다.',409);const known=writeFailure(err);if(known)return error(c,known,409);throw err;}
  return redir(c,url);
+});
+app.get('/search',async c=>{
+ const q=cut(c.req.query('q')||'',80),board=cut(c.req.query('board')||'',40),mode=c.req.query('mode')||'all',raw=c.req.query('before')||'';
+ if(!['all','title','body'].includes(mode)||(board&&!validSlug(board))||(raw&&!searchCursor(raw)))return error(c,'검색 조건을 확인하세요.');
+ const boards=isAdmin(c)?await all<Board>(c,'SELECT * FROM boards ORDER BY sort_order,id LIMIT 100'):await visibleBoards(c);
+ const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+select('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+'</div>'+button('검색')+'</form>';
+ const note='<p class="muted">최신 글부터 검색합니다. 한 번에 최대 '+SEARCH_SPAN+'개의 글 번호 범위를 확인하며, 다음 구간을 선택하면 이전 글을 계속 검색합니다. 열람할 수 없는 본문은 검색하지 않습니다.</p>';
+ if(Array.from(q).length<2)return page(c,'통합 검색',searchForm+note+'<p>검색어를 두 글자 이상 입력하세요.</p>');
+ const top=raw?null:await one<{max_id:number}>(c,'SELECT COALESCE(MAX(id),0) AS max_id FROM posts');
+ const before=raw?searchCursor(raw)!:searchStart(top?.max_id??0);
+ const entries=await searchPosts(c.env.DB,{uid:viewer(c)?.id??0,admin:isAdmin(c),level:level(c)},q,mode as SearchMode,before,board);
+ const next=searchNext(before,entries),rows=entries.slice(0,SEARCH_TAKE);
+ const url=(cursor?:number)=>'/search?'+new URLSearchParams({q,mode,board,...(cursor?{before:String(cursor)}:{})});
+ const results=table(['게시판','제목','작성자','날짜'],rows.map(x=>[e(x.board_name),(x.secret?'<span class="notice">비밀글</span> ':'')+link('/board/'+x.slug+'/post/'+x.id,x.title)+(x.readable?'':' <span class="muted">열람 제한</span>'),authorLink(x),fmtDate(x.created_at)]));
+ return page(c,'통합 검색',searchForm+note+results+(!rows.length&&next?'<p class="muted">이 구간에는 일치하는 글이 없습니다. 이전 구간을 계속 검색할 수 있습니다.</p>':'')+'<div class="pagination">'+(raw?link(url(),'처음'):'')+(next?link(url(next),'다음 검색 구간'):'')+'</div>');
 });
 app.get('/board/:slug',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level))return error(c,'게시판에 접근할 수 없습니다.',403);
@@ -726,9 +743,11 @@ app.get('/admin/storage',async c=>{
 });
 app.get('/admin',async c=>{
  if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);
- const counts=await one<{users:number;boards:number;posts:number;comments:number}>(c,'SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM boards) boards,(SELECT COUNT(*) FROM posts WHERE deleted=0) posts,(SELECT COUNT(*) FROM comments WHERE deleted=0) comments');
- const metrics=[['회원',counts?.users],['게시판',counts?.boards],['게시글',counts?.posts],['댓글',counts?.comments]];
- return page(c,'운영 현황','<div class="metrics">'+metrics.map(([n,v])=>'<div class="metric">'+e(n)+'<strong>'+e(v)+'</strong></div>').join('')+'</div><h2>시스템</h2><p>CloudBoard 0.9.0 · D1 · 한국어</p><p class="muted">첨부파일은 비용 보호 한도를 적용합니다.</p>'+link('/admin/storage','저장소 사용량','btn secondary'),200,true);
+ const [counts,s,q,logs]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8')]);
+ const metrics:[string,number,string][]=[['회원 기록',counts?.users??0,'/admin/users'],['게시판',counts?.boards??0,'/admin/boards'],['게시글 기록',counts?.posts??0,'/admin/posts'],['댓글 기록',counts?.comments??0,'/admin/posts']];
+ const shortcuts=[['/admin/boards','게시판 설정'],['/admin/users','회원 관리'],['/admin/posts?trash=1','휴지통'],['/admin/points','포인트 내역'],['/admin/storage','파일·비용 관리'],['/admin/settings','환경설정']];
+ const flags=[['회원가입',s.registration==='1'],['포인트',s.points_enabled==='1'],['쪽지',s.messages_enabled==='1'],['알림',s.notifications_enabled==='1']];
+ return page(c,'운영 현황','<p class="muted">CloudBoard 0.10.0 · 운영 기록 요약</p><div class="metrics admin-metrics">'+metrics.map(([n,v,path])=>'<a class="metric metric-link" href="'+e(path)+'">'+e(n)+'<strong>'+e(displayCount(v))+'</strong></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p>Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p><h2>저장소</h2><p>예약 포함 용량: '+e(q?(q.used_bytes/1e9).toFixed(3)+' / '+(q.max_bytes/1e9).toFixed(3)+' GB':'확인 불가')+'</p><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name])=>link(path,name,'card')).join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
 });
 app.get('/admin/settings',async c=>{const s=await settings(c);return page(c,'환경설정',form('/admin/settings',token(c),input('사이트 이름','site_name',s.site_name,'text','required maxlength="80"')+area('사이트 소개','site_description',s.site_description,'maxlength="500"')+select('회원가입','registration',[[1,'허용'],[0,'중지']],s.registration)+select('신규 회원 기본 등급','default_member_level',levels.slice(1,10),s.default_member_level||'2')+select('포인트 사용','points_enabled',[[0,'사용 안 함'],[1,'사용']],s.points_enabled||'0')+input('가입 포인트 (0~10000)','signup_points',s.signup_points||'0','number','min="0" max="10000"')+select('회원 쪽지 발송','messages_enabled',[[1,'허용'],[0,'중지']],s.messages_enabled)+select('댓글·답글 알림 생성','notifications_enabled',[[1,'사용'],[0,'중지']],s.notifications_enabled)+button('저장'))+'<h2>가입·인증 연결 상태</h2><p>Turnstile: '+e(challengeMode(c.env)==='ready'?'키 설정됨':challengeMode(c.env)==='off'?'미연결':'설정 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'발송 미연결')+'</p><p class="muted">실제 인증 서비스는 외부 설정과 연결 검증이 필요합니다.</p>',200,true);});
 app.post('/admin/settings',async c=>{const name=cut(field(c,'site_name'),80);if(!name)return error(c,'사이트 이름을 입력하세요.');await c.env.DB.batch([stmt(c,'UPDATE settings SET value=? WHERE key=?',name,'site_name'),stmt(c,'UPDATE settings SET value=? WHERE key=?',cut(field(c,'site_description'),500),'site_description'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'registration')==='1'?'1':'0','registration'),stmt(c,'UPDATE settings SET value=? WHERE key=?',String(intRange(field(c,'default_member_level'),1,9,intRange((await settings(c)).default_member_level,1,9,2))),'default_member_level'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'points_enabled')===''?(await settings(c)).points_enabled:field(c,'points_enabled')==='1'?'1':'0','points_enabled'),stmt(c,'UPDATE settings SET value=? WHERE key=?',String(signedPoints(field(c,'signup_points'),0,10000,signedPoints((await settings(c)).signup_points,0,10000,0))),'signup_points'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'messages_enabled')===''?(await settings(c)).messages_enabled:field(c,'messages_enabled')==='1'?'1':'0','messages_enabled'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'notifications_enabled')===''?(await settings(c)).notifications_enabled:field(c,'notifications_enabled')==='1'?'1':'0','notifications_enabled'),stmt(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,'settings.update','site')]);return redir(c,'/admin/settings');});
@@ -809,7 +828,16 @@ app.post('/admin/users/:id/recovery',async c=>{
  if(!r)return error(c,'탈퇴 회원 상태가 변경되었습니다.',409);
  await audit(c,'member.recovery_policy',id+':'+blocked);return redir(c,'/admin/users/'+id);
 });
-app.get('/admin/audit',async c=>{const logs=await all<{action:string;target:string;created_at:number;display_name:string}>(c,'SELECT a.action,a.target,a.created_at,u.display_name FROM audit_log a JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 100');return page(c,'운영 기록',table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)])),200,true);});
+app.get('/admin/audit',async c=>{
+ const raw=c.req.query('action')||'',action=auditAction(raw),before=idOf(c.req.query('before')),after=before?0:idOf(c.req.query('after'));
+ if(raw&&!action)return error(c,'작업 구분을 확인하세요.');
+ const query=auditQuery(action,before,after),entries=await all<AuditRow>(c,query.sql,...query.args);
+ const rows=entries.slice(0,100);if(after)rows.reverse();
+ const url=(key='',id=0)=>'/admin/audit?'+new URLSearchParams({action,...(key?{[key]:String(id)}:{})});
+ const filters='<form method="get" action="/admin/audit">'+input('작업 구분 (예: board.update)','action',action,'search','maxlength="64"')+button('검색')+'</form>';
+ const prev=rows.length&&(after?entries.length>100:!!before),next=rows.length&&(after||entries.length>100);
+ return page(c,'운영 기록',filters+table(['작업','대상','처리자','일자'],rows.map(x=>[link('/admin/audit?'+new URLSearchParams({action:x.action}),x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+'<div class="pagination">'+(before||after?link(url(),'처음'):'')+(prev?link(url('after',rows[0].id),'이전'):'')+(next?link(url('before',rows[rows.length-1].id),'다음'):'')+'</div>',200,true);
+});
 app.notFound(c=>error(c,'페이지가 없습니다.',404));
 app.onError((err,c)=>{console.error('CloudBoard request failed',err.name);return c.html('<!doctype html><html lang="ko"><meta charset="utf-8"><h1>일시적인 오류입니다.</h1><p>다시 시도해주세요.</p></html>',500);});
 export default {fetch:app.fetch,scheduled:async(controller:ScheduledController,env:Bindings,ctx:ExecutionContext)=>{ctx.waitUntil(maintain(env.DB,env.FILES,Math.floor(controller.scheduledTime/1000)).then(result=>console.log('CloudBoard maintenance',result)).catch(()=>console.error('CloudBoard maintenance failed; will retry')));}};
