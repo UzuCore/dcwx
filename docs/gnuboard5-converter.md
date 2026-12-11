@@ -34,13 +34,13 @@ pnpm convert:gnuboard5 --dump=D:/private-import/gnuboard.sql --prefix=g5_
   "prefix": "g5_",
   "timezone_offset_minutes": 540,
   "boards": [
-    {"table": "free", "slug": "archive-free"},
+    {"table": "free", "slug": "patch", "name": "게임패치"},
     {"table": "notice", "slug": "archive-notice"}
   ]
 }
 ```
 
-시간대 오프셋 540은 한국 표준시(UTC+9) 원본의 예시입니다. 원본 시간대를 확인해야 하며 고정 오프셋만 지원합니다. DST가 포함된 서버 자료는 별도로 날짜를 검증해야 합니다. source는 이전 배치를 식별하는 고유 이름입니다. 대상 게시판 slug는 기존 CloudBoard와 충돌하지 않아야 합니다. 현재는 원본 그룹 구조 전체를 보존하는 대신 기존 이관 도구의 검토 그룹에 배치합니다.
+시간대 오프셋 540은 한국 표준시(UTC+9) 원본의 예시입니다. 원본 시간대를 확인해야 하며 고정 오프셋만 지원합니다. DST가 포함된 서버 자료는 별도로 날짜를 검증해야 합니다. source는 이전 배치를 식별하는 고유 이름입니다. 대상 게시판 slug는 기존 CloudBoard와 충돌하지 않아야 합니다. 선택 항목의 name은 생략 가능하며 지정하면 대상 표시 이름만 변경됩니다. 원본 table 및 이관 대응표의 원본 ID는 그대로 유지합니다. 선택 목록에 없는 게시판과 글은 변환하지 않습니다. 현재는 원본 그룹 구조 전체를 보존하는 대신 기존 이관 도구의 검토 그룹에 배치합니다.
 
 ### 4. 변환 미리보기
 

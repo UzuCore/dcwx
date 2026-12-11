@@ -20,6 +20,15 @@ const makeDump=(rows,files=[],extra={})=>fixtureDump({boards:[{table:'free',rows
 const file=(id,fields={})=>({bo_table:'free',wr_id:id,bf_file:'stored-'+id+'.bin',bf_source:'original-'+id+'.bin',bf_filesize:4,...fields});
 const schema=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort().map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
 const seed="INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'admin','a@invalid.test','Admin','fixture','admin',10),(2,'writer','w@invalid.test','Writer','fixture','member',2),(3,'commenter','c@invalid.test','Commenter','fixture','member',2); INSERT INTO posts(id,board_id,author_id,title,body) VALUES(1,2,2,'Existing','Keep me');";
+test('selected source board can have a distinct target name and slug without changing its provenance',()=>{
+ const dump=fixtureDump({boards:[{table:'free',rows:[post(1)]},{table:'roms',rows:[post(1)]},{table:'trans',rows:[post(1)]}]});
+ const c=fixtureConfig();c.boards=[{table:'free',slug:'patch',name:'게임패치'}];
+ const {legacy,mapping,report}=convertGnuboard5(dump,c,now);
+ assert.deepEqual(legacy.boards,[{id:'free',slug:'patch',name:'게임패치',visibility:'public'}]);
+ assert.equal(legacy.posts[0].id,'free-1');assert.equal(legacy.posts[0].board_id,'free');assert.equal(report.included.posts,1);
+ assert.equal(normalizeImport(legacy,mapIds(mapping),now).boards[0].slug,'patch');
+ for(const name of ['',' ','a\nb','x'.repeat(81)])assert.throws(()=>convertGnuboard5(dump,{...c,boards:[{...c.boards[0],name}]},now),/converter_board_config/);
+});
 test('opt-in HTML1/HTML2 preserve safe formatting and newline semantics, default text converter remains unchanged',()=>{
  const dump=makeDump([post(1,{wr_option:'html1',wr_content:'<p>한글 <b>강조</b> &amp; <i>기울임</i></p><ul><li>목록</li></ul>'}),post(2,{wr_option:'html2,mail',wr_content:'첫째\r\n둘째'}),post(3,{wr_option:'',wr_content:'<b>literal</b>'})]);
  const old=convertGnuboard5(dump,fixtureConfig(),now);

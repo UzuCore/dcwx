@@ -23,7 +23,7 @@ const optionalFileCols=['bf_file','bf_source','bf_filesize','bf_fileurl','bf_thu
 const writeCols=['wr_id','wr_num','wr_reply','wr_parent','wr_is_comment','wr_comment','wr_comment_reply','wr_option','wr_subject','wr_content','mb_id','wr_datetime','wr_file','wr_link1','wr_link2',...extra];
 export function configCheck(c){
  check(exact(c,['format','source','prefix','timezone_offset_minutes','boards',...(c&&Object.hasOwn(c,'html_mode')?['html_mode']:[])])&&(c.html_mode===undefined||c.html_mode==='safe')&&c.format==='cloudboard-gnuboard5-v1'&&typeof c.source==='string'&&/^[a-z][a-z0-9-]{1,29}$/.test(c.source)&&typeof c.prefix==='string'&&/^[A-Za-z0-9_]{1,20}_$/.test(c.prefix)&&Number.isInteger(c.timezone_offset_minutes)&&Math.abs(c.timezone_offset_minutes)<=840&&Array.isArray(c.boards)&&c.boards.length>=1&&c.boards.length<=20,'converter_config');
- for(const b of c.boards)check(exact(b,['table','slug'])&&boardKey(b.table)&&slug(b.slug),'converter_board_config');
+ for(const b of c.boards)check(exact(b,['table','slug',...(b&&Object.hasOwn(b,'name')?['name']:[])])&&boardKey(b.table)&&slug(b.slug)&&(b.name===undefined||text(b.name,80)&&b.name===b.name.trim()&&!/[\r\n\t]/.test(b.name)),'converter_board_config');
  check(new Set(c.boards.map(b=>b.table.toLowerCase())).size===c.boards.length&&new Set(c.boards.map(b=>b.slug)).size===c.boards.length,'converter_board_duplicate');
  return c;
 }
@@ -147,7 +147,7 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000)){
     authors.add(r.mb_id);summary.included_comments++;
    }
   }
-  if(summary.included_posts)legacy.boards.push({id:b.table,slug:b.slug,name:info.bo_subject,visibility:'public'});
+  if(summary.included_posts)legacy.boards.push({id:b.table,slug:b.slug,name:b.name??info.bo_subject,visibility:'public'});
   else {report.held.boards++;if(!posts.length)reason('empty_board',null,0)}
   report.boards.push(summary);
  }
