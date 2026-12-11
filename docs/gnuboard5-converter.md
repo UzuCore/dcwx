@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (2차)
+# 그누보드5 전용 오프라인 컨버터 (3차)
 
 ## 범위
 
@@ -56,6 +56,8 @@ pnpm convert:gnuboard5 --dump=D:/private-import/gnuboard.sql --config=D:/private
 
 결과의 included/held, reasons, held_records(게시판 ID, 글 ID, 댓글 수, 사유)를 확인하세요. 보류 목록에 원문이나 비밀글 내용은 포함하지 않습니다. 덤프의 UTF-8 디코딩 텍스트 SHA-256을 기록합니다. 원본 파일의 바이트 해시(예: BOM 포함 여부)와 반드시 같지는 않습니다. complete는 선택한 공개 텍스트 배치에서 보류 자료가 없다는 뜻이지 전체 그누보드 데이터의 완전 이전을 보장하지 않습니다.
 
+**선택 사항 — 공지 상태**: 최상위에 `"notice_mode": "preserve"`를 추가하면 나머지 조건을 모두 통과한 공개 공지글의 고정 상태를 보존합니다. 실제 공지 목록에 포함된 원본 ID만 고정되며 새 `cloudboard-public-notices-v1` 형식에 일반 텍스트와 안전한 HTML을 함께 담을 수 있습니다. 기존 두 형식의 고정글 거부 규칙은 유지합니다. 원본 공지 순서까지 보존하는 것은 아니며, 잘못된 공지 ID는 계속 전체 변환을 거부합니다. 비밀글, 제한 게시판, 첨부 포함 글 및 미지원 HTML은 여전히 보류합니다.
+
 ### 5. 변환 파일 생성
 
 ```powershell
@@ -97,6 +99,33 @@ pnpm inventory:gnuboard5 --dump=D:/private-import/gnuboard.sql --config=D:/priva
 로컬 파일은 안전한 단일 경로 이름과 실제 경로·일반 파일·링크 수를 확인하고, 크기가 정확하면 64KiB 고정 버퍼로 SHA-256을 계산합니다. 심볼릭 링크/디렉터리 접합점/하드링크를 거부합니다. 검사 전후 파일 상태를 비교하지만 악성 동시 경로 변경을 완전히 방지하는 파일 샌드박스는 아닙니다. 파일당 20,000,000 bytes, 게시글당 10개, 선택 파일 슬롯 20,000개, 해시 읽기 예산 512MiB입니다. 초과 자료는 보류하거나 입력 한도를 초과하면 거부합니다.
 
 `metadata_only`는 파일 미검사, `verified_local`은 크기와 해시 확인 완료입니다. 이 상태는 바이러스 검사, MIME 검증, 실제 공개 적합성 또는 R2 업로드 성공을 뜻하지 않습니다. complete는 검사한 선택 파일 목록의 로컬 검증 여부이며 전체 데이터 이관 완료가 아닙니다. 이 단계는 파일 복사·첨부 DB 행 생성·실제 업로드·권한 변경을 하지 않습니다. R2 연결, 인라인 이미지 재작성, 업로드 예약/용량 한도와 장애 복구는 후속 개발 및 검증 범위입니다.
+
+### 8. 회원 이전 준비 및 작성자 검토 (오프라인)
+
+회원 인증이나 계정 발급과 분리된 검토 명령입니다. 비밀번호 해시/이메일/전화/IP 등을 제외한 최소한의 승인된 원본 회원 목록과 선택 게시판 작성자별 글/댓글 건수만 사용합니다. 입력 JSON은 정확히 다음 형식이며 추가 회원 필드는 거부합니다.
+
+```json
+{
+  "format": "cloudboard-gnuboard5-roster-v1",
+  "source": "g5-old-site",
+  "timezone_offset_minutes": 540,
+  "members": [{
+    "mb_no": 1, "mb_id": "old_member", "mb_nick": "Example",
+    "mb_level": 2, "mb_point": 0,
+    "mb_datetime": "2024-01-02 09:00:00",
+    "mb_leave_date": "", "mb_intercept_date": "",
+    "mb_email_certify": ""
+  }],
+  "authorship": [{"source_id":"old_member","posts":1,"comments":0}]
+}
+```
+
+```powershell
+pnpm review:gnuboard5-members --input=D:/private-import/member-roster.json
+pnpm review:gnuboard5-members --input=D:/private-import/member-roster.json --output=D:/private-import/member-review.json
+```
+
+최대 입력 8MiB/회원 5,000명/글 5,000개/댓글 15,000개. 원본 ID/번호 중복, 작성자 누락, 대상 아이디 형식 및 대소문자 충돌, 탈퇴/차단, 관리자(10등급 및 admin/root), 닉네임·가입일·포인트·등급 범위를 검사합니다. 원본 등급·잔여 포인트·가입일·과거 이메일 인증 기록 및 작성 건수는 검토 자료에 보존합니다. 기존 계정 자동 연결이나 회원 생성, 권한/포인트 지급, 인증 상태 승계, 비밀번호 이전 또는 실제 이메일 발송은 하지 않습니다. 모든 대상 계정 번호/등급/포인트는 null, 인증 여부는 false입니다. 원본 관리자가 작성한 글의 소유권은 별도 검증이 필요하며 기존 공개 이관 도구의 활성 일반 회원 매핑 제한은 유지합니다. 모든 회원을 포함한 검토표와 전체 작성자 매핑표는 실제 변환에 포함된 작성자 전용 매핑 파일과 구별하여 사용하세요. 파일은 비공개로 관리하며 기존 출력을 덮어쓰지 않습니다.
 
 ### 검증 및 남은 범위
 

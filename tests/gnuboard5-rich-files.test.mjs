@@ -29,6 +29,27 @@ test('selected source board can have a distinct target name and slug without cha
  assert.equal(normalizeImport(legacy,mapIds(mapping),now).boards[0].slug,'patch');
  for(const name of ['',' ','a\nb','x'.repeat(81)])assert.throws(()=>convertGnuboard5(dump,{...c,boards:[{...c.boards[0],name}]},now),/converter_board_config/);
 });
+test('explicit notice mode preserves pin state in the private review database while retaining older strict formats',()=>{
+ const dump=fixtureDump({boards:[{table:'free',rows:[post(1,{wr_option:'html1',wr_content:'<p>Notice <b>bold</b></p>'}),post(2),post(3,{wr_option:'secret'}),post(4,{wr_file:1})],meta:{bo_notice:'1,3,4'}}],files:[file(4)]});
+ const defaults=convertGnuboard5(dump,richConfig(),now);
+ assert.equal(defaults.legacy.posts.length,1);assert.equal(defaults.report.reasons.pinned_post,1);
+ const {legacy,mapping,report}=convertGnuboard5(dump,{...richConfig(),notice_mode:'preserve'},now);
+ assert.equal(legacy.format,'cloudboard-public-notices-v1');assert.equal(report.pinned_posts,1);assert.equal(report.held.posts,2);
+ assert.equal(legacy.posts.find(p=>p.id==='free-1').pinned,true);assert.equal(legacy.posts.find(p=>p.id==='free-2').pinned,false);
+ assert.equal(report.reasons.secret_content,1);assert.equal(report.reasons.attachment,1);
+ const plan=normalizeImport(legacy,mapIds(mapping),now);
+ for(const format of ['cloudboard-public-text-v1','cloudboard-public-rich-v1'])assert.throws(()=>normalizeImport({...legacy,format},mapIds(mapping),now));
+ const changed=structuredClone(legacy);changed.posts.find(p=>p.id==='free-1').pinned=false;
+ assert.notEqual(normalizeImport(changed,mapIds(mapping),now).digest,plan.digest);
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec(schema+'\n'+seed);checkCurrentSchema(db);
+  assert.equal(applyImport(db,plan,1).status,'staged');assert.equal(applyImport(db,plan,1).status,'already_imported');
+  const pinned=db.prepare("SELECT p.pinned,p.body_html,b.enabled,b.read_level,g.members_only FROM posts p JOIN boards b ON b.id=p.board_id JOIN board_groups g ON g.id=b.group_id WHERE b.slug='archive-1' AND p.pinned=1").get();
+  assert.deepEqual({...pinned},{pinned:1,body_html:'<p>Notice <strong>bold</strong></p>',enabled:0,read_level:10,members_only:1});
+  assert.equal(verifyDatabase(db).posts,3);
+ }finally{db.close()}
+});
 test('opt-in HTML1/HTML2 preserve safe formatting and newline semantics, default text converter remains unchanged',()=>{
  const dump=makeDump([post(1,{wr_option:'html1',wr_content:'<p>한글 <b>강조</b> &amp; <i>기울임</i></p><ul><li>목록</li></ul>'}),post(2,{wr_option:'html2,mail',wr_content:'첫째\r\n둘째'}),post(3,{wr_option:'',wr_content:'<b>literal</b>'})]);
  const old=convertGnuboard5(dump,fixtureConfig(),now);

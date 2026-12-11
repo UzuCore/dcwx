@@ -26,14 +26,14 @@ function readJSON(path,limit){
  try{return JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));}catch{fail('invalid_json');}
 }
 export function normalizeImport(raw,mapping,now=Math.floor(Date.now()/1000)){
- check(own(raw,['format','source','boards','posts','comments'])&&['cloudboard-public-text-v1','cloudboard-public-rich-v1'].includes(raw.format)&&typeof raw.source==='string'&&/^[a-z][a-z0-9-]{1,29}$/.test(raw.source),'format_or_source');
+ check(own(raw,['format','source','boards','posts','comments'])&&['cloudboard-public-text-v1','cloudboard-public-rich-v1','cloudboard-public-notices-v1'].includes(raw.format)&&typeof raw.source==='string'&&/^[a-z][a-z0-9-]{1,29}$/.test(raw.source),'format_or_source');
  check(arr(raw.boards,1,limits.boards)&&arr(raw.posts,1,limits.posts)&&arr(raw.comments,0,limits.comments),'record_limit');
  check(own(mapping,['format','source','authors'])&&mapping.format==='cloudboard-author-map-v1'&&mapping.source===raw.source&&arr(mapping.authors,1,limits.authors),'mapping_format');
  for(const b of raw.boards)check(own(b,['id','slug','name','visibility'])&&key(b.id)&&slug(b.slug)&&str(b.name,80)&&b.visibility==='public','board_format');
  const boards=unique(raw.boards,'id','duplicate_board');unique(raw.boards,'slug','duplicate_slug');
  for(const p of raw.posts){
   const rich=p?.format==='html',fields=['id','board_id','author','title','body','created_at','updated_at','visibility','format','attachment_count','pinned'];
-  check(own(p,rich?[...fields,'body_html']:fields)&&key(p.id)&&boards.has(p.board_id)&&key(p.author)&&str(p.title,150)&&str(p.body,20000)&&timestamp(p.created_at,now)&&timestamp(p.updated_at,now)&&p.updated_at>=p.created_at&&p.visibility==='public'&&(p.format==='text'||rich&&raw.format==='cloudboard-public-rich-v1')&&p.attachment_count===0&&p.pinned===false,'post_format_or_unsupported');
+  check(own(p,rich?[...fields,'body_html']:fields)&&key(p.id)&&boards.has(p.board_id)&&key(p.author)&&str(p.title,150)&&str(p.body,20000)&&timestamp(p.created_at,now)&&timestamp(p.updated_at,now)&&p.updated_at>=p.created_at&&p.visibility==='public'&&(p.format==='text'||rich&&['cloudboard-public-rich-v1','cloudboard-public-notices-v1'].includes(raw.format))&&p.attachment_count===0&&(p.pinned===false||p.pinned===true&&raw.format==='cloudboard-public-notices-v1'),'post_format_or_unsupported');
   if(rich){const safe=legacyRich(p.body_html);check(safe&&safe.html===p.body_html&&safe.text===p.body,'rich_body_not_canonical');}
  }
  const posts=unique(raw.posts,'id','duplicate_post');
@@ -100,7 +100,11 @@ export function applyImport(db,plan,actor){
   const putBoard=db.prepare("INSERT INTO boards(group_id,slug,name,description,enabled,list_level,read_level,write_level,comment_level,download_level,write_points,comment_points,upload_count,secret_mode,sort_order,reply_enabled) VALUES(?,?,?,'이관 검토용 게시판',1,0,0,1,1,10,0,0,0,0,9999,0) RETURNING id");
   for(const b of plan.boards){const bid=Number(putBoard.get(gid,b.slug,b.name).id);boards.set(b.id,bid);item.run(plan.source,'board',b.id,bid);}
   const putPost=db.prepare("INSERT INTO posts(board_id,author_id,title,body,body_html,created_at,updated_at,secret,pinned) VALUES(?,?,?,?,?,?,?,0,0) RETURNING id");
-  for(const p of plan.posts){const target=Number(putPost.get(boards.get(p.board_id),authorIds.get(p.author),p.title,p.body,p.body_html??null,p.created_at,p.updated_at).id);posts.set(p.id,target);item.run(plan.source,'post',p.id,target);}
+  // Ordinary authors cannot create pinned posts. Keep that trigger intact.
+  // The explicitly authorized archive administrator restores the original pin
+  // state separately, only for posts created in this import transaction.
+  const pinPost=db.prepare("UPDATE posts SET pinned=1 WHERE id=? AND board_id=? AND pinned=0 AND secret=0 AND deleted=0 AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin') RETURNING id");
+  for(const p of plan.posts){const bid=boards.get(p.board_id),target=Number(putPost.get(bid,authorIds.get(p.author),p.title,p.body,p.body_html??null,p.created_at,p.updated_at).id);posts.set(p.id,target);item.run(plan.source,'post',p.id,target);if(p.pinned)check(pinPost.get(target,bid,actor)?.id===target,'archive_notice_failed');}
   // Suppress only retroactive notifications, locally within this transaction; restore the exact setting.
   const notify=scalar(db,"SELECT value FROM settings WHERE key='notifications_enabled'");
   check(typeof notify==='string','snapshot_notification_setting');
