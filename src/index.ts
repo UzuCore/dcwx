@@ -29,6 +29,7 @@ import {mountServiceRoutes} from './service-routes';
 import {mountMemberExtraRoutes} from './member-extra-routes';
 import {mountGroupAccessRoutes} from './group-access-routes';
 import {mountStaffItemRoutes} from './staff-item-routes';
+import {mountMailRoutes} from './mail-routes';
 import {registrationPolicy,registrationFields,signupChoice,signupSql} from './registration-policy';
 import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
 import {photoMarkup} from './profile-photo';
@@ -524,7 +525,7 @@ app.get('/account',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
  const u=await one<{display_name:string;bio:string;profile_public:number;created_at:number;has_photo:number;signup_policy_id:number|null;signup_agreed_at:number|null}>(c,'SELECT u.display_name,u.bio,u.profile_public,u.created_at,u.signup_policy_id,u.signup_agreed_at,EXISTS(SELECT 1 FROM profile_photos p WHERE p.user_id=u.id) AS has_photo FROM users u WHERE u.id=? AND u.active=1',v.id);
  if(!u)return error(c,'회원정보를 확인할 수 없습니다.',403);
- return page(c,'회원정보',(u.has_photo?photoMarkup(v.id):'')+'<p>아이디: '+e(v.username)+' · 등급: '+e(v.level)+' · 가입일: '+fmtDate(u.created_at)+'</p>'+form('/account',token(c),input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+area('자기소개','bio',u.bio,'maxlength="500"')+select('공개 프로필','profile_public',[[0,'비공개'],[1,'닉네임·자기소개·등록한 사진 공개']],u.profile_public)+button('회원정보 저장'))+(u.signup_policy_id?'<p class="muted">가입 안내 버전 #'+e(u.signup_policy_id)+(u.signup_agreed_at?' · 동의 '+fmtDate(u.signup_agreed_at):' · 동의 필수 아님')+'</p>':'')+'<div class="inline">'+link('/account/photo','프로필 사진','btn secondary')+link('/account/scraps','스크랩','btn secondary')+link('/account/messages','쪽지','btn secondary')+link('/account/notifications','알림','btn secondary')+link('/account/communications','수신 설정','btn secondary')+link('/account/reports','내 신고 내역','btn secondary')+link('/account/password','계정 및 비밀번호','btn secondary')+(v.role==='member'?link('/account/email','이메일 인증','btn secondary')+link('/account/withdraw','회원 탈퇴','btn secondary'):'')+(u.profile_public?link('/member/'+v.id,'내 공개 프로필','btn secondary'):'')+'</div>');
+ return page(c,'회원정보',(u.has_photo?photoMarkup(v.id):'')+'<p>아이디: '+e(v.username)+' · 등급: '+e(v.level)+' · 가입일: '+fmtDate(u.created_at)+'</p>'+form('/account',token(c),input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+area('자기소개','bio',u.bio,'maxlength="500"')+select('공개 프로필','profile_public',[[0,'비공개'],[1,'닉네임·자기소개·등록한 사진 공개']],u.profile_public)+button('회원정보 저장'))+(u.signup_policy_id?'<p class="muted">가입 안내 버전 #'+e(u.signup_policy_id)+(u.signup_agreed_at?' · 동의 '+fmtDate(u.signup_agreed_at):' · 동의 필수 아님')+'</p>':'')+'<div class="inline">'+link('/account/photo','프로필 사진','btn secondary')+link('/account/scraps','스크랩','btn secondary')+link('/account/messages','쪽지','btn secondary')+link('/account/notifications','알림','btn secondary')+link('/account/communications','수신 설정','btn secondary')+link('/account/reports','내 신고 내역','btn secondary')+link('/account/password','계정 및 비밀번호','btn secondary')+(v.role==='member'?link('/account/email','이메일 인증','btn secondary')+link('/account/mail-preferences','공지 메일 수신 설정','btn secondary')+link('/account/withdraw','회원 탈퇴','btn secondary'):'')+(u.profile_public?link('/member/'+v.id,'내 공개 프로필','btn secondary'):'')+'</div>');
 });
 app.post('/account',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
@@ -863,6 +864,7 @@ mountServiceRoutes(app,{page,error,rate});
 mountMemberExtraRoutes(app,{page,error,rate});
 mountGroupAccessRoutes(app,{page,error,rate});
 mountStaffItemRoutes(app,{page,error,rate});
+mountMailRoutes(app,{page,error,rate});
 app.get('/admin/password-reset',async c=>{
  const s=await settings(c);
  return page(c,'비밀번호 찾기 설정',form('/admin/password-reset',token(c),select('이메일 재설정','enabled',[[0,'중지'],[1,'사용']],s.password_reset_enabled||'0')+button('저장'))+'<p class="muted">메일 연결 '+(mailReady(c.env)?'설정됨':'미설정')+' · 실제 발송 가능 주소 및 인증은 운영자가 별도 확인해야 합니다. 인증한 일반 회원만 사용할 수 있으며 15분 일회용 코드로 기존 세션을 모두 해지합니다.</p>',200,true);

@@ -1,10 +1,10 @@
-import {digest,escapeHtml as e,randomToken,validEmail} from './security.ts';
+import {digest,escapeHtml as e,randomToken} from './security.ts';
+import {mailReady,mailbox,sendAccountMail,type MailConfig} from './mail.ts';
+export {mailReady,type MailConfig,type MailBinding} from './mail.ts';
 export const RECOVERY_SECONDS=30*86400;
 export const EMAIL_TTL=900;
 export type ChallengeAction='login'|'register'|'recover'|'password-reset';
 export type ChallengeConfig={TURNSTILE_REQUIRED?:string;TURNSTILE_SITE_KEY?:string;TURNSTILE_SECRET_KEY?:string};
-export type MailBinding={send(message:{to:string;from:string;subject:string;text:string}):Promise<unknown>};
-export type MailConfig={EMAIL?:MailBinding;EMAIL_FROM?:string};
 export const tokenFormat=(value:string)=>/^[a-f0-9]{64}$/.test(value);
 export function challengeMode(config:ChallengeConfig):'off'|'ready'|'invalid'{
  if((!config.TURNSTILE_REQUIRED||config.TURNSTILE_REQUIRED==='0')&&!config.TURNSTILE_SITE_KEY&&!config.TURNSTILE_SECRET_KEY)return 'off';
@@ -30,14 +30,13 @@ export async function verifyChallenge(config:ChallengeConfig,db:D1Database,respo
   return !!redeemed;
  }catch{return false;}
 }
-export function mailReady(config:MailConfig){return !!config.EMAIL&&typeof config.EMAIL.send==='function'&&!!config.EMAIL_FROM&&validEmail(config.EMAIL_FROM);}
-export async function issueEmailChallenge(config:MailConfig,db:D1Database,user:{id:number;email:string}){
- if(!mailReady(config))return false;
+export async function issueEmailChallenge(config:MailConfig,db:D1Database,user:{id:number;email:string},fetcher:typeof fetch=fetch){
+ if(!mailReady(config)||!mailbox(user.email))return false;
  const value=randomToken(),hash=await digest(value);
  const row=await db.prepare('INSERT INTO email_challenges(user_id,email,token_hash,expires_at) SELECT id,email,?,unixepoch()+900 FROM users WHERE id=? AND email=? AND active=1 AND role=\'member\' AND email_verified_at IS NULL ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,token_hash=excluded.token_hash,expires_at=excluded.expires_at RETURNING user_id').bind(hash,user.id,user.email).first();
  if(!row)return false;
  try{
-  await config.EMAIL!.send({from:config.EMAIL_FROM!,to:user.email,subject:'CloudBoard 이메일 인증',text:'CloudBoard 이메일 인증 코드입니다. 로그인 상태에서 회원정보의 이메일 인증 화면에 입력하세요.\n\n'+value+'\n\n15분 동안 유효하며, 요청하지 않았다면 무시하세요.'});
+  if(!await sendAccountMail(config,db,'verification',user.id,user.email,value,fetcher))throw Error('mail_unavailable');
   return true;
  }catch{
   await db.prepare('DELETE FROM email_challenges WHERE user_id=? AND token_hash=?').bind(user.id,hash).run();
