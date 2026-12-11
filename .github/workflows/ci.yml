@@ -24,6 +24,8 @@ jobs:
         run: |
           pnpm exec wrangler d1 migrations apply cloudboard-db --local --persist-to .wrangler/e2e
           node scripts/init-admin.mjs --persist-to=.wrangler/e2e
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'UPDATE storage_quota SET max_bytes=30, warning_bytes=24 WHERE id=1'
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/pagination.sql
           pnpm exec wrangler dev --local --ip 127.0.0.1 --port 8794 --persist-to .wrangler/e2e > /tmp/cloudboard-worker.log 2>&1 &
           worker_pid=$!
           trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
@@ -33,3 +35,8 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8794/health >/dev/null
           pnpm test:e2e
+          node scripts/pagination-e2e.mjs
+          curl -fsS http://127.0.0.1:8794/cdn-cgi/local/scheduled >/dev/null
+          sleep 1
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'SELECT used_bytes,(SELECT COUNT(*) FROM attachments) AS attachments FROM storage_quota WHERE id=1' --json > /tmp/cloudboard-gc.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/cloudboard-gc.json','utf8'))[0].results[0];if(r.used_bytes!==0||r.attachments!==0)process.exit(1)"

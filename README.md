@@ -2,7 +2,7 @@
 
 Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판 엔진입니다. 그누보드식 게시판 그룹, 게시판별 권한 및 관리자 기능을 지향합니다. FreeIDX의 소스를 사용하지 않습니다.
 
-## v0.1.0 개발판
+## v0.2.0 개발판
 
 - 한국어 반응형 사용자·관리자 UI (Hono 서버 렌더링)
 - D1 마이그레이션, 게시판 그룹과 게시판 생성·수정·숨김
@@ -10,6 +10,13 @@ Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판
 - 회원가입, 로그인, 로그아웃, 관리자 보호, 회원 등급 및 차단, 세션 폐기
 - 게시글·댓글 생성 및 삭제, 게시글 수정, 검색, 공지, 관리자 운영 기록
 - PBKDF2-SHA256, 해시 세션 토큰, CSRF·Origin 검증, 입력 이스케이프, 요청 크기 및 빈도 제한
+- R2 스트리밍 첨부파일, 다운로드 권한, 원자적 용량 예약 및 요청량 제한, 실패 복구 및 자동 정리
+- 비밀번호 변경 및 세션 폐기, 관리자 세션 12시간 제한, UTC 기준 요청량 관리
+- 요청 단위 중복 조회 제거, 댓글 수 저장 및 인덱스 기반 이전/다음 페이지 이동
+
+## 핵심 개발 지침
+
+최적화, 속도 및 장기 운영 설계, 보안을 모든 배치의 필수 검증 기준으로 삼습니다. 상세 기준은 `AGENTS.md`를 따릅니다.
 
 ## 로컬 실행 (Node.js 24, pnpm 12)
 
@@ -27,6 +34,7 @@ pnpm dev --ip 127.0.0.1 --port 8787
 ```sh
 pnpm typecheck
 pnpm test
+pnpm bench
 pnpm build
 ```
 
@@ -35,15 +43,26 @@ pnpm build
 ```sh
 pnpm exec wrangler d1 migrations apply cloudboard-db --local --persist-to .wrangler/e2e
 node scripts/init-admin.mjs --persist-to=.wrangler/e2e
+pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'UPDATE storage_quota SET max_bytes=30, warning_bytes=24 WHERE id=1'
+pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/pagination.sql
 pnpm exec wrangler dev --local --ip 127.0.0.1 --port 8794 --persist-to .wrangler/e2e
 # 별도 터미널에서 실행
 pnpm test:e2e
+node scripts/pagination-e2e.mjs
 ```
 
 재실행 시 서버를 종료하고 테스트 전용 `.wrangler/e2e`만 지웁니다.
 
 ## 운영 배포 주의
 
-현재 개발판은 운영용 배포 준비가 완료되지 않았습니다. `wrangler.jsonc`의 D1 ID는 로컬 테스트용 자리표시자입니다. 원격 리소스 연결, 운영 관리자 생성, Turnstile, 이메일 검증, 세션 및 속도 제한 데이터 만료 정리, R2 비용 보호를 검증하기 전에는 배포하지 않습니다. R2, KV, 포인트, 파일 첨부, 테마 확장, 백업·이관은 후속 작업입니다. 자료실과 질문답변 스킨 선택은 현재 기본 목록으로 표시되는 예약 기능입니다.
+현재 개발판은 운영용 배포 준비가 완료되지 않았습니다. `wrangler.jsonc`의 D1 ID는 로컬 테스트용 자리표시자이며 R2 버킷명도 원격으로 생성하지 않았습니다. 원격 리소스 연결, 운영 관리자 생성, Turnstile, 이메일 검증, 원격 성능·보안 및 실제 브라우저 QA 전에는 배포하지 않습니다. KV, 포인트, 테마 확장, 백업·이관은 후속 작업입니다. 자료실과 질문답변 스킨 선택은 현재 기본 목록으로 표시되는 예약 기능입니다.
+
+### R2 비용 보호
+
+- Standard 전용, CloudBoard가 예약·관리하는 객체 합계 9,000,000,000 bytes 상한 / 8,000,000,000 bytes 경고. 20MB/파일, 게시글당 10개.
+- Class A 예약: 하루 5,000건 / 월 800,000건. Class B: 하루 20,000건 / 월 8,000,000건. 두 제한 중 먼저 도달한 한도가 적용됩니다. UTC 기준이며 실패한 요청도 보수적으로 예약량을 사용합니다.
+- 객체를 저장하기 전에 D1 트리거로 용량을 원자적으로 예약하고, 삭제가 성공한 후에만 해제합니다. 30분 주기 정리에서 하루 이상 미완료된 파일과 삭제 대기 파일을 제한된 배치로 정리합니다.
+- 이 지표는 CloudBoard 전용 버킷에 대한 앱 내부 예약량입니다. 계정의 실제 청구 사용량과 같지 않으며 다른 버킷·외부 API·직접 저장 작업·D1 한도는 통제하지 못합니다. 따라서 0원 운영을 보장하지 않습니다. 운영 시작 전 전용 비공개 버킷과 외부 쓰기 차단, 계정 비용 경고 및 대사 절차를 확인해야 합니다.
+- Cloudflare 공식 참고: https://developers.cloudflare.com/r2/pricing/ 및 https://developers.cloudflare.com/d1/platform/limits/
 
 기존 DCWX 운영 Worker와 원본 자료는 보존하며 유료 플랜 전환은 별도 승인 없이 수행하지 않습니다.
