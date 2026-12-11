@@ -14,9 +14,10 @@ import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './acce
 import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH_TAKE, type SearchMode } from './search';
 import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
 import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent } from './site-content';
+import { loadPageFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, type NavBoard, type Setting } from './page-data';
 
 type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string};
-type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<Board[]>};
+type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
 type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
 type Group={id:number;name:string;sort_order:number};
@@ -42,10 +43,18 @@ const secure=(c:C)=>new URL(c.req.url).protocol==='https:';
 const cookie=(c:C,name:string,value:string,age:number,httpOnly=true)=>setCookie(c,name,value,{path:'/',httpOnly,sameSite:'Lax',secure:secure(c),maxAge:age});
 const redir=(c:C,url:string)=>c.redirect(url,303);
 const idOf=(s:string|undefined)=>{const n=Number(s);return Number.isSafeInteger(n)&&n>0?n:0;};
-function settings(c:C){let p=c.get('settingsPromise');if(!p){p=all<{key:string;value:string}>(c,'SELECT key,value FROM settings').then(rows=>Object.fromEntries(rows.map(x=>[x.key,x.value])));c.set('settingsPromise',p);}return p;}
-function visibleBoards(c:C){let p=c.get('navPromise');if(!p){p=all<Board>(c,'SELECT * FROM boards WHERE enabled=1 AND list_level<=? ORDER BY sort_order,id LIMIT 100',level(c));c.set('navPromise',p);}return p;}
+function settings(c:C){let p=c.get('settingsPromise');if(!p){p=all<Setting>(c,settingsSql).then(asSettings);c.set('settingsPromise',p);}return p;}
+function visibleBoards(c:C){let p=c.get('navPromise');if(!p){p=all<NavBoard>(c,navSql,level(c));c.set('navPromise',p);}return p;}
+async function pageFrame(c:C,home=false,slug?:string){
+ if(!c.get('settingsPromise')&&!c.get('navPromise')){
+  const f=await loadPageFrame(c.env.DB,level(c),isAdmin(c),home,slug);
+  c.set('settingsPromise',Promise.resolve(f.settings));c.set('navPromise',Promise.resolve(f.boards));return f;
+ }
+ const [s,boards,groups,board]=await Promise.all([settings(c),visibleBoards(c),home?all<Group>(c,groupsSql):Promise.resolve([]),slug===undefined?Promise.resolve(null):findBoard(c,slug)]);
+ return {settings:s,boards,groups,board};
+}
 async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|500=200,admin=false){
- const [s,boards]=await Promise.all([settings(c),visibleBoards(c)]);
+ const {settings:s,boards}=await pageFrame(c);
  c.header('Cache-Control','private, no-store');
  const menus=s.site_content_enabled==='1'?await publishedMenu(c.env.DB,level(c),now()):[];
  return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1',menus),status);
@@ -66,7 +75,7 @@ async function startSession(c:C,uid:number,passwordHash:string,admin=false){
  if(!created)return false;
  cookie(c,'cb_session',t,ttl);cookie(c,'cb_csrf',randomToken(),SESSION_TTL);return true;
 }
-async function findBoard(c:C,slug:string){return one<Board>(c,'SELECT * FROM boards WHERE slug=? AND (enabled=1 OR ?=1)',slug,isAdmin(c)?1:0);}
+async function findBoard(c:C,slug:string){return one<Board>(c,boardSql,slug,isAdmin(c)?1:0);}
 async function findPost(c:C,b:Board,id:number,allowLocked=false){
  return one<Post>(c,"WITH actor AS (SELECT ? AS uid,? AS admin) SELECT p.*,u.display_name,u.profile_public*u.active AS profile_public,b.read_cost,b.download_cost,CASE WHEN "+accessGate('read')+" THEN 1 ELSE 0 END AS read_unlocked,CASE WHEN "+accessGate('download')+" THEN 1 ELSE 0 END AS download_unlocked FROM posts p JOIN users u ON u.id=p.author_id JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE p.id=? AND p.board_id=? AND p.deleted=0 AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (p.secret=0 OR p.author_id=actor.uid)))"+(allowLocked?'':' AND '+accessGate('read')),viewer(c)?.id??0,isAdmin(c)?1:0,id,b.id,level(c),level(c));
 }
@@ -108,11 +117,11 @@ app.use('*',async(c,next)=>{
  }
  await next();
 });
-app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.11.0'}));
+app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.12.0'}));
 app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\nDisallow: /\n':'User-agent: *\nDisallow: /admin\nDisallow: /account\n'));
 app.get('/',async c=>{
- const [groups,boards]=await Promise.all([all<Group>(c,'SELECT * FROM board_groups ORDER BY sort_order,id LIMIT 100'),visibleBoards(c)]);
- const enabled=(await settings(c)).site_content_enabled==='1';
+ const {groups,boards,settings:s}=await pageFrame(c,true);
+ const enabled=s.site_content_enabled==='1';
  const [banners,popups]=enabled?await Promise.all([published(c.env.DB,'banner',level(c),now(),4),published(c.env.DB,'popup',level(c),now(),1)]):[[],[]];
 
  return page(c,'커뮤니티',homePromotions(banners,popups[0])+(groups.map(g=>'<h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span></a>').join('')+'</div>').join('')||'<p>게시판이 없습니다.</p>'));
@@ -197,7 +206,7 @@ app.get('/search',async c=>{
  return page(c,'통합 검색',searchForm+note+results+(!rows.length&&next?'<p class="muted">이 구간에는 일치하는 글이 없습니다. 이전 구간을 계속 검색할 수 있습니다.</p>':'')+'<div class="pagination">'+(raw?link(url(),'처음'):'')+(next?link(url(next),'다음 검색 구간'):'')+'</div>');
 });
 app.get('/board/:slug',async c=>{
- const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level))return error(c,'게시판에 접근할 수 없습니다.',403);
+ const {board:b}=await pageFrame(c,false,c.req.param('slug'));if(!b||!allow(c,b.list_level))return error(c,'게시판에 접근할 수 없습니다.',403);
  const cursorRaw=c.req.query('cursor')||'',parsed=/^([np])\.([01])\.([1-9]\d{0,15})$/.exec(cursorRaw);
  const cursor=parsed&&Number.isSafeInteger(Number(parsed[3]))?{previous:parsed[1]==='p',pinned:Number(parsed[2]),id:Number(parsed[3])}:null;
  if(cursorRaw&&!cursor)return error(c,'페이지 이동 정보가 올바르지 않습니다.');
@@ -255,7 +264,7 @@ app.post('/board/:slug/write',async c=>{
  return redir(c,'/board/'+b.slug+'/post/'+row!.id);
 });
 app.get('/board/:slug/post/:id',async c=>{
- const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level))return error(c,'읽기 권한이 없습니다.',403);
+ const {board:b}=await pageFrame(c,false,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level))return error(c,'읽기 권한이 없습니다.',403);
  const p=await findPost(c,b,idOf(c.req.param('id')),true);if(!p)return error(c,'게시글이 없습니다.',404);
  if(!p.read_unlocked)return page(c,p.title,purchaseForm(c,'/board/'+b.slug+'/post/'+p.id,'read',p.read_cost)+link('/board/'+b.slug,'목록','btn secondary'));
  const url='/board/'+b.slug+'/post/'+p.id;
@@ -766,7 +775,7 @@ app.get('/admin',async c=>{
  const metrics:[string,number,string][]=[['회원 기록',counts?.users??0,'/admin/users'],['게시판',counts?.boards??0,'/admin/boards'],['게시글 기록',counts?.posts??0,'/admin/posts'],['댓글 기록',counts?.comments??0,'/admin/posts']];
  const shortcuts=[['/admin/boards','게시판 설정'],['/admin/users','회원 관리'],['/admin/posts?trash=1','휴지통'],['/admin/points','포인트 내역'],['/admin/storage','파일·비용 관리'],['/admin/settings','환경설정']];
  const flags=[['회원가입',s.registration==='1'],['포인트',s.points_enabled==='1'],['쪽지',s.messages_enabled==='1'],['알림',s.notifications_enabled==='1']];
- return page(c,'운영 현황','<p class="muted">CloudBoard 0.11.0 · 운영 기록 요약</p><div class="metrics admin-metrics">'+metrics.map(([n,v,path])=>'<a class="metric metric-link" href="'+e(path)+'">'+e(n)+'<strong>'+e(displayCount(v))+'</strong></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p>Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p><h2>저장소</h2><p>예약 포함 용량: '+e(q?(q.used_bytes/1e9).toFixed(3)+' / '+(q.max_bytes/1e9).toFixed(3)+' GB':'확인 불가')+'</p><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name])=>link(path,name,'card')).join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
+ return page(c,'운영 현황','<p class="muted">CloudBoard 0.12.0 · 운영 기록 요약</p><div class="metrics admin-metrics">'+metrics.map(([n,v,path])=>'<a class="metric metric-link" href="'+e(path)+'">'+e(n)+'<strong>'+e(displayCount(v))+'</strong></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p>Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p><h2>저장소</h2><p>예약 포함 용량: '+e(q?(q.used_bytes/1e9).toFixed(3)+' / '+(q.max_bytes/1e9).toFixed(3)+' GB':'확인 불가')+'</p><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name])=>link(path,name,'card')).join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
 });
 // Bounded content management. Disable a record to retain it without public exposure.
 const contentRoot='/admin/site-content';

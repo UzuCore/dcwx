@@ -1,0 +1,22 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {loadPageFrame} from '../src/page-data.ts';
+test('page frame batches current settings, level-filtered navigation, groups and exact board',async()=>{
+ const sql=new DatabaseSync(':memory:');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ sql.exec("INSERT INTO boards(id,slug,group_id,name,list_level) VALUES(3,'members',1,'Members',2),(4,'hidden',1,'Hidden',0);UPDATE boards SET enabled=0 WHERE id=4");
+ let calls=0,queries=0;
+ const db={prepare:(query:string)=>({query,args:[],bind(...args:any[]){return {query,args};}}),batch:async(stmts:any[])=>{calls++;queries+=stmts.length;return stmts.map(s=>({results:sql.prepare(s.query).all(...s.args)}));}} as unknown as D1Database;
+ const home=await loadPageFrame(db,0,false,true);
+ assert.equal(calls,1);assert.equal(queries,3);assert.equal(home.settings.site_content_enabled,'0');assert.ok(home.groups.length);assert.ok(!home.boards.some(b=>b.slug==='members'||b.slug==='hidden'));
+ const frame=await loadPageFrame(db,2,false,false,'members');
+ assert.equal(calls,2);assert.equal(queries,6);assert.equal(frame.board?.slug,'members');assert.ok(frame.boards.some(b=>b.slug==='members'));
+ assert.equal((await loadPageFrame(db,2,false,false,'hidden')).board,null);
+ assert.equal((await loadPageFrame(db,10,true,false,'hidden')).board?.slug,'hidden');
+ sql.exec("UPDATE boards SET list_level=3 WHERE slug='members';UPDATE settings SET value='1' WHERE key='site_content_enabled'");
+ const changed=await loadPageFrame(db,2,false);
+ assert.equal(changed.settings.site_content_enabled,'1');assert.ok(!changed.boards.some(b=>b.slug==='members'));
+ sql.close();
+});
