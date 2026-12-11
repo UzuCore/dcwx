@@ -30,6 +30,34 @@ try{
  await waitFor("document.querySelector('input[name=account]')!==null");
  await evalJS("(()=>{document.querySelector('input[name=account]').value="+JSON.stringify(creds.username)+";document.querySelector('input[name=password]').value="+JSON.stringify(creds.password)+";document.querySelector('form[action=\"/login\"]').requestSubmit();return true;})()");
  await waitFor("location.pathname==='/admin'&&document.readyState==='complete'");
+ // Verify the actual browser layout across desktop, tablet, and small mobile widths.
+ for(const width of [1920,1366,1024,768,390,320]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/board/free','/search']){
+   await call('Page.navigate',{url:base+path});
+   await waitFor("location.pathname==="+JSON.stringify(path)+"&&document.readyState==='complete'&&document.querySelector('main')!==null");
+   const m=await evalJS("(()=>{const main=document.querySelector('main'),side=document.querySelector('.shell aside'),r=main.getBoundingClientRect(),s=side?.getBoundingClientRect(),client=document.documentElement.clientWidth;return {width:innerWidth,client,scroll:document.documentElement.scrollWidth,main:Math.round(r.width),left:r.left,right:r.right,side:!!side,sideBottom:s?.bottom??0,sideRight:s?.right??0,top:r.top,tableOverflow:[...document.querySelectorAll('.table-wrap')].every(t=>t.getBoundingClientRect().right<=client+1)}})()");
+   assert.equal(m.width,width);assert.ok(m.scroll<=m.client+1,path+' @ '+width+' horizontal page overflow '+m.scroll);
+   assert.ok(m.left>=0&&m.right<=m.client+1&&m.tableOverflow,path+' @ '+width+' out of bounds');
+   if(width>=1024&&m.side){assert.ok(m.sideRight<=m.left+1);assert.ok(m.main>=width-330-width*.04,path+' desktop content too narrow');}
+   if(width<=1000&&m.side){assert.ok(m.sideBottom<=m.top+1,path+' sidebar not stacked');assert.ok(m.main>=m.client-2*Math.max(12,width*.016)-3,path+' mobile content too narrow');}
+   if(!m.side)assert.ok(m.main>=m.client-2*Math.max(12,width*.016)-3,path+' public content too narrow');
+   console.log('PASS responsive '+width+'px '+path+' main='+m.main+' scroll='+m.scroll);
+  }
+ }
+ // Validate the optional homepage notice without forcing a modal or creating page overflow.
+ await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+ await call('Page.navigate',{url:base+'/'});
+ await waitFor("document.readyState==='complete'&&document.querySelector('dialog.site-popup')?.open");
+ const popup=await evalJS("(()=>{const d=document.querySelector('dialog.site-popup'),r=d.getBoundingClientRect();return {visible:d.open,left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:innerWidth,height:innerHeight}})()");
+ assert.ok(popup.visible&&popup.left>=0&&popup.right<=popup.width+1&&popup.top>=0&&popup.bottom<=popup.height+1);
+ await evalJS("document.querySelector('dialog.site-popup form button').click()");
+ await waitFor("!document.querySelector('dialog.site-popup').open");
+ await call('Page.reload');
+ await waitFor("document.readyState==='complete'&&document.querySelector('dialog.site-popup')!==null");
+ assert.equal(await evalJS("document.querySelector('dialog.site-popup').open"),false);
+ console.log('PASS mobile popup bounds and session dismissal');
+ await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
  await call('Page.navigate',{url:base+'/board/free/write'});
  const init=await waitFor("(()=>{const t=window.tinymce?.get('cb-post-body');return t?.initialized&&document.getElementById('cb-body-format')?.value==='html'&&t.getContainer()?.querySelector('.tox-toolbar__primary,.tox-toolbar,.tox-toolbar-overlord')?{version:tinymce.majorVersion+'.'+tinymce.minorVersion,language:t.options.get('language'),status:document.getElementById('cb-editor-status').textContent,readonly:t.mode.isReadOnly()}:null})()");
  assert.equal(init.version,'8.11.1');assert.equal(init.language,'ko-KR');assert.equal(init.readonly,false);assert.ok(init.status.includes('8.11.1'));

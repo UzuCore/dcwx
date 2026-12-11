@@ -1,0 +1,46 @@
+import {escapeHtml as e,validSlug} from './security.ts';
+export const kinds=['menu','banner','popup','faq','page'] as const;
+export type ContentKind=typeof kinds[number];
+export const kindLabels:Record<ContentKind,string>={menu:'메뉴',banner:'배너',popup:'팝업',faq:'FAQ',page:'콘텐츠'};
+export type SiteContent={id:number;kind:ContentKind;slug:string;title:string;body:string;href:string;enabled:number;min_level:number;sort_order:number;starts_at:number;ends_at:number;updated_by:number;revision:number;updated_at:number};
+export type ContentInput=Pick<SiteContent,'kind'|'slug'|'title'|'body'|'href'|'enabled'|'min_level'|'sort_order'|'starts_at'|'ends_at'>;
+export const contentKind=(s:string):s is ContentKind=>(kinds as readonly string[]).includes(s);
+export const contentHref=(s:string)=>s===''||s==='/'||s==='/faq'||s==='/content'||s==='/search'||/^\/(?:board|content)\/[a-z][a-z0-9-]{1,39}$/.test(s);
+export function localDate(ts:number){return ts?new Date((ts+32400)*1000).toISOString().slice(0,16):'';}
+export function parseLocalDate(raw:string){
+ if(!raw)return 0;
+ if(!/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw))return null;
+ const ts=Date.parse(raw+':00+09:00')/1000;
+ return Number.isSafeInteger(ts)&&ts>0&&localDate(ts)===raw?ts:null;
+}
+function bounded(raw:string,min:number,max:number){
+ if(!/^\d{1,4}$/.test(raw))return null;
+ const n=Number(raw);return n>=min&&n<=max?n:null;
+}
+export function contentInput(fields:Record<string,string>,kind:ContentKind,slug?:string):ContentInput|null{
+ const s=slug??(fields.slug||'').trim(),title=(fields.title||'').trim(),body=(fields.body||'').trim(),href=(fields.href||'').trim();
+ const start=parseLocalDate(fields.starts_at||''),end=parseLocalDate(fields.ends_at||''),level=bounded(fields.min_level??'0',0,10),sort=bounded(fields.sort_order??'0',0,9999);
+ if(!validSlug(s)||!title||title.length>120||body.length>(kind==='page'?20000:kind==='faq'?8000:2000)||!contentHref(href)||!['0','1'].includes(fields.enabled||'0')||start===null||end===null||(end!==0&&end<=start)||level===null||sort===null)return null;
+ if(kind==='menu'&&!href)return null;
+ if((kind==='page'||kind==='faq')&&!body)return null;
+ return {kind,slug:s,title,body:kind==='menu'?'':body,href:kind==='faq'||kind==='page'?'':href,enabled:fields.enabled==='1'?1:0,min_level:level,sort_order:sort,starts_at:start,ends_at:end};
+}
+// Public display uses explicit time and level predicates, including for administrators.
+const active="enabled=1 AND min_level<=? AND (starts_at=0 OR starts_at<=?) AND (ends_at=0 OR ends_at>?)";
+export async function published(db:D1Database,kind:ContentKind,level:number,ts:number,take:number,offset=0){
+ return (await db.prepare("SELECT * FROM site_content WHERE kind=? AND "+active+" ORDER BY sort_order,id LIMIT ? OFFSET ?").bind(kind,level,ts,ts,Math.min(100,Math.max(1,take)),Math.min(100,Math.max(0,offset))).all<SiteContent>()).results;
+}
+export async function publishedPageLinks(db:D1Database,level:number,ts:number){
+ return (await db.prepare("SELECT slug,title FROM site_content WHERE kind='page' AND "+active+" ORDER BY sort_order,id LIMIT 100").bind(level,ts,ts).all<{slug:string;title:string}>()).results;
+}
+export async function publishedPage(db:D1Database,slug:string,level:number,ts:number){
+ return db.prepare("SELECT * FROM site_content WHERE kind='page' AND slug=? AND "+active).bind(slug,level,ts,ts).first<SiteContent>();
+}
+// Query only titles/links, not full bodies, for global navigation.
+export async function publishedMenu(db:D1Database,level:number,ts:number){
+ return (await db.prepare("SELECT m.id,m.title,m.href FROM site_content m WHERE m.kind='menu' AND m.enabled=1 AND m.min_level<=? AND (m.starts_at=0 OR m.starts_at<=?) AND (m.ends_at=0 OR m.ends_at>?) AND (m.href IN ('/','/faq','/content','/search') OR (m.href LIKE '/board/%' AND EXISTS(SELECT 1 FROM boards b WHERE b.slug=substr(m.href,8) AND b.enabled=1 AND b.list_level<=?)) OR (m.href LIKE '/content/%' AND EXISTS(SELECT 1 FROM site_content p WHERE p.kind='page' AND p.slug=substr(m.href,10) AND p.enabled=1 AND p.min_level<=? AND (p.starts_at=0 OR p.starts_at<=?) AND (p.ends_at=0 OR p.ends_at>?)))) ORDER BY m.sort_order,m.id LIMIT 20").bind(level,ts,ts,level,level,ts,ts).all<{id:number;title:string;href:string}>()).results.filter(m=>contentHref(m.href));
+}
+export function homePromotions(banners:SiteContent[],popup:SiteContent|undefined){
+ const card=(b:SiteContent)=>'<strong>'+e(b.title)+'</strong>'+(b.body?'<p>'+e(b.body)+'</p>':'')+(b.href&&contentHref(b.href)?'<a class="btn secondary" href="'+e(b.href)+'">자세히 보기</a>':'');
+ return (banners.length?'<section class="site-banners" aria-label="안내 배너">'+banners.map(b=>'<div class="card site-banner">'+card(b)+'</div>').join('')+'</section>':'')+(popup?'<dialog class="site-popup" aria-label="'+e(popup.title)+'" data-popup-key="'+popup.id+'-'+popup.revision+'">'+card(popup)+'<form method="dialog"><button>닫기</button></form></dialog><script src="/site-popup.js" defer></script>':'');
+}
