@@ -36,8 +36,11 @@ jobs:
           curl -fsS http://127.0.0.1:8794/health >/dev/null
           pnpm test:e2e
           node scripts/pagination-e2e.mjs
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/expire-communications.sql
           curl -fsS http://127.0.0.1:8794/cdn-cgi/local/scheduled >/dev/null
           sleep 1
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command "SELECT (SELECT COUNT(*) FROM messages WHERE expires_at<=unixepoch()) AS expired_messages,(SELECT COUNT(*) FROM notifications WHERE expires_at<=unixepoch()) AS expired_notifications,(SELECT COUNT(*) FROM messages) AS live_messages,(SELECT COUNT(*) FROM notifications) AS live_notifications" --json > /tmp/cloudboard-communications.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/cloudboard-communications.json','utf8'))[0].results[0];if(r.expired_messages!==0||r.expired_notifications!==0||r.live_messages!==2||r.live_notifications<1)process.exit(1)"
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command "SELECT used_bytes,(SELECT COUNT(*) FROM attachments WHERE state='active' AND purge_after>unixepoch()) AS retained FROM storage_quota WHERE id=1" --json > /tmp/cloudboard-retention.json
           node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/cloudboard-retention.json','utf8'))[0].results[0];if(r.used_bytes!==28||r.retained!==3)process.exit(1)"
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/expire-trash.sql

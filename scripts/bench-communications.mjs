@@ -1,0 +1,20 @@
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {performance} from 'node:perf_hooks';
+const db=new DatabaseSync(':memory:');
+for(const f of ['0001_core.sql','0002_operations.sql','0003_attachments.sql','0004_community.sql','0005_points_moderation.sql','0006_communications.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200) INSERT INTO users(id,username,email,display_name,password_hash) SELECT i,'bench'||i,'bench'||i||'@example.invalid','Bench '||i,'fixture' FROM n");
+db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50000) INSERT INTO messages(sender_id,recipient_id,request_key,subject,body,created_at,expires_at) SELECT (i-1)/500+1,(i-1)/500+101,'fixture'||i,'Message '||i,'body',CASE WHEN i%500=0 THEN unixepoch()-7776001 ELSE unixepoch() END,CASE WHEN i%500=0 THEN unixepoch()-1 ELSE unixepoch()+7776000 END FROM n");
+const ts=Math.floor(Date.now()/1000);
+const expiry='SELECT id FROM messages WHERE expires_at<=? ORDER BY expires_at,id LIMIT 100';
+const baseline='SELECT id FROM messages NOT INDEXED WHERE expires_at<=? ORDER BY expires_at,id LIMIT 100';
+const a=db.prepare(baseline),b=db.prepare(expiry);
+const select='SELECT m.id,m.subject,m.created_at,u.display_name FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.recipient_id=101 AND m.recipient_deleted=0';
+const boundary=db.prepare('SELECT id FROM messages WHERE recipient_id=101 AND recipient_deleted=0 ORDER BY id DESC LIMIT 1 OFFSET 449').get().id;
+const c=db.prepare(select+' ORDER BY m.id DESC LIMIT 31 OFFSET 450');
+const cursor=select+' AND m.id<? ORDER BY m.id DESC LIMIT 31';
+const d=db.prepare(cursor);
+if(JSON.stringify(a.all(ts))!==JSON.stringify(b.all(ts))||JSON.stringify(c.all())!==JSON.stringify(d.all(boundary)))throw Error('Result mismatch');
+function measure(s,args){for(let i=0;i<10;i++)s.all(...args);const times=[];for(let i=0;i<100;i++){const t=performance.now();s.all(...args);times.push(performance.now()-t)}times.sort((a,b)=>a-b);return {median_ms:+times[50].toFixed(4),p95_ms:+times[95].toFixed(4)}}
+console.log(JSON.stringify({messages:50000,iterations:100,expiry:{rows:b.all(ts).length,scan:measure(a,[ts]),indexed:measure(b,[ts]),plan:db.prepare('EXPLAIN QUERY PLAN '+expiry).all(ts).map(x=>x.detail)},mailbox:{offset:measure(c,[]),cursor:measure(d,[boundary]),plan:db.prepare('EXPLAIN QUERY PLAN '+cursor).all(boundary).map(x=>x.detail)}},null,2));
+db.close();

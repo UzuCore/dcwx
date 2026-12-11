@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {boardOptions,defaultBoardOptions,newSecret,profileBio,visibleSecret} from '../src/community.ts';
 function db(){
  const sql=new DatabaseSync(':memory:');
- for(const f of ['0001_core.sql','0002_operations.sql','0003_attachments.sql','0004_community.sql','0005_points_moderation.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_core.sql','0002_operations.sql','0003_attachments.sql','0004_community.sql','0005_points_moderation.sql','0006_communications.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES (1,'qa1','qa1@example.invalid','QA1','fixture','member',2),(2,'qa2','qa2@example.invalid','QA2','fixture','member',2),(3,'qa3','qa3@example.invalid','QA3','fixture','admin',10); INSERT INTO posts(id,board_id,author_id,title,body,secret) VALUES (1,2,1,'public','public',0),(2,2,1,'private','private',1);");
  return sql;
 }
