@@ -2,12 +2,17 @@
 
 Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판 엔진입니다. 그누보드식 게시판 그룹, 게시판별 권한 및 관리자 기능을 지향합니다. FreeIDX의 소스를 사용하지 않습니다.
 
-## Pages 메인 사이트 운영 (개발판 v0.35.0-dev.14)
+## Pages 메인 사이트 운영 (개발판 v0.35.0-dev.15)
 
 - 메인 접속 주소: https://dcwxx.pages.dev (사용자가 생성한 프로젝트의 고정 접속 주소; 현재 프로젝트 이름 `dcwx`, 이전 `dcwx-a15.pages.dev` 프로젝트는 삭제 완료). Cloudflare Pages Advanced Mode에서 `src/pages.ts`가 기존 Hono 엔진의 HTTP 요청을 직접 처리합니다. 별도 HTTP Worker 프록시를 호출하지 않습니다. D1·R2는 기존 자원을 연결하며 스키마·계정·파일의 이전이나 복제는 필요하지 않습니다.
 - `pnpm dev:pages`로 로컬 Pages 에디터 개발 서버(http://127.0.0.1:8787)를 실행합니다. `pnpm db:local` 선행. `pnpm build:pages`는 라이선스 제한이 있는 에디터 자산을 제외한 로컬 빌드입니다. `pnpm deploy:pages`는 실제 개발 사이트 직접 업로드이므로 권한과 기존 `wrangler.preview.jsonc`의 바인딩을 확인한 경우에만 실행합니다. 배포 시 고정 호스트와 정확히 일치하는 기존 프로젝트를 조회하여 프로젝트 이름 변경에도 대응하며, 불일치하면 배포하지 않습니다. CI는 배포하지 않고 격리 로컬 DB의 Pages HTTP 및 예약 작업을 검증합니다.
 - 생성된 빌드만 별도 Pages 설정 디렉터리로 복사해 배포합니다. `.wrangler/pages-*`에는 D1/R2 설정과 생성된 번들만 보존하고 비밀값은 포함하지 않습니다. `_routes.json`으로 정적 CSS/JS를 엣지에서 직접 제공하고 엔진 요청을 Functions에서 실행합니다. 소스·설정 파일은 배포하지 않습니다. 미리보기 호스트의 동적 요청은 정식 Pages 주소 외 차단하며, 검색 엔진 노출 및 가입 기본 중지를 유지합니다. 도메인 변경으로 기존 로그인 쿠키는 재사용되지 않아 새 주소에서 로그인해야 합니다.
 - 기존 Worker는 `src/cron.ts`의 30분 간격 자동 정리 전용으로 유지합니다. `node scripts/prepare-cron.mjs --live`로 생성한 `wrangler.cron.preview.jsonc`를 명시적으로 지정하여 배포하며, `workers_dev:false`, `preview_urls:false`로 HTTP 접속을 차단합니다. 기존 전체 Worker 설정과 소스는 향후 복귀를 위해 보존합니다. 개인용 관리자 전용 TinyMCE, 이메일/Turnstile 실제 연결 미완료, 운영 보안 검증 조건은 기존과 같습니다.
+
+## v0.35.0-dev.15 — 기존 첨부 전용 비공개 로컬 패키지
+
+- Linux/WSL Python 표준 라이브러리 `scripts/gnuboard5-package.py`로 승인된 원본 검토 SQLite의 선택 게시판/첨부 관계, 원본 정책, 파일 크기 및 SHA-256을 보존한 비공개 패키지 생성·독립 검증·재개 지원. 1MiB 버퍼, 파일 256MiB/전체 논리 3GiB/20,000 슬롯 로컬 상한, 기존 파일 덮어쓰기 금지, 원본/복사본 검증, 잠금·동기화·완료 표식. 빈 슬롯으로 설명되는 개수 차이만 별도 기록. 일반 업로드 20MB 및 DB 제약은 유지. 운영 DB/R2 연결, 권한 변경, 실제 이관 행 생성 없음.
+- 신규 합성 Python 테스트 10개(대용량 원본, 범위/정책, 원본/패키지 변조, 링크, 재개/중복, 동시 실행, 비공개 권한 등)와 기존 단위·DB 187개, 타입 및 일반/개인용 Pages 빌드 검증. 새 Python 테스트를 CI에 추가. 상세 [그누보드5 컨버터](docs/gnuboard5-converter.md).
 
 ## v0.35.0-dev.14 — 그누보드 공지 상태·회원 검토
 
