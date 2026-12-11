@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {safeFileName,disposition,utcKeys,reserveOperation,reserveAttachment,activateAttachment,deleteAttachment,maintainStorage,quota,OP_LIMITS} from '../src/storage.ts';
 function database(){
  const sql=new DatabaseSync(':memory:');
- for(const f of ['0001_core.sql','0002_operations.sql','0003_attachments.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_core.sql','0002_operations.sql','0003_attachments.sql','0004_community.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash) VALUES (1,'test','test@example.invalid','Test','fixture'); INSERT INTO posts(id,board_id,author_id,title,body) VALUES (1,2,1,'test','test');");
  const db={
   prepare(query:string){return {bind(...args:any[]){return statement(query,args);},...statement(query,[])};},

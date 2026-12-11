@@ -54,6 +54,7 @@ export function storageLimitMessage(err:unknown){
  const msg=err instanceof Error?err.message:String(err);
  if(msg.includes('attachment_storage_limit'))return '저장 용량 한도에 도달했습니다.';
  if(msg.includes('attachment_count_limit'))return '게시글당 첨부파일은 10개까지 등록할 수 있습니다.';
+ if(msg.includes('attachment_board_limit'))return '게시판의 첨부 권한, 개수 또는 용량 한도를 확인하세요.';
  if(msg.includes('attachment_post_unavailable'))return '게시글을 사용할 수 없습니다.';
  return null;
 }
