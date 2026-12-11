@@ -18,6 +18,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm editor:prepare
       - run: pnpm db:local
       - run: pnpm build
       - name: Integration tests with isolated local D1
@@ -26,7 +27,7 @@ jobs:
           node scripts/init-admin.mjs --persist-to=.wrangler/e2e
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'UPDATE storage_quota SET max_bytes=30, warning_bytes=24 WHERE id=1'
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/pagination.sql
-          pnpm exec wrangler dev --local --ip 127.0.0.1 --port 8794 --persist-to .wrangler/e2e > /tmp/cloudboard-worker.log 2>&1 &
+          pnpm exec wrangler dev --local --ip 127.0.0.1 --port 8794 --persist-to .wrangler/e2e --assets .wrangler/editor-assets --var EDITOR_GPL:1 > /tmp/cloudboard-worker.log 2>&1 &
           worker_pid=$!
           trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 40); do

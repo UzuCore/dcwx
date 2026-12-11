@@ -1,0 +1,65 @@
+import {parseFragment, type DefaultTreeAdapterTypes as Tree} from 'parse5';
+import {escapeHtml as e} from './security.ts';
+export const MAX_RICH_LENGTH=50000;
+export const MAX_TEXT_LENGTH=20000;
+export const EDITOR_VERSION='8.11.1';
+const allowed=new Set('p br div strong b em i u s del sub sup blockquote pre code h2 h3 h4 ul ol li table thead tbody tfoot tr th td a hr span'.split(' '));
+const dropped=new Set('script style iframe object embed svg math template noscript title textarea select button input video audio img picture source form link meta base'.split(' '));
+const block=new Set('p div blockquote pre h2 h3 h4 ul ol li table thead tbody tfoot tr th td'.split(' '));
+const voidTags=new Set(['br','hr']);
+const htmlNamespace='http://www.w3.org/1999/xhtml';
+function href(value:string){
+ const v=value.trim();
+ if(v.length>2048||/[\u0000-\u0020\u007f\\]/.test(v))return '';
+ if(/^https?:\/\//i.test(v)){try{const u=new URL(v);return (u.protocol==='https:'||u.protocol==='http:')&&!u.username&&!u.password?u.href:'';}catch{return '';}}
+ if(v.startsWith('/')&&!v.startsWith('//'))return v;
+ if(/^#[a-zA-Z0-9_-]+$/.test(v))return v;
+ return '';
+}
+export type RichBody={html:string;text:string};
+export function sanitizeRich(raw:string):RichBody|null{
+ if(raw.length>MAX_RICH_LENGTH)return null;
+ const root=parseFragment(raw,{scriptingEnabled:true});
+ let count=0,failed=false;
+ const out:string[]=[],text:string[]=[];
+ function visit(node:Tree.Node,depth:number){
+  if(++count>4000||depth>48){failed=true;return;}
+  if(node.nodeName==='#text'&&'value' in node){out.push(e(node.value));text.push(node.value);return;}
+  if(!('tagName' in node))return;
+  if(node.namespaceURI!==htmlNamespace||dropped.has(node.tagName))return;
+  const tag=node.tagName==='b'?'strong':node.tagName==='i'?'em':node.tagName==='del'?'s':node.tagName;
+  if(allowed.has(tag)){
+   let attrs='';
+   if(tag==='a'){
+    const value=href(node.attrs.find(a=>a.name==='href'&&!a.namespace)?.value||'');
+    if(value)attrs=' href="'+e(value)+'" rel="nofollow ugc noopener noreferrer"';
+   }
+   if(tag==='td'||tag==='th')for(const name of ['colspan','rowspan']){
+    const v=node.attrs.find(a=>a.name===name&&!a.namespace)?.value||'';
+    if(/^[1-9]\d?$/.test(v)&&Number(v)<=20)attrs+=' '+name+'="'+v+'"';
+   }
+   out.push('<'+tag+attrs+'>');
+   if(voidTags.has(tag)){text.push('\n');return;}
+   if(block.has(tag))text.push('\n');
+   for(const c of node.childNodes){if(failed)break;visit(c,depth+1);}
+   out.push('</'+tag+'>');
+   if(block.has(tag))text.push('\n');
+  }else for(const c of node.childNodes){if(failed)break;visit(c,depth+1);}
+ }
+ for(const node of root.childNodes){if(failed)break;visit(node,0);}
+ if(failed)return null;
+ const html=out.join(''),plain=text.join('').replace(/\n{3,}/g,'\n\n').trim();
+ if(html.length>MAX_RICH_LENGTH||!plain.trim()||plain.length>MAX_TEXT_LENGTH)return null;
+ return {html,text:plain};
+}
+export function renderBody(post:{body:string;body_html?:string|null}){
+ // Rich HTML is only written by sanitizeRich; re-validate to guard legacy/imported rows.
+ return post.body_html?(sanitizeRich(post.body_html)?.html??e(post.body)):e(post.body);
+}
+export function editorEnabled(env:{EDITOR_GPL?:string}){return env.EDITOR_GPL==='1';}
+export function editorField(post:{body:string;body_html?:string|null}|undefined,enabled:boolean){
+ const html=post?.body_html?sanitizedHtml(post.body_html):null;
+ const value=html??post?.body??'';
+ return '<label>내용<textarea name="body" id="cb-post-body" required maxlength="'+(html?MAX_RICH_LENGTH:MAX_TEXT_LENGTH)+'">'+e(value)+'</textarea></label><input type="hidden" name="body_format" id="cb-body-format" value="'+(html?'html':'text')+'">'+(enabled?'<p class="muted" id="cb-editor-status">에디터를 불러오는 중입니다. 실패하면 텍스트 입력을 사용할 수 있습니다.</p><script src="/vendor/tinymce-8.11.1/tinymce.min.js" defer></script><script src="/editor.js" defer></script>':html?'<p class="muted">현재 서식 편집기가 비활성화되어 HTML 원문을 표시합니다. 저장 시 서버 검증이 적용됩니다.</p>':'');
+}
+function sanitizedHtml(value:string){return sanitizeRich(value)?.html??null;}

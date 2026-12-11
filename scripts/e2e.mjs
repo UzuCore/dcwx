@@ -7,7 +7,7 @@ async function req(j,path,method='GET',fields={},options={}){
  const headers={Origin:options.origin||base};if(j.size)headers.Cookie=[...j].map(([k,v])=>k+'='+v).join('; ');
  let body;if(method==='POST'){headers['Content-Type']='application/x-www-form-urlencoded';body=new URLSearchParams({...fields,...(options.noCsrf?{}:{csrf:j.get('cb_csrf')||''})});}
  const r=await fetch(base+path,{method,headers,body,redirect:'manual'});for(const c of r.headers.getSetCookie()){const p=c.split(';')[0],i=p.indexOf('=');if(p.slice(i+1))j.set(p.slice(0,i),p.slice(i+1));else j.delete(p.slice(0,i));}
- return {status:r.status,body:await r.text(),location:r.headers.get('location'),disposition:r.headers.get('content-disposition'),type:r.headers.get('content-type'),cache:r.headers.get('cache-control')};
+ return {status:r.status,body:await r.text(),location:r.headers.get('location'),disposition:r.headers.get('content-disposition'),type:r.headers.get('content-type'),cache:r.headers.get('cache-control'),csp:r.headers.get('content-security-policy')};
 }
 async function upload(j,path,body,name='qa.txt',size=Buffer.byteLength(body),csrf=true){
  const headers={Origin:base,'Content-Type':'application/octet-stream','X-CB-File-Name':encodeURIComponent(name),'X-CB-File-Size':String(size)};
@@ -367,6 +367,34 @@ check('member record preserved after recovery',(await req(other,'/account/messag
 check('recovery has no retroactive point award',(await req(other,'/account/points')).body.includes('보유 포인트<strong>0 P'));
 check('recovery operation logged',(await req(admin,'/admin/audit')).body.includes('member.recover'));
 x=await req(admin,'/admin/users?q=qa_member');const uid=x.body.match(/\/admin\/users\/(\d+)"/)?.[1];check('member search',!!uid);
+// Rich-text editor is activated only on this isolated local Worker.
+const writeEditor=await req(admin,'/board/free/write');
+check('TinyMCE versioned assets on write page',writeEditor.status===200&&writeEditor.body.includes('/vendor/tinymce-8.11.1/tinymce.min.js')&&writeEditor.body.includes('/editor.js'));
+check('editor assets serve exact installed core',(await req(guest,'/vendor/tinymce-8.11.1/tinymce.min.js')).status===200);
+check('editor Korean language pack served',(await req(guest,'/vendor/tinymce-8.11.1/langs/ko-KR.js')).status===200);
+check('editor route scoped CSP',writeEditor.csp?.includes("style-src 'self' 'unsafe-inline'")&&!writeEditor.csp?.includes("script-src 'self' 'unsafe-inline'"));
+check('ordinary view CSP unchanged',!(await req(guest,'/')).csp?.includes("'unsafe-inline'"));
+check('guest write still forbidden',(await req(guest,'/board/free/write')).status===403);
+const richHtml='<h2>QA rich heading</h2><p><strong>RichTestNeedle</strong> <em>italics</em> <a href="javascript:alert(1)" onclick="alert(1)">unsafe link</a><script>QA_XSS_MARKER</script><img src=x onerror=alert(1)><a href="https://example.invalid/">safe link</a></p>';
+const richCreated=await req(admin,'/board/free/write','POST',{title:'QA rich editor',body:richHtml,body_format:'html'});
+check('rich post created',richCreated.status===303&&!!richCreated.location);
+const richUrl=richCreated.location,richId=richUrl.split('/').at(-1);
+const richView=await req(guest,richUrl);
+check('rich formatting rendered',richView.status===200&&richView.body.includes('<strong>RichTestNeedle</strong>')&&richView.body.includes('<em>italics</em>')&&richView.body.includes('<h2>QA rich heading</h2>'));
+check('server removes script and dangerous URLs',!richView.body.includes('QA_XSS_MARKER')&&!richView.body.includes('href="javascript:')&&!richView.body.includes('onerror=')&&!richView.body.includes('onclick="alert'));
+check('rich body search still works',(await req(guest,'/board/free?q=RichTestNeedle')).body.includes('QA rich editor'));
+check('rich edit form safely escaped',(await req(admin,richUrl+'/edit')).body.includes('&lt;strong&gt;RichTestNeedle&lt;/strong&gt;'));
+check('member cannot edit admin rich post',(await req(other,richUrl+'/edit')).status===403);
+check('empty rich body rejected',(await req(admin,'/board/free/write','POST',{title:'empty',body:'<p>&nbsp;</p><script>x</script>',body_format:'html'})).status===400);
+check('oversized HTML rejected',(await req(admin,'/board/free/write','POST',{title:'large',body:'x'.repeat(50001),body_format:'html'})).status===400);
+check('rich edit persisted',(await req(admin,richUrl+'/edit','POST',{title:'QA rich editor',body:'<p><u>EditedRichNeedle</u></p>',body_format:'html'})).status===303);
+check('rich edit visible',(await req(guest,richUrl)).body.includes('<u>EditedRichNeedle</u>'));
+const richCopyPage=await req(admin,'/admin/posts/'+richId+'/copy'),richCopyToken=formToken(richCopyPage);
+check('rich copy form',(await req(admin,'/admin/posts/'+richId+'/copy')).status===200&&!!richCopyToken);
+const richCopied=await req(admin,'/admin/posts/'+richId+'/copy','POST',{source_id:'2',target_id:'2',request_id:richCopyToken});
+check('rich copy preserves formatting',richCopied.status===303&&(await req(guest,'/board/free/post/'+richCopied.location.split('/').at(-1))).body.includes('<u>EditedRichNeedle</u>'));
+check('plain mode edit clears rich format',(await req(admin,richUrl+'/edit','POST',{title:'QA rich editor',body:'<b>plain text</b>',body_format:'text'})).status===303);
+check('plain mode preserves literal markup',(await req(guest,richUrl)).body.includes('&lt;b&gt;plain text&lt;/b&gt;'));
 check('member block',(await req(admin,'/admin/users/'+uid,'POST',{display_name:'QA Member',level:'3',active:'0'})).status===303);
 check('session revoked',(await req(member,'/board/qa-board/write')).status===403);
 check('blocked login',(await req(member,'/login','POST',{account:'qa_member',password})).status===403);

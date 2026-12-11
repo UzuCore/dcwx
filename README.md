@@ -2,7 +2,16 @@
 
 Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판 엔진입니다. 그누보드식 게시판 그룹, 게시판별 권한 및 관리자 기능을 지향합니다. FreeIDX의 소스를 사용하지 않습니다.
 
-## v0.6.0 개발판
+## v0.7.0 개발판 — TinyMCE 에디터
+
+- 사용자 요청에 따라 테마/스킨 확장 계획은 제외합니다. 기존 사이트 디자인과 게시판 렌더링 기능은 유지합니다. TinyMCE 자체 구동에 필요한 기본 UI 파일은 별도 정적 자산입니다.
+- TinyMCE Community 8.11.1(2026-12-03)과 한국어 언어팩을 버전 고정했습니다. 글 작성/수정 화면에서만 로드하고 기본 텍스트 폴백을 유지합니다. 굵게, 기울임, 밑줄, 취소선, 제목, 인용, 목록, 표, 링크, 전체화면, 실행취소/다시실행을 지원합니다. 본문 이미지, 임의 스타일, 외부 임베드는 허용하지 않으며 기존 첨부파일은 그대로 이용합니다.
+- 서버에서 parse5 기반 HTML 허용 목록을 적용합니다. 스크립트/이벤트/위험 URL/임의 CSS/외부 이미지/임베드 제거, HTML 50,000자 및 평문 20,000자, 노드 4,000개·깊이 48 제한. 기존 평문·검색·첨부파일·권한을 보존하고 HTML은 별도 `body_html` 컬럼에 기록합니다. 조회 시 재검증하고 복사·수정 시 서식과 평문을 일관되게 처리합니다. 에디터 화면의 style-src만 inline 스타일을 허용하며 스크립트 및 일반 페이지 CSP는 유지합니다.
+- **라이선스 및 배포 게이트:** TinyMCE 8 자체 호스팅판은 GPLv2+ 또는 유효 상용 키가 필요합니다. CloudBoard 저장소는 현재 라이선스 미지정 상태이므로 프로젝트 전체 라이선스를 임의 변경하지 않습니다. 로컬 테스트에서 GPL 모드를 사용하고, 공개 배포 전 적용 라이선스와 소스 제공 의무를 확인해야 합니다. 실제 공개 개발 사이트에서의 에디터 활성화는 보류합니다. 유료 서비스는 사용하지 않습니다.
+- `pnpm editor:prepare`는 필요한 버전 고정 에디터 파일/한국어팩/라이선스 고지를 `.wrangler/editor-assets`에만 생성합니다. 기본 `public/`에는 벤더 파일이 없으므로 일반 배포에 GPL 자산이 섞이지 않습니다. 로컬 테스트: `pnpm db:local` 후 `pnpm dev:editor` (`http://127.0.0.1:8787`). 기존 로컬 관리자 계정 이용. `pnpm dev`는 에디터 비활성 기본 모드입니다.
+- 공식 참고: https://www.tiny.cloud/docs/tinymce/latest/changelog/ · https://www.tiny.cloud/docs/tinymce/latest/license-key/ · https://www.tiny.cloud/get-tiny/self-hosted/ .
+
+### 기존 v0.6.0 기능
 
 ### 회원 탈퇴·복구 및 인증 연동
 
@@ -102,7 +111,7 @@ node scripts/pagination-e2e.mjs
 
 로컬 개발 설정 `wrangler.jsonc`와 원격 개발 사이트 설정 `wrangler.preview.jsonc`를 분리합니다. 원격 설정 및 초기 관리자 정보 `.cloudboard-local/preview/initial-admin.json`은 Git에서 제외합니다. 원격 관리자 초기화는 최초에만 `node scripts/init-admin.mjs --remote-preview`로 실행하며 기존 계정을 덮어쓰지 않습니다. 후속 배치는 현재 원격 상태를 확인하고 검증한 뒤 `pnpm exec wrangler deploy --config wrangler.preview.jsonc --keep-vars`로 배포합니다. 원격 DB 마이그레이션은 변경 내용을 먼저 검토하며 기존 DB를 보존합니다.
 
-Turnstile, 이메일 검증, 원격 성능·보안 및 실제 브라우저 QA는 정식 공개 운영 전 완료해야 합니다. KV, 테마 확장, 백업·이관은 후속 작업입니다. 자료실과 질문답변 스킨 선택은 현재 기본 목록으로 표시되는 예약 기능입니다.
+Turnstile, 이메일 검증, 원격 성능·보안 및 실제 브라우저 QA는 정식 공개 운영 전 완료해야 합니다. KV, 백업·이관은 후속 작업입니다. 기존 자료실과 질문답변 스킨 선택은 현재 기본 목록으로 표시되며 추가 스킨 개발 범위에서 제외합니다.
 
 ### R2 비용 보호
 
