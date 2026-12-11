@@ -16,12 +16,14 @@ import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH
 import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
 import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent } from './site-content';
 import { loadPageFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, type NavBoard, type Setting } from './page-data';
-import {visitEvent, recordVisit, statsDays, loadStats, type OperationStatus} from './stats';
+import {visitEvent, recordVisit, statsDays, loadStats, loadDashboardTrend, dayStart, DASHBOARD_LIMIT, type OperationStatus} from './stats';
 import {statsMarkup, backupMarkup} from './stats-views';
 import {contentPolicy,policyGuard,reportReason,reportState,reportTargetSql,targetArgs,reportContent,blockAuthor,reviewReport,reportListSql,literalTerm,moderationFailure,type ReportTarget,type ReportRow,type Policy} from './moderation';
 import {reportLinks,reportForm,reportTable,reportLabels,policyMarkup} from './moderation-views';
 import {bulkAction,selectedPosts,decodeSnapshot,previewBulk,executeBulk,bulkFailure,permissionLevel,signBulkReview,validBulkReview,type PermissionBoard} from './admin-bulk';
 import {bulkLabels,bulkCheckbox,bulkControls,bulkReview,permissionMarkup} from './admin-bulk-views';
+import {activitySeries,trendChart,storageGauge,operationMeter} from './admin-charts';
+import {uiIcon} from './ui-icons';
 
 type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
 type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
@@ -913,17 +915,21 @@ app.get('/admin/storage',async c=>{
  const [q,ops]=await Promise.all([quota(c.env.DB),all<{kind:'A'|'B';month_key:string;day_key:string;month_count:number;day_count:number}>(c,'SELECT * FROM storage_operations')]);
  if(!q)return error(c,'저장소 사용량을 확인할 수 없습니다.',500);
  const {day,month}=utcKeys();
- const rows=(['A','B'] as const).map(kind=>{const o=ops.find(x=>x.kind===kind);return [kind,e((o?.day_key===day?o.day_count:0).toLocaleString('ko-KR')+' / '+OP_LIMITS[kind].day.toLocaleString('ko-KR')),e((o?.month_key===month?o.month_count:0).toLocaleString('ko-KR')+' / '+OP_LIMITS[kind].month.toLocaleString('ko-KR'))];});
+ const rows=(['A','B'] as const).map(kind=>{const o=ops.find(x=>x.kind===kind);return [kind,operationMeter(o?.day_key===day?o.day_count:0,OP_LIMITS[kind].day),operationMeter(o?.month_key===month?o.month_count:0,OP_LIMITS[kind].month)];});
  const warning=q.used_bytes>=q.max_bytes?'저장 차단':q.used_bytes>=q.warning_bytes?'경고: 저장 한도에 근접했습니다.':'정상';
- return page(c,'저장소 및 비용 보호','<div class="metrics"><div class="metric">예약 포함 용량<strong>'+e((q.used_bytes/1e9).toFixed(3))+' GB</strong></div><div class="metric">쓰기 한도<strong>'+e((q.max_bytes/1e9).toFixed(3))+' GB</strong></div></div><p>'+e(warning)+'</p><h2>R2 요청 예약 (UTC)</h2>'+table(['종류','오늘','이번 달'],rows)+'<p class="muted">CloudBoard를 통과하는 요청의 보수적 예약량입니다. Cloudflare 계정 전체 실제 사용량 또는 과금액이 아닙니다. 실패·미완료 파일도 삭제가 확인되기 전까지 용량에 포함됩니다.</p>',200,true);
+ return page(c,'저장소 및 비용 보호','<div class="dashboard-grid">'+storageGauge(q)+'<section class="chart-panel"><h2>예약 한도</h2><p>'+e(warning)+'</p><p class="muted">쓰기 한도 '+e((q.max_bytes/1e9).toFixed(3))+' GB · 예약 포함 용량 '+e((q.used_bytes/1e9).toFixed(3))+' GB</p><p class="muted">경고 기준 '+e((q.warning_bytes/1e9).toFixed(3))+' GB</p></section></div><h2>R2 요청 예약 (UTC)</h2>'+table(['종류','오늘','이번 달'],rows)+'<p class="muted">CloudBoard를 통과하는 요청의 보수적 예약량입니다. Cloudflare 계정 전체 실제 사용량 또는 과금액이 아닙니다. 실패·미완료 파일도 삭제가 확인되기 전까지 용량에 포함됩니다.</p>',200,true);
 });
 app.get('/admin',async c=>{
  if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);
- const [counts,s,q,logs]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8')]);
- const metrics:[string,number,string][]=[['회원 기록',counts?.users??0,'/admin/users'],['게시판',counts?.boards??0,'/admin/boards'],['게시글 기록',counts?.posts??0,'/admin/posts'],['댓글 기록',counts?.comments??0,'/admin/posts']];
- const shortcuts=[['/admin/boards','게시판 설정'],['/admin/users','회원 관리'],['/admin/posts?trash=1','휴지통'],['/admin/points','포인트 내역'],['/admin/storage','파일·비용 관리'],['/admin/settings','환경설정'],['/admin/permissions','게시판 권한 비교'],['/admin/reports','신고 관리'],['/admin/moderation','스팸·금지어']];
+ const [counts,s,q,logs,trend]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8'),loadDashboardTrend(c.env.DB,now())]);
+ const metrics:[string,number,string,string,string][]=[['회원 기록',counts?.users??0,'/admin/users','users','보존 회원 기록'],['게시판',counts?.boards??0,'/admin/boards','boards','등록된 게시판'],['게시글 기록',counts?.posts??0,'/admin/posts','post','보존 게시글 기록'],['댓글 기록',counts?.comments??0,'/admin/posts','message','보존 댓글 기록']];
+ const shortcuts=[['/admin/boards','게시판 설정','boards'],['/admin/users','회원 관리','users'],['/admin/posts?trash=1','휴지통','trash'],['/admin/points','포인트 내역','points'],['/admin/storage','파일·비용 관리','storage'],['/admin/settings','환경설정','settings'],['/admin/permissions','게시판 권한 비교','matrix'],['/admin/reports','신고 관리','report'],['/admin/moderation','스팸·금지어','shield']];
  const flags=[['회원가입',s.registration==='1'],['포인트',s.points_enabled==='1'],['쪽지',s.messages_enabled==='1'],['알림',s.notifications_enabled==='1']];
- return page(c,'운영 현황','<p class="muted">CloudBoard 0.15.0 · 운영 기록 요약</p><div class="metrics admin-metrics">'+metrics.map(([n,v,path])=>'<a class="metric metric-link" href="'+e(path)+'">'+e(n)+'<strong>'+e(displayCount(v))+'</strong></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p>Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p><h2>저장소</h2><p>예약 포함 용량: '+e(q?(q.used_bytes/1e9).toFixed(3)+' / '+(q.max_bytes/1e9).toFixed(3)+' GB':'확인 불가')+'</p><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name])=>link(path,name,'card')).join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
+ const trendNote='최근 7일 · KST · 보존 생성 기록 · 오늘은 진행 중'+(trend.limited.some(Boolean)?' · 상한 도달 항목의 이전 기록 누락 가능':'');
+ const chartTable=table(['날짜','가입','게시글','댓글'],trend.rows.map(r=>[e(fmtDate(dayStart(r.day))),e(r.users),e(r.posts),e(r.comments)]));
+ return page(c,'운영 현황','<div class="dashboard-intro"><p class="muted">CloudBoard · 전체 운영 기록 요약</p>'+link('/admin/stats','상세 통계','btn secondary')+'</div><div class="metrics admin-metrics dashboard-kpis">'+metrics.map(([n,v,path,icon,detail])=>'<a class="metric metric-link" href="'+e(path)+'"><span class="metric-top">'+e(n)+'<span class="metric-icon">'+uiIcon(icon)+'</span></span><strong>'+e(displayCount(v))+'</strong><span class="metric-foot">'+e(detail)+'</span></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p>'+
+ '<div class="dashboard-grid">'+trendChart('최근 활동 추이',trend.rows,activitySeries,trendNote)+storageGauge(q)+'</div><details class="chart-data"><summary>일별 집계 데이터 보기 (종류별 최근 최대 '+DASHBOARD_LIMIT+'건)</summary>'+chartTable+'</details>'+
+ '<div class="dashboard-settings"><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p class="muted">Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p></div><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name,icon])=>'<a class="card" href="'+e(path)+'">'+uiIcon(icon)+e(name)+'</a>').join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
 });
 // Bounded content management. Disable a record to retain it without public exposure.
 const contentRoot='/admin/site-content';

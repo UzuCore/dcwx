@@ -8,7 +8,7 @@
     "editor:prepare": "node scripts/prepare-editor.mjs",
     "dev:editor": "pnpm editor:prepare && wrangler dev --local --ip 127.0.0.1 --assets .wrangler/editor-assets --var EDITOR_GPL:1",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/unit.test.ts tests/storage.test.ts tests/community.test.ts tests/operations.test.ts tests/communications.test.ts tests/identity.test.ts tests/editor.test.ts tests/images.test.ts tests/access-points.test.ts tests/search-admin.test.ts tests/site-content.test.ts tests/page-data.test.ts tests/stats.test.ts tests/backup.test.mjs tests/pages-target.test.mjs tests/moderation.test.ts tests/admin-bulk.test.ts",
+    "test": "node --experimental-strip-types --test tests/unit.test.ts tests/storage.test.ts tests/community.test.ts tests/operations.test.ts tests/communications.test.ts tests/identity.test.ts tests/editor.test.ts tests/images.test.ts tests/access-points.test.ts tests/search-admin.test.ts tests/site-content.test.ts tests/page-data.test.ts tests/stats.test.ts tests/admin-charts.test.ts tests/backup.test.mjs tests/pages-target.test.mjs tests/moderation.test.ts tests/admin-bulk.test.ts",
     "bench": "node scripts/bench-db.mjs",
     "bench:members": "node scripts/bench-members.mjs",
     "bench:communications": "node scripts/bench-communications.mjs",

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
-import {visitEvent,recordVisit,pruneVisits,loadStats,activitySql,boardActivitySql,VISIT_CAP,VISIT_RETENTION,visitBucket,dayStart,kstDay,statsDays,ACTIVITY_LIMIT} from '../src/stats.ts';
+import {visitEvent,recordVisit,pruneVisits,loadStats,loadDashboardTrend,DASHBOARD_LIMIT,activitySql,boardActivitySql,VISIT_CAP,VISIT_RETENTION,visitBucket,dayStart,kstDay,statsDays,ACTIVITY_LIMIT} from '../src/stats.ts';
 function fixture(){
  const sql=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -51,6 +51,7 @@ test('bounded daily and board activity includes only the selected KST range and 
  const data=await loadStats(db,ts,7);
  assert.equal(data.rows.length,7);assert.equal(data.rows[0].first_visits,3);assert.equal(data.rows[0].users,1);assert.equal(data.rows[0].posts,ACTIVITY_LIMIT);assert.equal(data.rows[0].comments,1);assert.equal(data.rows[1].guests,3);assert.equal(data.recent.guests,3);assert.equal(data.recent.members,1);assert.deepEqual(data.limited,[false,true,false]);assert.equal(data.boards[0].n,ACTIVITY_LIMIT);
  for(const s of ['users','posts','comments'] as const){const plan=sql.prepare('EXPLAIN QUERY PLAN '+activitySql(s)).all(ts-7*86400,ts).map(x=>x.detail).join(' ');assert.match(plan,new RegExp(s+'_created_idx'));}
+ const dashboard=await loadDashboardTrend(db,ts);assert.equal(dashboard.rows.length,7);assert.equal(dashboard.rows[0].posts,DASHBOARD_LIMIT);assert.deepEqual(dashboard.limited,[false,true,false]);
  assert.match(sql.prepare('EXPLAIN QUERY PLAN '+boardActivitySql).all(ts-7*86400,ts).map(x=>x.detail).join(' '),/posts_created_idx/);
  sql.close();
 });
