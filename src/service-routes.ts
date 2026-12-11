@@ -97,7 +97,7 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
   const v=viewer(c),id=idOf(c.req.param('id')),choice=field(c,'choice');
   if(!v||!id||!/^[0-5]$/.test(choice))return error(c,'투표 조건을 확인하세요.',403);
   if(!await rate(c,'poll:'+v.id,20,3600))return error(c,'요청이 너무 많습니다.',429);
-  try{const row=await one(c,pollVoteSql,id,v.id,Number(choice));if(!row)return error(c,'이미 참여한 설문입니다.',409);}catch(err){if(String(err).includes('poll_vote_denied'))return error(c,'설문 참여 조건을 확인하세요.',403);throw err;}
+  try{const row=await one(c,pollVoteSql,id,v.id,Number(choice));if(!row)return error(c,'이미 참여한 설문입니다.',409);}catch(err){if(String(err).includes('point_cap'))return error(c,'포인트 잔액 한도로 투표를 완료할 수 없습니다.',409);if(String(err).includes('poll_vote_denied'))return error(c,'설문 참여 조건을 확인하세요.',403);throw err;}
   return redirect(c,'/polls/'+id);
  });
  // The existing /admin/* middleware must be registered before mounting this module.
@@ -121,11 +121,11 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
  });
  app.get('/admin/polls',async c=>{
   const rows=await all<Poll>(c,'SELECT * FROM polls ORDER BY id DESC LIMIT 100');
-  return page(c,'설문 관리',table(['설문','종료일','참여','상태'],rows.map(p=>[e(p.title),fmtDate(p.closes_at),e(p.vote_count),form('/admin/polls/'+p.id,token(c),'<input type="hidden" name="enabled" value="'+(p.enabled?0:1)+'">'+button(p.enabled?'숨김':'표시'))]))+'<h2>새 설문 (초안)</h2>'+form('/admin/polls',token(c),input('제목','title','','text','required maxlength="120"')+area('선택지 (줄마다 1개, 2~6개)','options','','required maxlength="606"')+input('참여 최소 등급','min_level',1,'number','required min="1" max="9"')+input('기간 (일)','days',7,'number','required min="1" max="365"')+button('생성'))+'<p class="muted">제목·선택지·기간은 생성 후 수정하지 않습니다. 설문 최대 100개, 설문별 5,000표.</p>',200,true);
+  return page(c,'설문 관리',table(['설문','종료일','참여','상태'],rows.map(p=>[e(p.title),fmtDate(p.closes_at),e(p.vote_count),form('/admin/polls/'+p.id,token(c),'<input type="hidden" name="enabled" value="'+(p.enabled?0:1)+'">'+button(p.enabled?'숨김':'표시'))]))+'<h2>새 설문 (초안)</h2>'+form('/admin/polls',token(c),input('제목','title','','text','required maxlength="120"')+area('선택지 (줄마다 1개, 2~6개)','options','','required maxlength="606"')+input('참여 최소 등급','min_level',1,'number','required min="1" max="9"')+input('기간 (일)','days',7,'number','required min="1" max="365"')+input('참여 포인트 (0~1000)','reward_points',0,'number','required min="0" max="1000"')+button('생성'))+'<p class="muted">제목·선택지·기간·참여 포인트는 생성 후 수정하지 않습니다. 포인트 기능이 켜진 경우에만 일반 회원에게 1회 지급합니다. 설문 최대 100개, 설문별 5,000표.</p>',200,true);
  });
  app.post('/admin/polls',async c=>{
   const p=pollInput(c.get('fields'),now());if(!p)return error(c,'설문 내용을 확인하세요.');
-  try{await c.env.DB.batch([stmt(c,'INSERT INTO polls(title,options,min_level,closes_at,created_by) VALUES(?,?,?,?,?)',p.title,p.options,p.level,p.closes,viewer(c)!.id),staffAudit(c,'poll.create',p.title)]);}catch(err){if(String(err).includes('poll_invalid'))return error(c,'설문 생성 조건 또는 보관 한도를 확인하세요.',409);throw err;}
+  try{await c.env.DB.batch([stmt(c,'INSERT INTO polls(title,options,min_level,closes_at,created_by,reward_points) VALUES(?,?,?,?,?,?)',p.title,p.options,p.level,p.closes,viewer(c)!.id,p.reward),staffAudit(c,'poll.create',p.title)]);}catch(err){if(String(err).includes('poll_invalid'))return error(c,'설문 생성 조건 또는 보관 한도를 확인하세요.',409);throw err;}
   return redirect(c,'/admin/polls');
  });
  app.post('/admin/polls/:id',async c=>{
@@ -146,13 +146,13 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
   const ids=selectedBoards(c.get('fields')),p=authorPolicy(c.get('fields')),uid=viewer(c)!.id;
   if(!ids||!p||field(c,'confirm')!=='1')return error(c,'선택 게시판 및 정책을 확인하세요.');
   if(!await rate(c,'board-policy-batch:'+uid,20,3600))return error(c,'요청이 너무 많습니다.',429);
-  const raw=JSON.stringify(ids),r=await c.env.DB.batch([stmt(c,'UPDATE boards SET body_min=?,body_max=?,write_template=?,edit_comment_limit=?,delete_comment_limit=?,search_enabled=?,gallery_preview=? WHERE id IN (SELECT value FROM json_each(?)) AND (SELECT COUNT(*) FROM boards WHERE id IN (SELECT value FROM json_each(?)))=? AND '+adminGuard,p.body_min,p.body_max,p.write_template,p.edit_comment_limit,p.delete_comment_limit,p.search_enabled,p.gallery_preview,raw,raw,ids.length,uid),stmt(c,"INSERT INTO audit_log(actor_id,action,target) SELECT ?,'board.policy_batch',? WHERE changes()=?",uid,ids.join(','),ids.length)]);
+  const raw=JSON.stringify(ids),r=await c.env.DB.batch([stmt(c,'UPDATE boards SET body_min=?,body_max=?,write_template=?,edit_comment_limit=?,delete_comment_limit=?,search_enabled=?,gallery_preview=?,reply_enabled=?,extra_label_1=?,extra_label_2=? WHERE id IN (SELECT value FROM json_each(?)) AND (SELECT COUNT(*) FROM boards WHERE id IN (SELECT value FROM json_each(?)))=? AND '+adminGuard,p.body_min,p.body_max,p.write_template,p.edit_comment_limit,p.delete_comment_limit,p.search_enabled,p.gallery_preview,p.reply_enabled,p.extra_label_1,p.extra_label_2,raw,raw,ids.length,uid),stmt(c,"INSERT INTO audit_log(actor_id,action,target) SELECT ?,'board.policy_batch',? WHERE changes()=?",uid,ids.join(','),ids.length)]);
   if(r[0].meta.changes!==ids.length)return error(c,'대상 또는 권한이 변경되었습니다.',409);
   return redirect(c,'/admin/board-policy');
  });
  app.post('/admin/board-policy/:id',async c=>{
   const id=idOf(c.req.param('id')),p=authorPolicy(c.get('fields'));if(!id||!p)return error(c,'작성 정책을 확인하세요.');
-  const r=await c.env.DB.batch([stmt(c,'UPDATE boards SET body_min=?,body_max=?,write_template=?,edit_comment_limit=?,delete_comment_limit=?,search_enabled=?,gallery_preview=? WHERE id=? AND '+adminGuard,p.body_min,p.body_max,p.write_template,p.edit_comment_limit,p.delete_comment_limit,p.search_enabled,p.gallery_preview,id,viewer(c)!.id),staffAudit(c,'board.policy',String(id))]);
+  const r=await c.env.DB.batch([stmt(c,'UPDATE boards SET body_min=?,body_max=?,write_template=?,edit_comment_limit=?,delete_comment_limit=?,search_enabled=?,gallery_preview=?,reply_enabled=?,extra_label_1=?,extra_label_2=? WHERE id=? AND '+adminGuard,p.body_min,p.body_max,p.write_template,p.edit_comment_limit,p.delete_comment_limit,p.search_enabled,p.gallery_preview,p.reply_enabled,p.extra_label_1,p.extra_label_2,id,viewer(c)!.id),staffAudit(c,'board.policy',String(id))]);
   if(!r[0].meta.changes)return error(c,'게시판을 찾을 수 없습니다.',404);
   return redirect(c,'/admin/board-policy/'+id);
  });

@@ -1,19 +1,20 @@
 import {escapeHtml as e} from './security.ts';
+import {extraLabel,type ExtraLabels} from './post-extras.ts';
 import {input,area,select,button,form,link,table,fmtDate} from './views.ts';
 export type GrantKind='inquiry'|'board'|'group';
 export type Grant={user_id:number;capability:GrantKind;scope_id:number};
 export type Inquiry={id:number;owner_id:number;parent_id:number|null;title:string;question:string;answer:string;answered_by:number|null;created_at:number;answered_at:number|null};
-export type Poll={id:number;title:string;options:string;min_level:number;enabled:number;closes_at:number;vote_count:number;choice_counts:string};
-export type AuthorPolicy={body_min:number;body_max:number;write_template:string;edit_comment_limit:number;delete_comment_limit:number;search_enabled:number;gallery_preview:number};
-export const defaultAuthorPolicy:AuthorPolicy={body_min:1,body_max:20000,write_template:'',edit_comment_limit:0,delete_comment_limit:0,search_enabled:1,gallery_preview:0};
+export type Poll={id:number;title:string;options:string;min_level:number;enabled:number;closes_at:number;vote_count:number;choice_counts:string;reward_points:number};
+export type AuthorPolicy=ExtraLabels & {body_min:number;body_max:number;write_template:string;edit_comment_limit:number;delete_comment_limit:number;search_enabled:number;gallery_preview:number;reply_enabled:number};
+export const defaultAuthorPolicy:AuthorPolicy={body_min:1,body_max:20000,write_template:'',edit_comment_limit:0,delete_comment_limit:0,search_enabled:1,gallery_preview:0,reply_enabled:0,extra_label_1:'',extra_label_2:''};
 export function authorPolicy(raw:Record<string,string>):AuthorPolicy|null{
  const number=(key:string,lo:number,hi:number)=>{const s=raw[key]??'';if(!/^\d{1,5}$/.test(s))return null;const n=Number(s);return n>=lo&&n<=hi?n:null;};
- const min=number('body_min',1,20000),max=number('body_max',1,20000),edit=number('edit_comment_limit',0,1000),del=number('delete_comment_limit',0,1000),search=number('search_enabled',0,1),gallery=number('gallery_preview',0,1),template=raw.write_template??'';
- if(min===null||max===null||min>max||edit===null||del===null||search===null||gallery===null||template.length>4000)return null;
- return {body_min:min,body_max:max,write_template:template,edit_comment_limit:edit,delete_comment_limit:del,search_enabled:search,gallery_preview:gallery};
+ const min=number('body_min',1,20000),max=number('body_max',1,20000),edit=number('edit_comment_limit',0,1000),del=number('delete_comment_limit',0,1000),search=number('search_enabled',0,1),gallery=number('gallery_preview',0,1),reply=raw.reply_enabled===undefined?0:number('reply_enabled',0,1),template=raw.write_template??'',label1=extraLabel(raw.extra_label_1??''),label2=extraLabel(raw.extra_label_2??'');
+ if(min===null||max===null||min>max||edit===null||del===null||search===null||gallery===null||reply===null||label1===null||label2===null||(label1!==''&&label1===label2)||template.length>4000)return null;
+ return {body_min:min,body_max:max,write_template:template,edit_comment_limit:edit,delete_comment_limit:del,search_enabled:search,gallery_preview:gallery,reply_enabled:reply,extra_label_1:label1,extra_label_2:label2};
 }
 export function authorPolicyFields(p:AuthorPolicy){
- return '<div class="form-grid">'+input('본문 최소 글자 수','body_min',p.body_min,'number','required min="1" max="20000"')+input('본문 최대 글자 수','body_max',p.body_max,'number','required min="1" max="20000"')+input('수정 제한 댓글 수 (0=미사용)','edit_comment_limit',p.edit_comment_limit,'number','required min="0" max="1000"')+input('삭제 제한 댓글 수 (0=미사용)','delete_comment_limit',p.delete_comment_limit,'number','required min="0" max="1000"')+select('통합 검색','search_enabled',[[0,'제외'],[1,'포함']],p.search_enabled)+select('갤러리 소형 원본 미리보기','gallery_preview',[[0,'중지'],[1,'사용']],p.gallery_preview)+'</div>'+area('기본 작성 양식','write_template',p.write_template,'maxlength="4000"');
+ return '<div class="form-grid">'+input('본문 최소 글자 수','body_min',p.body_min,'number','required min="1" max="20000"')+input('본문 최대 글자 수','body_max',p.body_max,'number','required min="1" max="20000"')+input('수정 제한 댓글 수 (0=미사용)','edit_comment_limit',p.edit_comment_limit,'number','required min="0" max="1000"')+input('삭제 제한 댓글 수 (0=미사용)','delete_comment_limit',p.delete_comment_limit,'number','required min="0" max="1000"')+select('통합 검색','search_enabled',[[0,'제외'],[1,'포함']],p.search_enabled)+select('갤러리 소형 원본 미리보기','gallery_preview',[[0,'중지'],[1,'사용']],p.gallery_preview)+select('공개 글 답글 작성','reply_enabled',[[0,'중지'],[1,'사용']],p.reply_enabled)+input('여분 필드 1 이름 (비우면 미사용)','extra_label_1',p.extra_label_1,'text','maxlength="40"')+input('여분 필드 2 이름 (비우면 미사용)','extra_label_2',p.extra_label_2,'text','maxlength="40"')+'</div>'+area('기본 작성 양식','write_template',p.write_template,'maxlength="4000"')+'<p class="muted">여분 필드 이름은 새 글 작성 시 저장됩니다. 기존 글의 이름과 값은 보존됩니다. 개인정보를 요구하는 항목으로 사용하지 마세요.</p>';
 }
 export function authorPolicyForm(p:AuthorPolicy,csrf:string,id:number){return form('/admin/board-policy/'+id,csrf,authorPolicyFields(p)+button('저장'));}
 export function selectedBoards(fields:Record<string,string>){const ids:number[]=[];for(const [k,v] of Object.entries(fields)){if(!k.startsWith('board_'))continue;const raw=k.slice(6),id=Number(raw);if(v!=='1'||!/^[1-9]\d{0,15}$/.test(raw)||!Number.isSafeInteger(id)||ids.length>=20)return null;ids.push(id);}return ids.length?ids.sort((a,b)=>a-b):null;}
@@ -33,9 +34,10 @@ export function inquiryDetail(r:Inquiry){
  return '<p class="muted">'+fmtDate(r.created_at)+'</p><div class="post-body">'+e(r.question)+'</div><h2>답변</h2>'+(r.answered_at?'<div class="post-body">'+e(r.answer)+'</div><p class="muted">'+fmtDate(r.answered_at)+'</p>':'<p class="empty">답변 대기 중입니다.</p>');
 }
 export function pollInput(raw:Record<string,string>,now:number){
- const title=(raw.title??'').trim(),options=(raw.options??'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean),level=Number(raw.min_level),days=Number(raw.days);
+ const title=(raw.title??'').trim(),options=(raw.options??'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean),level=Number(raw.min_level),days=Number(raw.days),reward=raw.reward_points??'0';
+ if(!/^\d{1,4}$/.test(reward)||Number(reward)>1000)return null;
  if(!title||title.length>120||options.length<2||options.length>6||options.some(x=>x.length>100)||new Set(options).size!==options.length||!Number.isInteger(level)||level<1||level>9||!Number.isInteger(days)||days<1||days>365)return null;
- return {title,options:JSON.stringify(options),level,closes:now+days*86400};
+ return {title,options:JSON.stringify(options),level,closes:now+days*86400,reward:Number(reward)};
 }
 export function pollChoices(p:Poll):string[]{try{const a=JSON.parse(p.options);return Array.isArray(a)&&a.length>=2&&a.length<=6&&a.every(x=>typeof x==='string'&&x.length<=100)?a:[];}catch{return [];}}
 export const pollVoteSql="INSERT INTO poll_votes(poll_id,user_id,choice) VALUES(?,?,?) ON CONFLICT DO NOTHING RETURNING poll_id";
@@ -46,5 +48,5 @@ export function pollCounts(p:Poll){
 export function pollDetail(p:Poll,counts:readonly {choice:number;n:number}[],choice:number|null,csrf:string,canVote:boolean){
  const options=pollChoices(p);
  const results=table(['항목','표','비율'],options.map((s,i)=>{const n=counts.find(x=>x.choice===i)?.n??0;return [e(s),e(n),(p.vote_count?Math.round(n/p.vote_count*1000)/10:0)+'%'];}));
- return '<p class="muted">총 '+e(p.vote_count)+'표 · 종료 '+fmtDate(p.closes_at)+'</p>'+results+(choice!==null?'<p class="notice">참여 완료 · '+e(options[choice]??'')+'</p>':canVote?form('/polls/'+p.id+'/vote',csrf,select('선택','choice',options.map((s,i)=>[i,s]),0)+button('투표')):'<p class="muted">참여할 수 없거나 종료된 설문입니다.</p>');
+ return '<p class="muted">총 '+e(p.vote_count)+'표 · 종료 '+fmtDate(p.closes_at)+(p.reward_points?' · 포인트 사용 시 일반 회원 '+e(p.reward_points)+' P 지급':'')+'</p>'+results+(choice!==null?'<p class="notice">참여 완료 · '+e(options[choice]??'')+'</p>':canVote?form('/polls/'+p.id+'/vote',csrf,select('선택','choice',options.map((s,i)=>[i,s]),0)+button('투표')):'<p class="muted">참여할 수 없거나 종료된 설문입니다.</p>');
 }

@@ -30,6 +30,8 @@ import {recordView,recordDownloadSql,viewEvent,latestCommentsSql,memberPostsSql,
 import {reportQueue,reportSummary,openReasonSql} from './report-insights';
 import {REPORT_REASONS} from './moderation';
 import {issuePasswordReset,completePasswordReset} from './password-reset';
+import {replyEnabled,replyId,replyRootSql,replyChildrenSql,replyMarkup,type ReplyLink} from './post-replies';
+import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
 import {homeConfig,validHomeConfig,HOME_KEYS,loadHomeRows,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 
@@ -38,7 +40,7 @@ export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;se
 export type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
 type Group={id:number;name:string;sort_order:number};
-type Post={id:number;board_id:number;author_id:number;title:string;body:string;body_html:string|null;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;view_count:number;trashed_at:number|null;read_unlocked:number;download_unlocked:number;read_cost:number;download_cost:number};
+type Post=PostExtras & {id:number;board_id:number;author_id:number;title:string;body:string;body_html:string|null;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;view_count:number;parent_post_id:number|null;trashed_at:number|null;read_unlocked:number;download_unlocked:number;read_cost:number;download_cost:number};
 type Comment={id:number;author_id:number;body:string;created_at:number;display_name:string;profile_public:number;parent_id:number|null;edited_at:number};
 const app=new Hono<{Bindings:Bindings;Variables:Vars}>();
 const now=()=>Math.floor(Date.now()/1000);
@@ -152,10 +154,10 @@ app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\n
 app.get('/',async c=>{
  const {groups,boards,settings:s}=await pageFrame(c,true);
  const enabled=s.site_content_enabled==='1',config=homeConfig(s);
- const [promotions,rows]=await Promise.all([enabled?Promise.all([published(c.env.DB,'banner',level(c),now(),4),published(c.env.DB,'popup',level(c),now(),1)]):Promise.resolve([[],[]] as [SiteContent[],SiteContent[]]),loadHomeRows(c.env.DB,config,level(c))]);
+ const [promotions,rows]=await Promise.all([enabled?Promise.all([published(c.env.DB,'banner',level(c),now(),4),published(c.env.DB,'popup',level(c),now(),3)]):Promise.resolve([[],[]] as [SiteContent[],SiteContent[]]),loadHomeRows(c.env.DB,config,level(c))]);
  const [banners,popups]=promotions,feed=homeFeed(config,rows);
  const boardList=groups.map(g=>'<h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span></a>').join('')+'</div>').join('')||'<p>게시판이 없습니다.</p>';
- return page(c,'커뮤니티',homePromotions(banners,popups[0])+(config.home_layout==='boards-first'?boardList+feed:feed+boardList));
+ return page(c,'커뮤니티',homePromotions(banners,popups)+(config.home_layout==='boards-first'?boardList+feed:feed+boardList));
 });
 app.get('/faq',async c=>{
  if((await settings(c)).site_content_enabled!=='1')return error(c,'페이지가 없습니다.',404);
@@ -305,12 +307,18 @@ app.get('/board/:slug',async c=>{
  const search='<form method="get" action="'+e(url)+'">'+select('분류','category',[['','전체'],...categories.map(x=>[x,x] as [string,string])],cat)+input('검색','q',q,'search','maxlength="80"')+select('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+select('정렬','sort',bodyAllowed?[['latest','최신순'],['popular','추천순'],['comments','댓글순'],...(showViews?[['views','조회순'] as [string,string]]:[])]:[['latest','최신순']],order)+button('검색')+'</form>';
  return page(c,b.name,'<p class="muted">'+e(b.description)+'</p>'+(order==='latest'?'':'<p class="muted">최근 '+DISCOVERY_WINDOW+'개 게시 기록 내 정렬 · 공지 우선 · 새 활동에 따라 순위가 달라질 수 있습니다.</p>')+'<div class="toolbar">'+search+(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c)?link(url+'/write','글쓰기','btn'):'')+'</div>'+list+'<div class="pagination">'+(p>1||cursor?link(firstLink,'처음'):'')+(hasPrevious?link(qlink(p-1,'p',rows[0]),'이전'):'')+'<strong>'+p+'</strong>'+(hasNext?link(qlink(p+1,'n',rows[rows.length-1]),'다음'):'')+'</div>');
 });
-function editor(b:Board,csrf:string,p?:Post,admin=false,rich=false,images?:EditorImages){
+function editor(b:Board,csrf:string,p?:Post,admin=false,rich=false,images?:EditorImages,reply?:ReplyLink){
  const cats=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
  const action='/board/'+b.slug+(p?'/post/'+p.id+'/edit':'/write');
- return form(action,csrf,(cats.length?select('분류','category',[['','미분류'],...cats.map(x=>[x,x] as [string,string])],p?.category||''):'')+(!p?(b.secret_mode===1?select('공개 범위','secret',[[0,'전체 공개'],[1,'작성자·관리자만 보기']],0):b.secret_mode===2?'<p class="muted">이 게시판은 비밀글 전용입니다.</p>':''):(p.secret?'<p class="muted">비밀글 · 공개 범위 유지</p>':''))+input('제목','title',p?.title||'','text','required maxlength="150"')+editorField(p??(b.write_template?{body:b.write_template}:undefined),rich,images)+(admin?select('공지','pinned',[[0,'일반'],[1,'공지']],p?.pinned||0):'')+button('저장'));
+ return form(action,csrf,(reply?'<p class="notice">원글: '+e(reply.title)+' · 공개 답글</p><input type="hidden" name="reply_to" value="'+reply.id+'">':'')+(cats.length?select('분류','category',[['','미분류'],...cats.map(x=>[x,x] as [string,string])],p?.category||''):'')+(!p&&!reply?(b.secret_mode===1?select('공개 범위','secret',[[0,'전체 공개'],[1,'작성자·관리자만 보기']],0):b.secret_mode===2?'<p class="muted">이 게시판은 비밀글 전용입니다.</p>':''):(p?.secret?'<p class="muted">비밀글 · 공개 범위 유지</p>':''))+input('제목','title',p?.title||(reply?'Re: '+reply.title.slice(0,146):''),'text','required maxlength="150"')+extraForm(p??b,p)+editorField(p??(b.write_template?{body:b.write_template}:undefined),rich,images)+(admin&&!reply?select('공지','pinned',[[0,'일반'],[1,'공지']],p?.pinned||0):'')+button('저장'));
 }
-app.get('/board/:slug/write',async c=>{const b=await findBoard(c,c.req.param('slug'));if(!b||!viewer(c)||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'글쓰기 권한이 없습니다.',403);return page(c,b.name+' 글쓰기',editor(b,token(c),undefined,isAdmin(c),editorEnabled(c.env,isAdmin(c))));});
+app.get('/board/:slug/write',async c=>{
+ const b=await findBoard(c,c.req.param('slug'));if(!b||!viewer(c)||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'글쓰기 권한이 없습니다.',403);
+ const parent=replyId(c.req.query('reply_to')||'');if(parent===undefined)return error(c,'답글 대상을 확인하세요.');
+ const reply=parent?await one<ReplyLink>(c,replyRootSql,parent,b.id,level(c),level(c)):null;
+ if(parent&&!reply)return error(c,'답글을 작성할 수 없는 게시글입니다.',403);
+ return page(c,b.name+(reply?' 답글 작성':' 글쓰기'),editor(b,token(c),undefined,isAdmin(c),editorEnabled(c.env,isAdmin(c)),undefined,reply??undefined));
+});
 const postFields=(c:C,b:Board,scope?:ImageScope)=>{
  const title=cut(field(c,'title'),150),raw=field(c,'body').trim(),category=cut(field(c,'category'),50),format=field(c,'body_format');
  const rich=format==='html'?sanitizeRich(raw,scope):null;
@@ -320,10 +328,14 @@ const postFields=(c:C,b:Board,scope?:ImageScope)=>{
 app.post('/board/:slug/write',async c=>{
  const b=await findBoard(c,c.req.param('slug')),v=viewer(c);if(!b||!v||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'글쓰기 권한이 없습니다.',403);
  if(!(await rate(c,'post:'+v.id,30,3600)))return error(c,'글쓰기 요청이 너무 많습니다.',429);
+ const parent=replyId(field(c,'reply_to'));if(parent===undefined||(parent&&field(c,'secret')==='1'))return error(c,'답글 대상을 확인하세요.');
  const p=postFields(c,b);if(!p.valid||(!isAdmin(c)&&(Array.from(p.body).length<b.body_min||Array.from(p.body).length>b.body_max)))return error(c,'제목·내용·분류 및 게시판 글자 수 제한을 확인하세요.');
- const policy=await contentPolicy(c.env.DB,isAdmin(c),p.title,p.body);if(policy.blocked)return error(c,'제목 또는 본문에 금지어가 포함되어 있습니다.');
+ const fields=c.get('fields');
+ if((fields.extra_schema_1!==undefined||fields.extra_schema_2!==undefined)&&(fields.extra_schema_1!==b.extra_label_1||fields.extra_schema_2!==b.extra_label_2))return error(c,'추가 항목 설정이 변경되었습니다. 다시 작성하세요.',409);
+ const extra=extraValues(b,fields);if(!extra)return error(c,'추가 항목의 내용을 확인하세요.');
+ const policy=await contentPolicy(c.env.DB,isAdmin(c),p.title,p.body,extra.extra_value_1,extra.extra_value_2);if(policy.blocked)return error(c,'제목 또는 본문에 금지어가 포함되어 있습니다.');
  let row:{id:number}|null;
- try{row=await one<{id:number}>(c,'INSERT INTO posts(board_id,author_id,title,body,body_html,category,pinned,secret) SELECT ?,?,?,?,?,?,?,? WHERE '+policyGuard+' RETURNING id',b.id,v.id,p.title,p.body,p.bodyHtml,p.category,isAdmin(c)&&field(c,'pinned')==='1'?1:0,newSecret(b.secret_mode,field(c,'secret')),policy.revision);}catch(err){if(String(err).includes('board_body_policy'))return error(c,'게시판 글자 수 제한이 변경되었습니다.',409);const moderation=moderationFailure(err);if(moderation)return error(c,moderation,429);const msg=writeFailure(err);if(msg)return error(c,msg,409);throw err;}
+ try{row=await one<{id:number}>(c,'INSERT INTO posts(board_id,author_id,title,body,body_html,category,pinned,secret,parent_post_id,extra_label_1,extra_label_2,extra_value_1,extra_value_2) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE '+policyGuard+' RETURNING id',b.id,v.id,p.title,p.body,p.bodyHtml,p.category,!parent&&isAdmin(c)&&field(c,'pinned')==='1'?1:0,parent?0:newSecret(b.secret_mode,field(c,'secret')),parent,extra.extra_label_1,extra.extra_label_2,extra.extra_value_1,extra.extra_value_2,policy.revision);}catch(err){if(String(err).includes('post_extra_invalid'))return error(c,'추가 항목 설정이 변경되었습니다. 다시 작성하세요.',409);if(String(err).includes('post_reply_denied'))return error(c,'답글 대상 또는 게시판 정책이 변경되었습니다.',409);if(String(err).includes('board_body_policy'))return error(c,'게시판 글자 수 제한이 변경되었습니다.',409);const moderation=moderationFailure(err);if(moderation)return error(c,moderation,429);const msg=writeFailure(err);if(msg)return error(c,msg,409);throw err;}
  if(!row)return error(c,'작성 정책이 변경되었습니다. 다시 시도하세요.',409);
  return redir(c,'/board/'+b.slug+'/post/'+row!.id);
 });
@@ -333,6 +345,10 @@ app.get('/board/:slug/post/:id',async c=>{
  if(!p.read_unlocked)return page(c,p.title,purchaseForm(c,'/board/'+b.slug+'/post/'+p.id,'read',p.read_cost)+link('/board/'+b.slug,'목록','btn secondary'));
  const url='/board/'+b.slug+'/post/'+p.id;
  const showViews=(await settings(c)).post_views_enabled==='1'&&!p.secret&&b.list_level===0&&b.read_level===0&&(!b.read_cost||(await settings(c)).points_enabled!=='1');
+ const replyOn=!p.secret&&replyEnabled(b,(await settings(c)).points_enabled==='1');
+ const root=replyOn&&p.parent_post_id?await one<ReplyLink>(c,replyRootSql,p.parent_post_id,b.id,level(c),level(c)):null;
+ const children=replyOn&&!p.parent_post_id?await all<ReplyLink>(c,replyChildrenSql,b.id,p.id,level(c),level(c)):[];
+ const replies=replyOn?replyMarkup(b.slug,p,root,children,!!viewer(c)&&allow(c,b.write_level)):'';
  const after=idOf(c.req.query('comments_after')),before=after?0:idOf(c.req.query('comments_before'));
  const commentQuery='SELECT c.id,c.author_id,c.body,c.created_at,c.parent_id,c.edited_at,u.display_name,u.profile_public*u.active AS profile_public FROM comments c JOIN users u ON u.id=c.author_id WHERE c.post_id=? AND c.deleted=0'+(after?' AND c.id>?':before?' AND c.id<?':'')+' ORDER BY c.id '+(before?'DESC':'ASC')+' LIMIT 31';
  const [commentRows,files,interaction]=await Promise.all([all<Comment>(c,commentQuery,p.id,...(after||before?[after||before]:[])),attachmentList(c.env.DB,p.id),viewer(c)?one<{reaction:number|null;saved:number}>(c,'SELECT (SELECT kind FROM post_reactions WHERE post_id=? AND user_id=?) AS reaction,EXISTS(SELECT 1 FROM scraps WHERE post_id=? AND user_id=?) AS saved',p.id,viewer(c)!.id,p.id,viewer(c)!.id):Promise.resolve(null)]);
@@ -344,7 +360,7 @@ app.get('/board/:slug/post/:id',async c=>{
  const canComment=!!viewer(c)&&b.comments_enabled===1&&allow(c,b.comment_level);
  const list=comments.map(x=>'<div id="comment-'+x.id+'" class="comment'+(x.parent_id?' reply':'')+'">'+(x.parent_id?'<p class="muted">답글 · 댓글 #'+e(x.parent_id)+'</p>':'')+'<strong>'+authorLink(x)+'</strong> <span class="muted">'+fmtDate(x.created_at)+(x.edited_at?' · 수정됨':'')+'</span><div class="comment-body">'+e(x.body)+'</div><div class="inline">'+(canManage(c,x)&&allow(c,b.comment_level)?link(url+'/comment/'+x.id+'/edit','댓글 수정','btn secondary')+form(url+'/comment/'+x.id+'/delete',token(c),button('댓글 삭제')):'')+'</div>'+reportLinks(url+'/comment/'+x.id,x.author_id,viewer(c)?.id??0,isAdmin(c))+(canComment&&!x.parent_id?'<details><summary>답글 작성</summary>'+form(url+'/comment',token(c),'<input type="hidden" name="parent_id" value="'+x.id+'">'+area('답글','body','','required maxlength="3000"')+button('답글 등록'))+'</details>':'')+'</div>').join('');
  if(showViews&&c.req.method==='GET'){const event=viewEvent(p.id,now(),getCookie(c,'cb_post_view')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''));if(event){cookie(c,'cb_post_view',event,300);c.executionCtx.waitUntil(recordView(c.env.DB,p.id,b.id).catch(()=>console.warn('CloudBoard view aggregation failed')));}}
- return page(c,p.title,'<div class="muted">'+authorLink(p)+' · '+fmtDate(p.created_at)+(showViews?' · 조회 '+e(p.view_count):'')+'</div><div class="post-body'+(p.body_html?' rich-body':'')+'">'+renderBody(p,imageScope)+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+actions+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c))+interactionSection(c,b,p,url,interaction)+fileSection(c,b,p,url,files)+'<h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+(canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+button('등록')):'')+link('/board/'+b.slug,'목록','btn secondary'));
+ return page(c,p.title,'<div class="muted">'+authorLink(p)+' · '+fmtDate(p.created_at)+(showViews?' · 조회 '+e(p.view_count):'')+'</div>'+extraMarkup(p)+'<div class="post-body'+(p.body_html?' rich-body':'')+'">'+renderBody(p,imageScope)+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+actions+replies+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c))+interactionSection(c,b,p,url,interaction)+fileSection(c,b,p,url,files)+'<h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+(canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+button('등록')):'')+link('/board/'+b.slug,'목록','btn secondary'));
 });
 app.get('/board/:slug/post/:id/edit',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
@@ -359,8 +375,9 @@ app.post('/board/:slug/post/:id/edit',async c=>{
  const images=field(c,'body_format')==='html'&&field(c,'body').includes('/media/')?await postImages(c.env.DB,p.id):[];
  const x=postFields(c,b,{postId:p.id,ids:new Set(images.map(f=>f.id))});if(!x.valid)return error(c,'내용을 확인하세요.');
  if(!await rate(c,'post-edit:'+viewer(c)!.id,60,3600))return error(c,'수정 요청이 너무 많습니다.',429);
- const policy=await contentPolicy(c.env.DB,isAdmin(c),x.title,x.body);if(policy.blocked)return error(c,'제목 또는 본문에 금지어가 포함되어 있습니다.');
- const changed=await one<{id:number}>(c,"UPDATE posts SET title=?,body=?,body_html=?,category=?,pinned=?,updated_at=? WHERE id=? AND board_id=? AND deleted=0 AND EXISTS(SELECT 1 FROM boards b JOIN users u ON u.id=? WHERE b.id=posts.board_id AND u.active=1 AND (u.role='admin' OR (posts.author_id=u.id AND b.enabled=1 AND u.level>=b.list_level AND u.level>=b.read_level AND u.level>=b.write_level AND length(?) BETWEEN b.body_min AND b.body_max AND (b.edit_comment_limit=0 OR posts.comment_count<b.edit_comment_limit)))) AND "+policyGuard+" RETURNING id",x.title,x.body,x.bodyHtml,x.category,isAdmin(c)?Number(field(c,'pinned')==='1'):p.pinned,now(),p.id,b.id,viewer(c)!.id,x.body,policy.revision);
+ const extra=extraValues(p,c.get('fields'),p);if(!extra)return error(c,'추가 항목의 내용을 확인하세요.');
+ const policy=await contentPolicy(c.env.DB,isAdmin(c),x.title,x.body,extra.extra_value_1,extra.extra_value_2);if(policy.blocked)return error(c,'제목 또는 본문에 금지어가 포함되어 있습니다.');
+ const changed=await one<{id:number}>(c,"UPDATE posts SET title=?,body=?,body_html=?,category=?,extra_value_1=?,extra_value_2=?,pinned=?,updated_at=? WHERE id=? AND board_id=? AND deleted=0 AND EXISTS(SELECT 1 FROM boards b JOIN users u ON u.id=? WHERE b.id=posts.board_id AND u.active=1 AND (u.role='admin' OR (posts.author_id=u.id AND b.enabled=1 AND u.level>=b.list_level AND u.level>=b.read_level AND u.level>=b.write_level AND length(?) BETWEEN b.body_min AND b.body_max AND (b.edit_comment_limit=0 OR posts.comment_count<b.edit_comment_limit)))) AND "+policyGuard+" RETURNING id",x.title,x.body,x.bodyHtml,x.category,extra.extra_value_1,extra.extra_value_2,isAdmin(c)?Number(field(c,'pinned')==='1'):p.pinned,now(),p.id,b.id,viewer(c)!.id,x.body,policy.revision);
  if(!changed)return error(c,'게시글 권한 또는 작성 정책이 변경되었습니다.',409);
  return redir(c,'/board/'+b.slug+'/post/'+p.id);
 });
@@ -436,7 +453,7 @@ app.get('/account/reports',async c=>{
  return page(c,'내 신고 내역','<p class="muted">본인 신고의 상태만 표시합니다. 처리된 신고는 90일 뒤 정리됩니다. 신고 접수는 자동 처벌을 뜻하지 않습니다.</p>'+reportTable(visible,false)+'<div class="pagination">'+(before!==Number.MAX_SAFE_INTEGER?link('/account/reports','처음'):'')+(rows.length>50?link('/account/reports?before='+visible[49].id,'다음'):'')+'</div>'+link('/account','회원정보','btn secondary'));
 });
 type PointEntry={id:number;user_id:number;kind:string;event_key:string;delta:number;reason:string;balance_after:number;created_at:number;username?:string;actor?:string};
-const pointKind=(kind:string,event:string)=>event.startsWith('access:read:')?'열람':event.startsWith('access:download:')?'첨부 이용':({signup:'가입',post:'글쓰기',comment:'댓글',adjustment:'관리자 조정'}[kind]??kind);
+const pointKind=(kind:string,event:string)=>event.startsWith('poll:')?'설문 참여':event.startsWith('access:read:')?'열람':event.startsWith('access:download:')?'첨부 이용':({signup:'가입',post:'글쓰기',comment:'댓글',adjustment:'관리자 조정'}[kind]??kind);
 const pointTable=(rows:PointEntry[],admin=false)=>table([...(admin?['회원','처리자']:[]),'구분','사유','변동','잔액','날짜'],rows.map(x=>[...(admin?[link('/admin/points?user_id='+x.user_id,x.username||String(x.user_id)),e(x.actor||'자동')]:[]),e(pointKind(x.kind,x.event_key)),e(x.reason),e(pointMessage(x.delta)),e(x.balance_after.toLocaleString('ko-KR')+' P'),fmtDate(x.created_at)]));
 app.get('/account/points',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
@@ -1024,12 +1041,12 @@ app.get('/admin/storage',async c=>{
 });
 app.get('/admin',async c=>{
  if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);
- const [counts,s,q,logs,trend,ops]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8'),loadDashboardTrend(c.env.DB,now()),one<OperationStatus>(c,'SELECT maintenance_at,backup_verified_at,backup_bytes FROM operation_status WHERE id=1')]);
+ const [counts,s,q,logs,trend,ops,reports]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8'),loadDashboardTrend(c.env.DB,now()),one<OperationStatus>(c,'SELECT maintenance_at,backup_verified_at,backup_bytes FROM operation_status WHERE id=1'),one<{open_count:number}>(c,'SELECT open_count FROM report_quota WHERE id=1')]);
  const metrics:[string,number,string,string,string][]=[['회원 기록',counts?.users??0,'/admin/users','users','보존 회원 기록'],['게시판',counts?.boards??0,'/admin/boards','boards','등록된 게시판'],['게시글 기록',counts?.posts??0,'/admin/posts','post','보존 게시글 기록'],['댓글 기록',counts?.comments??0,'/admin/posts','message','보존 댓글 기록']];
  const shortcuts=[['/admin/boards','게시판 설정','boards'],['/admin/users','회원 관리','users'],['/admin/posts?trash=1','휴지통','trash'],['/admin/points','포인트 내역','points'],['/admin/storage','파일·비용 관리','storage'],['/admin/settings','환경설정','settings'],['/admin/permissions','게시판 권한 비교','matrix'],['/admin/reports','신고 관리','report'],['/admin/moderation','스팸·금지어','shield']];
  const flags=[['회원가입',s.registration==='1'],['포인트',s.points_enabled==='1'],['쪽지',s.messages_enabled==='1'],['알림',s.notifications_enabled==='1']];
  const health=maintenanceHealth(ops?.maintenance_at??0,now());
- const statusPanel='<section class="chart-panel"><div class="panel-heading"><h2>운영 상태</h2><span class="quota-state '+health.state+'">'+e(health.label)+'</span></div><p class="muted">예약 정리: '+(ops?.maintenance_at?fmtDate(ops.maintenance_at):'미확인')+' · 별도 D1 백업 검증: '+(ops?.backup_verified_at?fmtDate(ops.backup_verified_at):'미확인')+'</p>'+link('/admin/backup','백업 및 복구 상태','btn secondary')+'</section>';
+ const statusPanel='<section class="chart-panel"><div class="panel-heading"><h2>운영 상태</h2><span class="quota-state '+health.state+'">'+e(health.label)+'</span></div><p class="muted">예약 정리: '+(ops?.maintenance_at?fmtDate(ops.maintenance_at):'미확인')+' · 별도 D1 백업 검증: '+(ops?.backup_verified_at?fmtDate(ops.backup_verified_at):'미확인')+'</p>'+link('/admin/backup','백업 및 복구 상태','btn secondary')+' <a class="btn secondary" href="/admin/reports?state=open">미처리 신고 '+e(reports?reports.open_count:'미확인')+'</a></section>';
  const trendNote='최근 7일 · KST · 보존 생성 기록 · 오늘은 진행 중'+(trend.limited.some(Boolean)?' · 상한 도달 항목의 이전 기록 누락 가능':'');
  const chartTable=table(['날짜','가입','게시글','댓글'],trend.rows.map(r=>[e(fmtDate(dayStart(r.day))),e(r.users),e(r.posts),e(r.comments)]));
  return page(c,'운영 현황','<div class="dashboard-intro"><p class="muted">CloudBoard · 전체 운영 기록 요약</p>'+link('/admin/stats','상세 통계','btn secondary')+'</div><div class="metrics admin-metrics dashboard-kpis">'+metrics.map(([n,v,path,icon,detail])=>'<a class="metric metric-link" href="'+e(path)+'"><span class="metric-top">'+e(n)+'<span class="metric-icon">'+uiIcon(icon)+'</span></span><strong>'+e(displayCount(v))+'</strong><span class="metric-foot">'+e(detail)+'</span></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p>'+
@@ -1038,13 +1055,14 @@ app.get('/admin',async c=>{
 });
 // Bounded content management. Disable a record to retain it without public exposure.
 const contentRoot='/admin/site-content';
-function contentForm(c:C,kind:ContentKind,x?:SiteContent){
+function contentForm(c:C,kind:ContentKind,x?:SiteContent,parents:SiteContent[]=[]){
  const path=contentRoot+'/'+kind+(x?'/'+x.id:'');
  const basic=(x?'<input type="hidden" name="revision" value="'+x.revision+'"><p class="muted">ID: '+e(x.slug)+'</p>':input('고유 ID','slug','','text','required minlength="2" maxlength="40" pattern="[a-z][a-z0-9-]{1,39}"'))+input('제목','title',x?.title??'','text','required maxlength="120"');
  const body=kind==='menu'?'':kind==='page'?editorField(x??{body:''},editorEnabled(c.env,isAdmin(c))):area('내용 (일반 텍스트)','body',x?.body??'','maxlength="'+(kind==='faq'?8000:2000)+'"'+(kind==='faq'?' required':''));
  const href=['menu','banner','popup'].includes(kind)?input('연결 주소 (사이트 내부 경로)','href',x?.href??'','text','maxlength="200"'+(kind==='menu'?' required':''))+'<p class="muted">예: /faq, /content, /content/about, /board/free, /search. 외부 주소와 관리자 주소는 허용하지 않습니다.</p>':'';
  const config='<div class="form-grid">'+select('공개 여부','enabled',[[0,'숨김'],[1,'사용']],x?.enabled??0)+select('최소 열람 등급','min_level',levels,x?.min_level??0)+input('정렬 순서','sort_order',x?.sort_order??0,'number','min="0" max="9999" required')+input('시작 (한국 시간, 비우면 즉시)','starts_at',localDate(x?.starts_at??0),'datetime-local')+input('종료 (한국 시간, 비우면 제한 없음)','ends_at',localDate(x?.ends_at??0),'datetime-local')+'</div>';
- return form(path,token(c),basic+body+href+config+button('저장'));
+ const parent=kind==='menu'?select('상위 메뉴 (최대 2단계)','parent_id',[[0,'최상위'],...parents.filter(p=>p.id!==x?.id&&!p.parent_id).map(p=>[p.id,p.title+' (#'+p.id+')'] as [number,string])],x?.parent_id??0):'';
+ return form(path,token(c),basic+body+href+parent+config+button('저장'));
 }
 app.get('/admin/site-content',async c=>{
  const s=await settings(c),rows=await all<{kind:ContentKind;n:number}>(c,'SELECT kind,COUNT(*) AS n FROM site_content GROUP BY kind'),counts=new Map(rows.map(x=>[x.kind,x.n]));
@@ -1057,13 +1075,14 @@ app.post('/admin/site-content/switch',async c=>{
 });
 app.get('/admin/site-content/:kind',async c=>{
  const kind=c.req.param('kind');if(!contentKind(kind))return error(c,'관리 항목이 없습니다.',404);
- const rows=await all<SiteContent>(c,'SELECT id,slug,title,enabled,min_level,sort_order,starts_at,ends_at FROM site_content WHERE kind=? ORDER BY sort_order,id LIMIT 100',kind);
- return page(c,kindLabels[kind]+' 관리',link(contentRoot,'콘텐츠 관리','btn secondary')+'<p class="muted">최대 100개까지 등록합니다. 숨김 설정으로 기존 기록을 보존할 수 있습니다. 홈에는 배너 최대 4개, 팝업 1개만 표시됩니다.</p>'+table(['ID','제목','상태','등급','순서','관리'],rows.map(x=>[e(x.slug),e(x.title),x.enabled?'사용':'숨김',String(x.min_level),String(x.sort_order),link(contentRoot+'/'+kind+'/'+x.id,'수정')]))+'<h2>새 항목 등록</h2>'+contentForm(c,kind),200,true);
+ const rows=await all<SiteContent>(c,'SELECT id,slug,title,enabled,min_level,sort_order,starts_at,ends_at,parent_id FROM site_content WHERE kind=? ORDER BY sort_order,id LIMIT 100',kind);
+ return page(c,kindLabels[kind]+' 관리',link(contentRoot,'콘텐츠 관리','btn secondary')+'<p class="muted">최대 100개까지 등록합니다. 숨김 설정으로 기존 기록을 보존할 수 있습니다. 홈에는 배너 최대 4개, 팝업 최대 3개를 한 번에 하나씩 표시합니다. 메뉴는 상위 메뉴가 공개되어야 하위 메뉴도 표시됩니다.</p>'+table(['ID','제목','상태','등급','순서','관리'],rows.map(x=>[e(x.slug),e(x.title)+(x.parent_id?' <span class="muted">하위 · #'+e(x.parent_id)+'</span>':''),x.enabled?'사용':'숨김',String(x.min_level),String(x.sort_order),link(contentRoot+'/'+kind+'/'+x.id,'수정')]))+'<h2>새 항목 등록</h2>'+contentForm(c,kind,undefined,kind==='menu'?rows:[]),200,true);
 });
 app.get('/admin/site-content/:kind/:id',async c=>{
  const kind=c.req.param('kind');if(!contentKind(kind))return error(c,'관리 항목이 없습니다.',404);
  const x=await one<SiteContent>(c,'SELECT * FROM site_content WHERE id=? AND kind=?',idOf(c.req.param('id')),kind);
- return x?page(c,kindLabels[kind]+' 수정',link(contentRoot+'/'+kind,'목록','btn secondary')+contentForm(c,kind,x),200,true):error(c,'관리 항목이 없습니다.',404);
+ const parents=x&&kind==='menu'?await all<SiteContent>(c,"SELECT id,title,parent_id FROM site_content WHERE kind='menu' AND parent_id IS NULL ORDER BY sort_order,id LIMIT 100"):[];
+ return x?page(c,kindLabels[kind]+' 수정',link(contentRoot+'/'+kind,'목록','btn secondary')+contentForm(c,kind,x,parents),200,true):error(c,'관리 항목이 없습니다.',404);
 });
 async function saveContent(c:C,existing?:SiteContent){
  const kind=c.req.param('kind')||'';if(!contentKind(kind))return error(c,'관리 항목이 없습니다.',404);
@@ -1072,17 +1091,17 @@ async function saveContent(c:C,existing?:SiteContent){
  const value=contentInput(rich?{...raw,body:rich.text}:raw,kind,existing?.slug);
  if(!value)return error(c,'제목·내용·주소·등급·공개 기간을 확인하세요.');
  if(!await rate(c,'site-content:'+viewer(c)!.id,120,3600))return error(c,'요청이 너무 많습니다.',429);
- const params=[value.title,value.body,rich?.html??null,value.href,value.enabled,value.min_level,value.sort_order,value.starts_at,value.ends_at,viewer(c)!.id];
+ const params=[value.title,value.body,rich?.html??null,value.href,value.enabled,value.min_level,value.sort_order,value.starts_at,value.ends_at,value.parent_id,viewer(c)!.id];
  try{
   if(existing){
    const revision=idOf(field(c,'revision'));
-   const r=await one<{id:number}>(c,'UPDATE site_content SET title=?,body=?,body_html=?,href=?,enabled=?,min_level=?,sort_order=?,starts_at=?,ends_at=?,updated_by=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND kind=? AND revision=? RETURNING id',...params,existing.id,kind,revision);
+   const r=await one<{id:number}>(c,'UPDATE site_content SET title=?,body=?,body_html=?,href=?,enabled=?,min_level=?,sort_order=?,starts_at=?,ends_at=?,parent_id=?,updated_by=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND kind=? AND revision=? RETURNING id',...params,existing.id,kind,revision);
    if(!r)return error(c,'다른 변경이 먼저 저장되었습니다. 화면을 다시 열어주세요.',409);
   }else{
-   const r=await one<{id:number}>(c,'INSERT INTO site_content(kind,slug,title,body,body_html,href,enabled,min_level,sort_order,starts_at,ends_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind,slug) DO NOTHING RETURNING id',kind,value.slug,...params);
+   const r=await one<{id:number}>(c,'INSERT INTO site_content(kind,slug,title,body,body_html,href,enabled,min_level,sort_order,starts_at,ends_at,parent_id,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind,slug) DO NOTHING RETURNING id',kind,value.slug,...params);
    if(!r)return error(c,'이미 등록된 ID입니다.',409);
   }
- }catch(err){if(String(err).includes('site_content_limit'))return error(c,'등록 한도에 도달했습니다.',409);throw err;}
+ }catch(err){if(String(err).includes('menu_parent_invalid'))return error(c,'상위 메뉴는 최상위 메뉴여야 하며 순환 및 3단계 메뉴는 허용되지 않습니다.',409);if(String(err).includes('site_content_limit'))return error(c,'등록 한도에 도달했습니다.',409);throw err;}
  return redir(c,contentRoot+'/'+kind);
 }
 app.post('/admin/site-content/:kind',c=>saveContent(c));

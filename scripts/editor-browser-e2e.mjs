@@ -114,12 +114,23 @@ try{
  await waitFor("document.readyState==='complete'&&document.querySelector('dialog.site-popup')?.open");
  const popup=await evalJS("(()=>{const d=document.querySelector('dialog.site-popup'),r=d.getBoundingClientRect();return {visible:d.open,left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:innerWidth,height:innerHeight}})()");
  assert.ok(popup.visible&&popup.left>=0&&popup.right<=popup.width+1&&popup.top>=0&&popup.bottom<=popup.height+1);
- await evalJS("document.querySelector('dialog.site-popup form button').click()");
- await waitFor("!document.querySelector('dialog.site-popup').open");
+ const popupCount=await evalJS("document.querySelectorAll('dialog.site-popup').length");
+ assert.ok(popupCount>=1&&popupCount<=3);
+ for(let i=0;i<popupCount;i++){
+  await waitFor("document.querySelectorAll('dialog.site-popup[open]').length===1");
+  assert.ok(await evalJS("(()=>{const r=document.querySelector('dialog.site-popup[open]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1})()"));
+  await evalJS("document.querySelector('dialog.site-popup[open] form button').click()");
+ }
+ await waitFor("!document.querySelector('dialog.site-popup[open]')");
  await call('Page.reload');
  await waitFor("document.readyState==='complete'&&document.querySelector('dialog.site-popup')!==null");
- assert.equal(await evalJS("document.querySelector('dialog.site-popup').open"),false);
- console.log('PASS mobile popup bounds and session dismissal');
+ assert.equal(await evalJS("document.querySelectorAll('dialog.site-popup[open]').length"),0);
+ if(await evalJS("!!document.querySelector('.menu-branch')")){
+  await evalJS("document.querySelector('.menu-branch summary').click()");
+  assert.ok(await evalJS("(()=>{const d=document.querySelector('.menu-branch'),r=d.querySelector('.menu-children').getBoundingClientRect();return d.open&&r.width>0&&r.left>=0&&r.right<=innerWidth+1&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()"));
+  console.log('PASS mobile nested menu bounds');
+ }
+ console.log('PASS mobile sequential popup bounds and session dismissal '+popupCount);
  }
  await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
  await call('Page.navigate',{url:base+'/board/free/write'});
