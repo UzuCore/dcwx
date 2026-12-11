@@ -1,0 +1,54 @@
+// Isolated local integration: authorization, opt-in, timestamp cookie dedup and the admin views.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
+const base='http://127.0.0.1:8794',admin=new Map(),guest=new Map(),member=new Map();
+let count=0;
+function check(name,ok){assert.ok(ok,name);count++;console.log('PASS '+name);}
+async function req(j,path,fields,opts={}){
+ const headers={Origin:opts.origin||base,...opts.headers};if(j.size)headers.Cookie=[...j].map(([k,v])=>k+'='+v).join('; ');
+ let body;if(fields){headers['Content-Type']='application/x-www-form-urlencoded';body=new URLSearchParams({...fields,csrf:opts.noCsrf?'':j.get('cb_csrf')||''});}
+ const r=await fetch(base+path,{method:body?'POST':'GET',headers,body,redirect:'manual'});
+ for(const cookie of r.headers.getSetCookie()){const pair=cookie.split(';')[0],i=pair.indexOf('=');if(pair.slice(i+1))j.set(pair.slice(0,i),pair.slice(i+1));else j.delete(pair.slice(0,i));}
+ return {status:r.status,body:await r.text(),cache:r.headers.get('cache-control')};
+}
+async function login(j,account,password){await req(j,'/login');return req(j,'/login',{account,password});}
+const creds=JSON.parse(readFileSync('.wrangler/e2e/private/initial-admin.json','utf8'));
+check('stats QA administrator login',(await login(admin,creds.username,creds.password)).status===303);
+check('stats QA member login',(await login(member,'qa_access_reader','QA-access-test-1234')).status===303);
+for(const path of ['/admin/stats','/admin/backup']){
+ check('guest denied '+path,(await req(guest,path)).status===403);
+ check('member denied '+path,(await req(member,path)).status===403);
+}
+check('disabled visits have no additional cookie',(await req(guest,'/')).status===200&&!guest.has('cb_visit_bucket'));
+check('stats toggle invalid value',(await req(admin,'/admin/stats',{enabled:'bad'})).status===400);
+check('stats toggle CSRF',(await req(admin,'/admin/stats',{enabled:'1'},{noCsrf:true})).status===403);
+check('stats toggle cross-origin',(await req(admin,'/admin/stats',{enabled:'1'},{origin:'https://example.invalid'})).status===403);
+check('member toggle forbidden',(await req(member,'/admin/stats',{enabled:'1'})).status===403);
+const initial=await req(admin,'/admin/stats');
+check('stats admin view no-store',initial.status===200&&initial.cache?.includes('no-store')&&initial.body.includes('집계 중지'));
+check('enable visits',(await req(admin,'/admin/stats',{enabled:'1'})).status===303);
+try{
+ const pref=new Map();
+ check('prefetch not counted',(await req(pref,'/',undefined,{headers:{'Sec-Purpose':'prefetch'}})).status===200&&!pref.has('cb_visit_bucket'));
+ check('health not counted',(await req(pref,'/health')).status===200&&!pref.has('cb_visit_bucket'));
+ check('guest visit cookie',(await req(guest,'/')).status===200&&/^\d+$/.test(guest.get('cb_visit_bucket')||''));
+ const bucket=guest.get('cb_visit_bucket');
+ check('dedup within bucket',(await req(guest,'/board/free')).status===200&&guest.get('cb_visit_bucket')===bucket);
+ check('member visit cookie',(await req(member,'/')).status===200&&/^\d+$/.test(member.get('cb_visit_bucket')||''));
+ let data='';
+ for(let i=0;i<12;i++){
+  data=(await req(admin,'/admin/stats?days=30')).body;
+  if(data.includes('오늘 첫 방문 브라우저(근사)<strong>2</strong>'))break;
+  await delay(150);
+ }
+ check('observed two first visits',data.includes('오늘 첫 방문 브라우저(근사)<strong>2</strong>'));
+ check('observed member and guest activity',data.includes('최근 비회원 / 회원 활동<strong>1 / 1</strong>'));
+ check('30 day and board activity view',data.includes('게시판별 생성 기록')&&data.includes('가입'));
+ check('toggle audited',(await req(admin,'/admin/audit?action=stats.toggle')).body.includes('stats.toggle'));
+}finally{check('disable visits',(await req(admin,'/admin/stats',{enabled:'0'})).status===303);}
+const stopped=new Map();check('disabled again does not collect',(await req(stopped,'/')).status===200&&!stopped.has('cb_visit_bucket'));
+const backup=await req(admin,'/admin/backup');
+check('backup view has maintenance and recovery status',backup.status===200&&backup.cache?.includes('no-store')&&backup.body.includes('D1 자동 시점 복구')&&backup.body.includes('자동 정리 마지막 성공')&&backup.body.includes('pnpm backup:verify'));
+check('web restore endpoint absent',(await req(admin,'/admin/backup/restore',{enabled:'1'})).status===404);
+console.log('Stats E2E '+count+' passed');

@@ -15,6 +15,8 @@ import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH
 import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
 import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent } from './site-content';
 import { loadPageFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, type NavBoard, type Setting } from './page-data';
+import {visitEvent, recordVisit, statsDays, loadStats, type OperationStatus} from './stats';
+import {statsMarkup, backupMarkup} from './stats-views';
 
 type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string};
 type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
@@ -57,6 +59,10 @@ async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|
  const {settings:s,boards}=await pageFrame(c);
  c.header('Cache-Control','private, no-store');
  const menus=s.site_content_enabled==='1'?await publishedMenu(c.env.DB,level(c),now()):[];
+ if(!admin&&s.visit_stats_enabled==='1'){
+  const event=visitEvent(c.req.method,c.req.path,status,now(),getCookie(c,'cb_visit_bucket')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''),!!viewer(c));
+  if(event){cookie(c,'cb_visit_bucket',String(event.bucket),172800);c.executionCtx.waitUntil(recordVisit(c.env.DB,event).catch(()=>console.warn('CloudBoard visit aggregation failed')));}
+ }
  return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1',menus),status);
 }
 const error=(c:C,msg:string,status:400|403|404|409|429|500=400)=>page(c,'안내','<p class="error">'+e(msg)+'</p>'+link('/','홈으로','btn secondary'),status);
@@ -117,7 +123,7 @@ app.use('*',async(c,next)=>{
  }
  await next();
 });
-app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.12.0'}));
+app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.13.0'}));
 app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\nDisallow: /\n':'User-agent: *\nDisallow: /admin\nDisallow: /account\n'));
 app.get('/',async c=>{
  const {groups,boards,settings:s}=await pageFrame(c,true);
@@ -760,6 +766,21 @@ app.post('/admin/posts/:id/move',async c=>{
   if(!r)return error(c,'게시글 상태가 변경되었습니다.',409);
  }catch(err){const msg=writeFailure(err);if(msg)return error(c,msg,409);throw err;}
  await audit(c,'post.move',id+':'+source+'->'+target);return redir(c,'/admin/posts/'+id);
+});
+app.get('/admin/stats',async c=>{
+ const ts=now(),days=statsDays(c.req.query('days'));
+ const s=await settings(c),data=await loadStats(c.env.DB,ts,days);
+ return page(c,'방문 및 활동 통계',statsMarkup(data,s.visit_stats_enabled==='1',token(c),days),200,true);
+});
+app.post('/admin/stats',async c=>{
+ const enabled=field(c,'enabled');if(enabled!=='0'&&enabled!=='1')return error(c,'통계 사용 여부를 확인하세요.');
+ await c.env.DB.batch([stmt(c,"UPDATE settings SET value=? WHERE key='visit_stats_enabled'",enabled),stmt(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,'stats.toggle',enabled)]);
+ return redir(c,'/admin/stats');
+});
+app.get('/admin/backup',async c=>{
+ const s=await one<OperationStatus>(c,'SELECT maintenance_at,backup_verified_at,backup_bytes FROM operation_status WHERE id=1');
+ if(!s)return error(c,'운영 상태를 확인할 수 없습니다.',500);
+ return page(c,'백업 및 복구 관리',backupMarkup(s,now()),200,true);
 });
 app.get('/admin/storage',async c=>{
  const [q,ops]=await Promise.all([quota(c.env.DB),all<{kind:'A'|'B';month_key:string;day_key:string;month_count:number;day_count:number}>(c,'SELECT * FROM storage_operations')]);

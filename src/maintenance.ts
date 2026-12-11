@@ -1,6 +1,7 @@
 import { maintainStorage } from './storage';
 import { maintainCommunications } from './communications';
 import { maintainIdentity } from './identity';
+import {pruneVisits} from './stats';
 export async function maintain(db:D1Database,bucket:R2Bucket|undefined,ts:number){
  // Expiry indexes + bounded batches prevent one cron invocation from scanning/deleting the entire database.
  const sessions=await db.prepare('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at<=? ORDER BY expires_at LIMIT 200)').bind(ts).run();
@@ -8,5 +9,7 @@ export async function maintain(db:D1Database,bucket:R2Bucket|undefined,ts:number
  const communications=await maintainCommunications(db,ts);
  const identity=await maintainIdentity(db,ts);
  const attachments=bucket?await maintainStorage(db,bucket,ts):0;
- return {sessions:sessions.meta.changes,limits:limits.meta.changes,attachments,...communications,...identity};
+ const visits=await pruneVisits(db,ts);
+ await db.prepare('UPDATE operation_status SET maintenance_at=? WHERE id=1 AND maintenance_at<?').bind(ts,ts).run();
+ return {sessions:sessions.meta.changes,limits:limits.meta.changes,attachments,visits:visits.meta.changes,...communications,...identity};
 }

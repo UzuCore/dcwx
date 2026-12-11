@@ -1,0 +1,30 @@
+// Validate only trusted Wrangler exports, in a new in-memory SQLite database.
+import {DatabaseSync,constants} from 'node:sqlite';
+import {readFileSync,statSync} from 'node:fs';
+export const MAX_DUMP_BYTES=64*1024*1024;
+export function verifyDump(file){
+ const bytes=statSync(file).size;
+ if(bytes<=0||bytes>MAX_DUMP_BYTES)throw Error('SQL backup is empty or exceeds the 64 MiB verifier limit');
+ const db=new DatabaseSync(':memory:',{enableForeignKeyConstraints:false,allowExtension:false});
+ try{
+  db.setAuthorizer((action,a,b)=>{
+   if(action===constants.SQLITE_ATTACH||action===constants.SQLITE_DETACH||action===constants.SQLITE_FUNCTION&&String(b).toLowerCase()==='load_extension'||action===constants.SQLITE_PRAGMA&&String(a).toLowerCase()==='writable_schema')return constants.SQLITE_DENY;
+   return constants.SQLITE_OK;
+  });
+  try{db.exec(readFileSync(file,'utf8'));}catch{throw Error('SQL dump could not be restored in isolated SQLite');}
+  const integrity=db.prepare('PRAGMA quick_check').all();
+  if(integrity.length!==1||Object.values(integrity[0])[0]!=='ok')throw Error('SQLite integrity validation failed');
+  if(db.prepare('PRAGMA foreign_key_check').get())throw Error('Foreign key validation failed');
+  const counts={};
+  for(const table of ['users','boards','posts','comments','attachments','settings','visit_buckets','operation_status']){
+   try{counts[table]=Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n);}catch{throw Error('Required backup table unavailable: '+table);}
+  }
+  if(counts.operation_status!==1)throw Error('Operational status row missing');
+  if(db.prepare('SELECT 1 FROM posts p WHERE p.comment_count<>(SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id AND c.deleted=0) LIMIT 1').get())throw Error('Materialized comment count mismatch');
+  const q=db.prepare('SELECT used_bytes,(SELECT COALESCE(SUM(bytes),0) FROM attachments) AS expected FROM storage_quota WHERE id=1').get();
+  if(!q||q.used_bytes!==q.expected)throw Error('Attachment reservation mismatch');
+  const ledger=db.prepare('SELECT 1 FROM users u WHERE u.point_balance<>COALESCE((SELECT SUM(delta) FROM point_ledger l WHERE l.user_id=u.id),0) LIMIT 1').get();
+  if(ledger)throw Error('Point ledger balance mismatch');
+  return {bytes,counts};
+ }finally{db.close();}
+}
