@@ -1,0 +1,16 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {escapeHtml,randomToken,digest,hashPassword,verifyPassword,validPassword,validUsername,validSlug,validEmail,canAccess,sameOrigin,escapeLike,intRange,equal} from '../src/security.ts';
+test('escape HTML',()=>assert.equal(escapeHtml('<script>"&'), '&lt;script&gt;&quot;&amp;'));
+test('random tokens',()=>{assert.match(randomToken(),/^[a-f0-9]{64}$/);assert.notEqual(randomToken(),randomToken());});
+test('digest',async()=>assert.equal(await digest('abc'),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'));
+test('password verification',async()=>{const h=await hashPassword('example password 123');assert.ok(await verifyPassword('example password 123',h));assert.ok(!await verifyPassword('wrong',h));assert.ok(!await verifyPassword('x','invalid'));});
+test('password salt',async()=>assert.notEqual(await hashPassword('same password'),await hashPassword('same password')));
+test('password bounds',()=>{assert.ok(!validPassword('a'.repeat(11)));assert.ok(validPassword('a'.repeat(12)));assert.ok(!validPassword('a'.repeat(129)));});
+test('identifiers',()=>{assert.ok(validUsername('user_1'));assert.ok(!validUsername('a b'));assert.ok(validSlug('free-board'));assert.ok(!validSlug('../admin'));});
+test('email',()=>{assert.ok(validEmail('user@example.com'));assert.ok(!validEmail('a b@x.com'));});
+test('permissions',()=>{assert.ok(canAccess(0,0));assert.ok(!canAccess(2,3));assert.ok(!canAccess(10,0,false));});
+test('origin',()=>{assert.ok(sameOrigin('https://site.test','https://site.test/admin'));assert.ok(!sameOrigin('https://site.test.evil.test','https://site.test'));assert.ok(!sameOrigin(undefined,'https://site.test'));});
+test('literal SQL like',()=>assert.equal(escapeLike('a%b_c\\d'),'a\\%b\\_c\\\\d'));
+test('numeric bounds',()=>{assert.equal(intRange('21',10,50,20),21);assert.equal(intRange('1.5',1,50,20),20);assert.equal(intRange('999',1,50,20),20);});
+test('comparison',()=>{assert.ok(equal('a','a'));assert.ok(!equal('a','b'));assert.ok(!equal('a','aa'));});

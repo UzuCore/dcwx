@@ -1,0 +1,35 @@
+name: CloudBoard CI
+on:
+  push:
+    branches: ['setup/cloudboard', 'main']
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm db:local
+      - run: pnpm build
+      - name: Integration tests with isolated local D1
+        run: |
+          pnpm exec wrangler d1 migrations apply cloudboard-db --local --persist-to .wrangler/e2e
+          node scripts/init-admin.mjs --persist-to=.wrangler/e2e
+          pnpm exec wrangler dev --local --ip 127.0.0.1 --port 8794 --persist-to .wrangler/e2e > /tmp/cloudboard-worker.log 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8794/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8794/health >/dev/null
+          pnpm test:e2e
