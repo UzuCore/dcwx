@@ -2,6 +2,13 @@
 
 Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판 엔진입니다. 그누보드식 게시판 그룹, 게시판별 권한 및 관리자 기능을 지향합니다. FreeIDX의 소스를 사용하지 않습니다.
 
+## Pages 메인 사이트 운영 (v0.12.0)
+
+- 메인 접속 주소: https://dcwx-a15.pages.dev (Cloudflare가 배정한 주소). Cloudflare Pages Advanced Mode에서 `src/pages.ts`가 기존 Hono 엔진의 HTTP 요청을 직접 처리합니다. 별도 HTTP Worker 프록시를 호출하지 않습니다. D1·R2는 기존 자원을 연결하며 스키마·계정·파일의 이전이나 복제는 필요하지 않습니다.
+- `pnpm dev:pages`로 로컬 Pages 에디터 개발 서버(http://127.0.0.1:8787)를 실행합니다. `pnpm db:local` 선행. `pnpm build:pages`는 라이선스 제한이 있는 에디터 자산을 제외한 로컬 빌드입니다. `pnpm deploy:pages`는 실제 개발 사이트 직접 업로드이므로 권한과 기존 `wrangler.preview.jsonc`의 바인딩을 확인한 경우에만 실행합니다. CI는 배포하지 않고 격리 로컬 DB의 Pages HTTP 및 예약 작업을 검증합니다.
+- 생성된 빌드만 별도 Pages 설정 디렉터리로 복사해 배포합니다. `.wrangler/pages-*`에는 D1/R2 설정과 생성된 번들만 보존하고 비밀값은 포함하지 않습니다. `_routes.json`으로 정적 CSS/JS를 엣지에서 직접 제공하고 엔진 요청을 Functions에서 실행합니다. 소스·설정 파일은 배포하지 않습니다. 미리보기 호스트의 동적 요청은 정식 Pages 주소 외 차단하며, 검색 엔진 노출 및 가입 기본 중지를 유지합니다. 도메인 변경으로 기존 로그인 쿠키는 재사용되지 않아 새 주소에서 로그인해야 합니다.
+- 기존 Worker는 `src/cron.ts`의 30분 간격 자동 정리 전용으로 유지합니다. `node scripts/prepare-cron.mjs --live`로 생성한 `wrangler.cron.preview.jsonc`를 명시적으로 지정하여 배포하며, `workers_dev:false`, `preview_urls:false`로 HTTP 접속을 차단합니다. 기존 전체 Worker 설정과 소스는 향후 복귀를 위해 보존합니다. TinyMCE의 공개 배포 제한, 이메일/Turnstile 실제 연결 미완료, 운영 보안 검증 조건은 기존과 같습니다.
+
 ## v0.12.0 개발판 — 응답 속도 및 리전 최적화
 
 - 홍콩(APAC) D1 원본 DB를 보존하고 Worker에 명시적 Placement Hint `aws:ap-east-1`을 적용합니다. 기존 Smart Placement 및 서울 `aws:ap-northeast-2`와 실제 배포 비교 후 홍콩을 선택했습니다. 동일 PC의 각 5회 독립 curl 요청 중앙값에서 자유게시판 응답은 810.5ms(기존 LAX 실행), 707.5ms(서울), 644.3ms(홍콩)였습니다. 최초 접속 엣지는 여전히 LAX이며 Placement Hint는 접속 경로가 아닌 실행 위치를 유도합니다. 측정은 비회원 HTTP 응답 기준으로 다른 네트워크/시간/인증 상태의 속도를 보장하지 않습니다.

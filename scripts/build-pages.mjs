@@ -1,0 +1,36 @@
+// Build the same Hono engine for Cloudflare Pages without deploying or copying secrets.
+import {copyFileSync,cpSync,existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {resolve,join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+const live=process.argv.includes('--live'),editor=process.argv.includes('--editor');
+if(live&&editor)throw Error('The unlicensed public deployment must not include editor vendor assets');
+const input=JSON.parse(readFileSync(live?'wrangler.preview.jsonc':'wrangler.jsonc','utf8'));
+if(input.name!=='dcwx'||input.d1_databases?.length!==1||input.d1_databases[0].database_name!=='cloudboard-db'||input.d1_databases[0].binding!=='DB'||input.r2_buckets?.length!==1||input.r2_buckets[0].bucket_name!=='cloudboard-files'||input.r2_buckets[0].binding!=='FILES')throw Error('Unexpected source bindings');
+if(live&&(!/^[a-f0-9-]{36}$/i.test(input.d1_databases[0].database_id)||input.d1_databases[0].database_id==='00000000-0000-0000-0000-000000000000'||input.vars?.DEVELOPMENT_PREVIEW!=='1'))throw Error('Expected existing development-site bindings');
+const root=resolve('.wrangler',live?'pages-live':editor?'pages-editor':'pages-local'),out=join(root,'dist'),bundle=join(root,'bundle');
+const marker=join(root,'.cloudboard-pages-build');
+if(existsSync(root)&&!existsSync(marker))throw Error('Build directory is not owned by this script: '+root);
+mkdirSync(root,{recursive:true});writeFileSync(marker,'CloudBoard generated build\n');
+for(const dir of [out,bundle])if(existsSync(dir))rmSync(dir,{recursive:true});
+mkdirSync(out);mkdirSync(bundle);
+const config={name:'dcwx',compatibility_date:input.compatibility_date,pages_build_output_dir:'./dist',d1_databases:input.d1_databases.map(({binding,database_name,database_id})=>({binding,database_name,database_id})),r2_buckets:input.r2_buckets.map(({binding,bucket_name})=>({binding,bucket_name})),vars:{DEVELOPMENT_PREVIEW:'1',...(editor?{EDITOR_GPL:'1'}:{}),...(live?{PAGES_CANONICAL_HOST:'dcwx-a15.pages.dev'}:{})}};
+writeFileSync(join(root,'wrangler.jsonc'),JSON.stringify(config,null,2)+'\n');
+const bundler=resolve('node_modules/wrangler/bin/wrangler.js');
+const r=spawnSync(process.execPath,[bundler,'deploy','src/pages.ts','--config','wrangler.jsonc','--dry-run','--outdir',bundle],{stdio:'inherit'});
+if(r.status!==0)throw Error('Worker bundle failed');
+const bundles=readdirSync(bundle).filter(f=>f.endsWith('.js'));
+if(bundles.length!==1)throw Error('Unexpected bundled modules: '+bundles.join(','));
+copyFileSync(join(bundle,bundles[0]),join(out,'_worker.js'));
+const assets=['style.css','upload.js','editor.js','site-popup.js'];
+for(const file of assets)copyFileSync(join('public',file),join(out,file));
+if(editor){
+ const source=resolve('.wrangler/editor-assets/vendor');
+ if(!existsSync(source))throw Error('Run pnpm editor:prepare first');
+ cpSync(source,join(out,'vendor'),{recursive:true});
+}
+const exclude=assets.map(file=>'/'+file);
+if(editor)exclude.push('/vendor/*');
+writeFileSync(join(out,'_routes.json'),JSON.stringify({version:1,include:['/*'],exclude},null,2)+'\n');
+writeFileSync(join(out,'_headers'),'/*\n  X-Content-Type-Options: nosniff\n  X-Robots-Tag: noindex, nofollow\n  Referrer-Policy: same-origin\n  X-Frame-Options: DENY\n'+readFileSync('public/_headers','utf8'));
+if(!editor&&readdirSync(out).some(f=>f==='vendor'||f.endsWith('.map')))throw Error('Unexpected public asset');
+console.log('Pages bundle '+(live?'live':editor?'local editor':'local')+' ready: '+root);

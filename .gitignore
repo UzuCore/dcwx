@@ -4,6 +4,8 @@ node_modules/
 .env*
 .cloudboard-local/
 wrangler.preview.jsonc
+wrangler.cron.preview.jsonc
+wrangler.cron.local.jsonc
 dist/
 public/vendor/
 *.log
