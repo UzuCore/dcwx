@@ -97,7 +97,7 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
   const v=viewer(c),id=idOf(c.req.param('id')),choice=field(c,'choice');
   if(!v||!id||!/^[0-5]$/.test(choice))return error(c,'투표 조건을 확인하세요.',403);
   if(!await rate(c,'poll:'+v.id,20,3600))return error(c,'요청이 너무 많습니다.',429);
-  try{const row=await one(c,pollVoteSql,id,v.id,Number(choice));if(!row)return error(c,'이미 참여한 설문입니다.',409);}catch(err){if(String(err).includes('point_cap'))return error(c,'포인트 잔액 한도로 투표를 완료할 수 없습니다.',409);if(String(err).includes('poll_vote_denied'))return error(c,'설문 참여 조건을 확인하세요.',403);throw err;}
+  try{const row=await one(c,pollVoteSql,id,v.id,Number(choice));if(!row)return error(c,'이미 참여한 설문입니다.',409);}catch(err){if(String(err).includes('point_expiry_limit'))return error(c,'포인트 만료 정산 후 다시 시도하세요.',409);if(String(err).includes('point_cap'))return error(c,'포인트 잔액 한도로 투표를 완료할 수 없습니다.',409);if(String(err).includes('poll_vote_denied'))return error(c,'설문 참여 조건을 확인하세요.',403);throw err;}
   return redirect(c,'/polls/'+id);
  });
  // The existing /admin/* middleware must be registered before mounting this module.

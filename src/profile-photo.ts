@@ -1,13 +1,14 @@
 import {inspectRaster} from './images.ts';
 import {escapeHtml as e} from './security.ts';
 export const PHOTO_BYTES=32768,PHOTO_SIDE=128,PHOTO_COUNT=512;
-export function decodePhoto(value:string){
- if(value.length<32||value.length>43692||value.length%4!==0||!/^([A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))return null;
+export const decodePhoto=(value:string)=>decodeStaticWebp(value,PHOTO_SIDE,PHOTO_SIDE,PHOTO_BYTES);
+export function decodeStaticWebp(value:string,width:number,height:number,maxBytes:number){
+ if(value.length<32||value.length>4*Math.ceil(maxBytes/3)||value.length%4!==0||!/^([A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))return null;
  try{
   const data=Uint8Array.from(atob(value),c=>c.charCodeAt(0));
-  if(data.length>PHOTO_BYTES||btoa(String.fromCharCode(...data))!==value)return null;
+  if(data.length>maxBytes||btoa(String.fromCharCode(...data))!==value)return null;
   const info=inspectRaster(data);
-  if(!info||info.mime!=='image/webp'||info.width!==PHOTO_SIDE||info.height!==PHOTO_SIDE)return null;
+  if(!info||info.mime!=='image/webp'||info.width!==width||info.height!==height)return null;
   // Only static WebP image chunks, no EXIF/XMP/ICC or other ancillary payloads.
   const view=new DataView(data.buffer,data.byteOffset,data.byteLength);
   for(let pos=12;pos+8<=data.length;){

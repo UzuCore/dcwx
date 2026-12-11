@@ -37,6 +37,13 @@ export function verifyDump(file){
    const r=db.prepare('SELECT total_count,(SELECT COUNT(*) FROM inquiries) AS expected FROM inquiry_quota WHERE id=1').get();
    if(!r||r.total_count!==r.expected)throw Error('Inquiry quota mismatch');
   }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='thumbnail_quota'").get()){
+   const r=db.prepare('SELECT thumbnail_count,(SELECT COUNT(*) FROM attachment_thumbnails) AS expected FROM thumbnail_quota WHERE id=1').get();
+   if(!r||r.thumbnail_count!==r.expected)throw Error('Thumbnail quota mismatch');
+  }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='point_expiry_lots'").get()){
+   if(db.prepare('SELECT 1 FROM point_expiry_lots l JOIN users u ON u.id=l.user_id GROUP BY l.user_id HAVING SUM(l.remaining)>u.point_balance OR COUNT(*)>400 OR MIN(l.remaining)<=0 LIMIT 1').get())throw Error('Point expiry lot balance mismatch');
+  }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='profile_photo_quota'").get()){
    const r=db.prepare('SELECT photo_count,(SELECT COUNT(*) FROM profile_photos) AS expected FROM profile_photo_quota WHERE id=1').get();
    if(!r||r.photo_count!==r.expected)throw Error('Profile photo quota mismatch');

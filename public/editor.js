@@ -65,6 +65,7 @@
        const data=await response.json();
        if(!response.ok||!data.ok||!Number.isSafeInteger(data.id)||data.id<1||data.location!=='/media/'+images.postId+'/'+data.id)throw Error(data.message||'이미지 업로드 실패');
        const item={id:data.id,name:file.name};images.items.push(item);
+        if(data.thumbnailEligible&&window.cbAttachThumbnail)await window.cbAttachThumbnail(file,data,images.uploadUrl,form.querySelector('input[name=csrf]').value);
        editor.focus();try{editor.selection.moveToBookmark(bookmark);}catch{}insert(item);editor.save();status.textContent='이미지가 첨부되었습니다. 저장하면 본문에 표시됩니다.';
       }catch(error){status.textContent=error instanceof Error?error.message:'이미지 업로드 실패';}finally{uploading=false;}
      },{once:true});picker.click();

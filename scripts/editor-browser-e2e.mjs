@@ -76,7 +76,7 @@ try{
  // Verify the actual browser layout across desktop, tablet, and small mobile widths.
  for(const width of [1920,1366,1024,768,390,320]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
-  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/admin/stats','/admin/backup','/admin/reports','/admin/moderation','/admin/posts','/admin/permissions','/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/admin/popular-search','/admin/registration-policy','/admin/profile-photos','/staff/inquiries','/account/photo','/','/latest-comments','/polls','/board/free','/search']){
+  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/admin/stats','/admin/backup','/admin/reports','/admin/moderation','/admin/posts','/admin/permissions','/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/admin/popular-search','/admin/registration-policy','/admin/profile-photos','/admin/point-expiry','/admin/thumbnails','/staff/inquiries','/account/photo','/','/latest-comments','/polls','/board/free','/search']){
    await call('Page.navigate',{url:base+path});
    await waitFor("location.pathname==="+JSON.stringify(path)+"&&document.readyState==='complete'&&document.querySelector('main')!==null");
    const m=await evalJS("(()=>{const main=document.querySelector('main'),side=document.querySelector('.shell aside'),r=main.getBoundingClientRect(),s=side?.getBoundingClientRect(),client=document.documentElement.clientWidth;return {width:innerWidth,client,scroll:document.documentElement.scrollWidth,main:Math.round(r.width),left:r.left,right:r.right,side:!!side,sideBottom:s?.bottom??0,sideRight:s?.right??0,top:r.top,tableOverflow:[...document.querySelectorAll('.table-wrap')].every(t=>t.getBoundingClientRect().right<=client+1)}})()");
@@ -184,6 +184,24 @@ try{
  await call('Page.navigate',{url:base+written});
  await waitFor("location.pathname==="+JSON.stringify(written)+"&&document.querySelector('.rich-body strong')?.textContent==='Browser QA format'");
  console.log('PASS browser bulk restore preserves rich body');
+ if(process.argv.includes('--gallery-fixture')){
+  await call('Page.navigate',{url:base+'/board/qa-gallery'});
+  const galleryPost=await waitFor("Array.from(document.querySelectorAll('a')).find(a=>a.textContent==='QA expiry second')?.getAttribute('href')");
+  await call('Page.navigate',{url:base+galleryPost});
+  await waitFor("document.readyState==='complete'&&document.querySelector('form[data-gallery=\"1\"]')&&typeof window.cbAttachThumbnail==='function'");
+  const dom=await call('DOM.getDocument'),file=await call('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'form[data-upload] input[type=file]'});
+  await call('DOM.setFileInputFiles',{nodeId:file.nodeId,files:[source]});
+  await evalJS("document.querySelector('form[data-upload]').requestSubmit()");
+  const filePath=await waitFor("Array.from(document.querySelectorAll('a')).find(a=>a.textContent==='synthetic-photo.webp')?.getAttribute('href')");
+  const thumb='/thumbnail/'+galleryPost.split('/').at(-1)+'/'+filePath.split('/').at(-1);
+  await call('Page.navigate',{url:base+'/board/qa-gallery'});
+  await waitFor("Array.from(document.querySelectorAll('img')).some(i=>i.getAttribute('src')==="+JSON.stringify(thumb)+"&&i.naturalWidth===128&&i.naturalHeight===128)");
+  await call('Page.navigate',{url:base+galleryPost});
+  await waitFor("document.querySelector('form[action='+JSON.stringify("+JSON.stringify(filePath+'/delete')+")+']')");
+  await evalJS("Array.from(document.forms).find(f=>f.getAttribute('action')==="+JSON.stringify(filePath+'/delete')+").requestSubmit()");
+  await waitFor("document.readyState==='complete'&&!Array.from(document.querySelectorAll('a')).some(a=>a.getAttribute('href')==="+JSON.stringify(filePath)+")");
+  console.log('PASS actual browser original upload, automatic WebP thumbnail, gallery render and deletion');
+ }
  const relevant=errors.filter(x=>!x.includes('favicon.ico'));
  if(relevant.length)console.log('Browser console diagnostics: '+JSON.stringify(relevant.slice(-8)));
  if(failed.filter(x=>!x.endsWith('/favicon.ico')).length)throw Error('Asset failures: '+JSON.stringify(failed));

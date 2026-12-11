@@ -8,6 +8,7 @@ export function pointMessage(delta:number){return delta===0?'0 P':(delta>0?'+':'
 export function writeFailure(err:unknown){
  const m=String(err);
  if(m.includes('point_insufficient'))return '포인트가 부족합니다. 작성이 취소되었습니다.';
+ if(m.includes('point_expiry_limit'))return '포인트 만료 정산 대기량이 많습니다. 정산 후 다시 시도하세요.';
  if(m.includes('point_cap'))return '포인트 보유 한도에 도달했습니다.';
  if(m.includes('point_member'))return '포인트 대상 회원을 확인하세요.';
  if(m.includes('comment_parent'))return '답글을 작성할 수 없는 댓글입니다.';

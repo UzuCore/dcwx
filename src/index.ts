@@ -30,6 +30,8 @@ import {mountMemberExtraRoutes} from './member-extra-routes';
 import {registrationPolicy,registrationFields,signupChoice,signupSql} from './registration-policy';
 import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
 import {photoMarkup} from './profile-photo';
+import {decodeThumbnail,thumbnailReadSql,thumbnailPutSql,galleryPreviewSql,thumbnailPath,publicGalleryEnabled,THUMBNAIL_COUNT,THUMBNAIL_BYTES} from './thumbnails';
+import {expiryDays,balanceSql,balanceMarkup,type PointBalance} from './point-expiry';
 import {recordView,recordDownloadSql,viewEvent,latestCommentsSql,memberPostsSql,activityTable,type ActivityItem,memberCsv,type ExportMember,VIEW_CAP} from './activity-extras';
 import {reportQueue,reportSummary,openReasonSql} from './report-insights';
 import {REPORT_REASONS} from './moderation';
@@ -313,9 +315,9 @@ app.get('/board/:slug',async c=>{
  const firstLink=url+'?'+new URLSearchParams({q,category:cat,sort:order,mode});
  const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,sort:order,mode,...(order==='latest'?{cursor:direction+'.'+x.pinned+'.'+x.id}:{})});
  const title=(x:Post)=>(x.secret?'<span class="notice">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+(x.comment_count?' <span class="muted">['+x.comment_count+']</span>':'')+(showViews&&!x.secret?' <span class="muted">조회 '+e(x.view_count)+'</span>':'');
- const galleryIds=b.skin==='gallery'&&b.gallery_preview===1&&bodyAllowed&&b.list_level===0&&b.read_level===0&&b.download_level===0&&(!b.read_cost|| (await settings(c)).points_enabled!=='1')&&(!b.download_cost||(await settings(c)).points_enabled!=='1')?rows.filter(x=>!x.secret).slice(0,4).map(x=>x.id):[];
- const galleryImages=galleryIds.length?await all<{id:number;post_id:number}>(c,"SELECT MIN(id) AS id,post_id FROM attachments WHERE post_id IN (SELECT value FROM json_each(?)) AND state='active' AND image_mime IN ('image/png','image/jpeg','image/webp') AND bytes<=128000 GROUP BY post_id",JSON.stringify(galleryIds)):[];
- const preview=(id:number)=>{const img=galleryImages.find(x=>x.post_id===id);return img?'<img class="gallery-preview" loading="lazy" decoding="async" src="'+e(mediaPath(id,img.id))+'" alt="첨부 이미지 미리보기">':'';};
+ const galleryIds=bodyAllowed&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')?rows.filter(x=>!x.secret).slice(0,4).map(x=>x.id):[];
+ const galleryImages=galleryIds.length?await all<{id:number;post_id:number;thumbnail:number}>(c,galleryPreviewSql,JSON.stringify(galleryIds)):[];
+ const preview=(id:number)=>{const img=galleryImages.find(x=>x.post_id===id);return img?'<img class="gallery-preview" loading="lazy" decoding="async" src="'+e(img.thumbnail?thumbnailPath(id,img.id):mediaPath(id,img.id))+'" alt="첨부 이미지 미리보기">':'';};
  const list=b.skin==='gallery'?'<div class="cards">'+rows.map(x=>'<div class="card">'+preview(x.id)+(x.pinned?'<span class="notice">공지</span> ':'')+'<strong>'+title(x)+'</strong><span class="muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div>').join('')+'</div>':table(['번호','제목','작성자','날짜'],rows.map(x=>[x.pinned?'<span class="notice">공지</span>':String(x.id),(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]));
  const categories=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
  const search='<form method="get" action="'+e(url)+'">'+select('분류','category',[['','전체'],...categories.map(x=>[x,x] as [string,string])],cat)+input('검색','q',q,'search','maxlength="80"')+select('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+select('정렬','sort',bodyAllowed?[['latest','최신순'],['popular','추천순'],['comments','댓글순'],...(showViews?[['views','조회순'] as [string,string]]:[])]:[['latest','최신순']],order)+button('검색')+'</form>';
@@ -467,15 +469,15 @@ app.get('/account/reports',async c=>{
  return page(c,'내 신고 내역','<p class="muted">본인 신고의 상태만 표시합니다. 처리된 신고는 90일 뒤 정리됩니다. 신고 접수는 자동 처벌을 뜻하지 않습니다.</p>'+reportTable(visible,false)+'<div class="pagination">'+(before!==Number.MAX_SAFE_INTEGER?link('/account/reports','처음'):'')+(rows.length>50?link('/account/reports?before='+visible[49].id,'다음'):'')+'</div>'+link('/account','회원정보','btn secondary'));
 });
 type PointEntry={id:number;user_id:number;kind:string;event_key:string;delta:number;reason:string;balance_after:number;created_at:number;username?:string;actor?:string};
-const pointKind=(kind:string,event:string)=>event.startsWith('poll:')?'설문 참여':event.startsWith('access:read:')?'열람':event.startsWith('access:download:')?'첨부 이용':({signup:'가입',post:'글쓰기',comment:'댓글',adjustment:'관리자 조정'}[kind]??kind);
+const pointKind=(kind:string,event:string)=>event.startsWith('expire:')?'유효기간 만료':event.startsWith('poll:')?'설문 참여':event.startsWith('access:read:')?'열람':event.startsWith('access:download:')?'첨부 이용':({signup:'가입',post:'글쓰기',comment:'댓글',adjustment:'관리자 조정'}[kind]??kind);
 const pointTable=(rows:PointEntry[],admin=false)=>table([...(admin?['회원','처리자']:[]),'구분','사유','변동','잔액','날짜'],rows.map(x=>[...(admin?[link('/admin/points?user_id='+x.user_id,x.username||String(x.user_id)),e(x.actor||'자동')]:[]),e(pointKind(x.kind,x.event_key)),e(x.reason),e(pointMessage(x.delta)),e(x.balance_after.toLocaleString('ko-KR')+' P'),fmtDate(x.created_at)]));
 app.get('/account/points',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
  const before=idOf(c.req.query('before'))||Number.MAX_SAFE_INTEGER;
- const [u,entries,s]=await Promise.all([one<{point_balance:number}>(c,'SELECT point_balance FROM users WHERE id=? AND active=1',v.id),all<PointEntry>(c,'SELECT id,user_id,kind,event_key,delta,reason,balance_after,created_at FROM point_ledger WHERE user_id=? AND id<? ORDER BY id DESC LIMIT 51',v.id,before),settings(c)]);
+ const [u,entries,s]=await Promise.all([one<PointBalance>(c,balanceSql+' AND u.active=1',v.id),all<PointEntry>(c,'SELECT id,user_id,kind,event_key,delta,reason,balance_after,created_at FROM point_ledger WHERE user_id=? AND id<? ORDER BY id DESC LIMIT 51',v.id,before),settings(c)]);
  if(!u)return error(c,'회원정보가 없습니다.',403);
  const rows=entries.slice(0,50);
- return page(c,'포인트 내역','<div class="metric">보유 포인트<strong>'+e(u.point_balance.toLocaleString('ko-KR'))+' P</strong></div><p class="muted">'+(s.points_enabled==='1'?'포인트 사용 중':'자동 포인트 사용 중지')+' · 현금 가치가 없는 사이트 내부 포인트입니다.</p>'+pointTable(rows)+'<div class="pagination">'+(before!==Number.MAX_SAFE_INTEGER?link('/account/points','처음'):'')+(entries.length>50?link('/account/points?before='+rows[rows.length-1].id,'다음'):'')+'</div>');
+ return page(c,'포인트 내역',balanceMarkup(u)+'<p class="muted">'+(s.points_enabled==='1'?'포인트 사용 중':'자동 포인트 사용 중지')+' · 현금 가치가 없는 사이트 내부 포인트입니다.</p>'+pointTable(rows)+'<div class="pagination">'+(before!==Number.MAX_SAFE_INTEGER?link('/account/points','처음'):'')+(entries.length>50?link('/account/points?before='+rows[rows.length-1].id,'다음'):'')+'</div>');
 });
 
 function interactionSection(c:C,b:Board,p:Post,url:string,state:{reaction:number|null;saved:number}|null){
@@ -562,7 +564,7 @@ function fileSection(c:C,b:Board,p:Post,url:string,files:Pick<Attachment,'id'|'n
  const manage=canManage(c,p)&&allow(c,b.write_level);
  if(!files.length&&!manage)return '';
  const list=files.map(f=>[(allow(c,b.download_level)&&p.download_unlocked?link(url+'/attachments/'+f.id,f.name):e(f.name))+(f.description?'<p class="muted">'+e(f.description)+'</p>':''),e(f.bytes.toLocaleString('ko-KR')+' B')+(f.download_count>0?' · 전달 '+e(f.download_count):''),manage?'<details><summary>설명 수정</summary>'+form(url+'/attachments/'+f.id+'/description',token(c),input('설명','description',f.description,'text','maxlength="200"')+button('저장'))+'</details>'+form(url+'/attachments/'+f.id+'/delete',token(c),button('삭제')):'']);
- const upload=manage&&allow(c,b.upload_level)&&files.length<b.upload_count?'<form data-upload method="post" action="'+e(url+'/attachments')+'">'+csrfField(token(c))+'<label>첨부파일 (최대 '+e((b.upload_bytes/1000000).toFixed(2))+' MB)<input type="file" required></label>'+button('업로드')+'<p role="status" class="muted"></p></form><script src="/upload.js" defer></script>':'';
+ const upload=manage&&allow(c,b.upload_level)&&files.length<b.upload_count?'<form data-upload'+(b.skin==='gallery'&&b.gallery_preview===1&&!p.secret&&b.list_level===0&&b.read_level===0&&b.download_level===0?' data-gallery="1"':'')+' method="post" action="'+e(url+'/attachments')+'">'+csrfField(token(c))+'<label>첨부파일 (최대 '+e((b.upload_bytes/1000000).toFixed(2))+' MB)<input type="file" required></label>'+button('업로드')+'<p role="status" class="muted"></p></form><script src="/raster-variant.js" defer></script><script src="/upload.js?v=2" defer></script>':'';
  return '<h2>첨부파일</h2>'+(files.length&&allow(c,b.download_level)&&!p.download_unlocked?purchaseForm(c,url,'download',p.download_cost):'')+table(['파일명','용량','관리'],list)+upload;
 }
 const uploadError=(c:C,message:string,status:400|403|404|409|429|503)=>c.json({ok:false,message},status);
@@ -581,7 +583,7 @@ app.post('/board/:slug/post/:id/attachments',async c=>{
  let name:string;try{name=safeFileName(decodeURIComponent(encodedName));}catch{return uploadError(c,'파일명을 확인하세요.',400);}
  if(!await rate(c,'upload:'+v.id,30,3600))return uploadError(c,'업로드 요청이 너무 많습니다.',429);
  const raster=image?await readRaster(c.req.raw.body,bytes):null;
- if(image&&!raster)return uploadError(c,'PNG, JPEG, WebP 정지 이미지(최대 4096×4096, 5MB)만 사용할 수 있습니다.',400);
+ if(image&&!raster)return c.json({ok:false,code:'raster_invalid',message:'PNG, JPEG, WebP 정지 이미지(최대 4096×4096, 5MB)만 사용할 수 있습니다.'},400);
  if(!await reserveOperation(c.env.DB,'A'))return uploadError(c,'저장소 업로드 요청 한도에 도달했습니다.',429);
  const key='files/'+randomToken();
  let reservation:{id:number}|null;
@@ -597,8 +599,23 @@ app.post('/board/:slug/post/:id/attachments',async c=>{
   }
   if(!stored||stored.size!==bytes)throw Error('Attachment size mismatch');
   if(!await activateAttachment(c.env.DB,reservation.id))return uploadError(c,'게시글 상태가 변경되었습니다. 임시 파일은 자동 정리됩니다.',409);
-  return c.json({ok:true,id:reservation.id,...(raster?{location:mediaPath(p.id,reservation.id)}:{})},201);
+  return c.json({ok:true,id:reservation.id,...(raster?{location:mediaPath(p.id,reservation.id),thumbnailEligible:!p.secret&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')}:{})},201);
  }catch{console.warn('CloudBoard attachment upload failed; reservation retained');return uploadError(c,'업로드 실패. 임시 파일은 자동 정리됩니다.',503);}
+});
+app.post('/board/:slug/post/:id/attachments/:aid/thumbnail',async c=>{
+ const v=viewer(c),post=idOf(c.req.param('id')),aid=idOf(c.req.param('aid')),raw=field(c,'thumbnail');
+ if(!v||!post||!aid)return c.json({ok:false},403);
+ const data=decodeThumbnail(raw);if(!data)return c.json({ok:false},400);
+ if(!await rate(c,'thumbnail:'+v.id,30,3600)||!await rate(c,'thumbnail-site',200,86400))return c.json({ok:false},429);
+ try{const result=await one(c,thumbnailPutSql,raw,data.byteLength,aid,post,c.req.param('slug'),v.id);return c.json({ok:!!result},result?201:409);}
+ catch(err){if(String(err).includes('thumbnail_denied'))return c.json({ok:false},409);throw err;}
+});
+app.get('/thumbnail/:post/:aid',async c=>{
+ if(c.req.header('Sec-Fetch-Site')==='cross-site')return c.text('Not found',404);
+ const row=await one<{data_base64:string;bytes:number}>(c,thumbnailReadSql,idOf(c.req.param('aid')),idOf(c.req.param('post')));
+ const data=row?decodeThumbnail(row.data_base64):null;
+ if(!row||!data||data.byteLength!==row.bytes)return c.text('Not found',404);
+ return new Response(data.buffer,{headers:{'Content-Type':'image/webp','Content-Length':String(data.byteLength),'Content-Disposition':'inline','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox",'X-Frame-Options':'DENY'}});
 });
 // One primary-key lookup checks current post, attachment and board permissions together.
 app.get('/media/:post/:aid',async c=>{
@@ -885,12 +902,27 @@ app.get('/admin/points',async c=>{
  if(!filters)return error(c,'포인트 필터를 확인하세요.');
  const bounded=!!(kind||direction),top=bounded&&!cursor?await one<{max_id:number}>(c,'SELECT COALESCE(MAX(id),0) AS max_id FROM point_ledger'+(uid?' WHERE user_id=?':''),...(uid?[uid]:[])):null;
  const before=cursor||(bounded?searchStart(top?.max_id??0):Number.MAX_SAFE_INTEGER),low=bounded?Math.max(1,before-SEARCH_SPAN):1;
- const [u,entries,s]=await Promise.all([uid?one<{id:number;username:string;point_balance:number;role:string}>(c,'SELECT id,username,point_balance,role FROM users WHERE id=?',uid):Promise.resolve(null),all<PointEntry>(c,'SELECT l.id,l.user_id,l.kind,l.event_key,l.delta,l.reason,l.balance_after,l.created_at,u.username,a.username AS actor FROM point_ledger l'+(bounded?' NOT INDEXED':'')+' JOIN users u ON u.id=l.user_id LEFT JOIN users a ON a.id=l.actor_id WHERE l.id<?'+(bounded?' AND l.id>=?':'')+(uid?' AND l.user_id=?':'')+filters.sql+' ORDER BY l.id DESC LIMIT 51',before,...(bounded?[low]:[]),...(uid?[uid]:[]),...filters.args),settings(c)]);
+ const [u,entries,s]=await Promise.all([uid?one<PointBalance & {id:number;username:string;role:string}>(c,balanceSql.replace('SELECT u.point_balance','SELECT u.id,u.username,u.role,u.point_balance'),uid):Promise.resolve(null),all<PointEntry>(c,'SELECT l.id,l.user_id,l.kind,l.event_key,l.delta,l.reason,l.balance_after,l.created_at,u.username,a.username AS actor FROM point_ledger l'+(bounded?' NOT INDEXED':'')+' JOIN users u ON u.id=l.user_id LEFT JOIN users a ON a.id=l.actor_id WHERE l.id<?'+(bounded?' AND l.id>=?':'')+(uid?' AND l.user_id=?':'')+filters.sql+' ORDER BY l.id DESC LIMIT 51',before,...(bounded?[low]:[]),...(uid?[uid]:[]),...filters.args),settings(c)]);
  const rows=entries.slice(0,50),url=(n?:number)=>'/admin/points?'+new URLSearchParams({...(uid?{user_id:String(uid)}:{}),kind,direction,...(n?{before:String(n)}:{})}),totals=pointPageTotals(rows);
  const next=entries.length>50?rows[rows.length-1].id:bounded&&low>1?low:0;
  const filter='<form method="get" action="/admin/points"><div class="form-grid">'+input('회원 번호 (비우면 전체)','user_id',uid||'','number','min="1"')+select('종류','kind',[['','전체'],['signup','가입'],['post','게시글'],['comment','댓글'],['adjustment','조정·열람 승인']],kind)+select('구분','direction',[['','전체'],['credit','지급'],['debit','차감']],direction)+'</div>'+button('조회')+'</form>';
- const adjust=u?.role==='member'?'<h2>'+e(u.username)+' · 잔액 '+e(u.point_balance.toLocaleString('ko-KR'))+' P</h2>'+form('/admin/points',token(c),'<input type="hidden" name="user_id" value="'+u.id+'"><input type="hidden" name="request_id" value="'+randomToken()+'">'+input('지급·차감 포인트','delta','','number','required min="-1000000" max="1000000"')+input('조정 사유','reason','','text','required maxlength="160"')+button('포인트 조정')):'<p class="muted">회원 관리에서 대상을 선택하거나 회원 번호를 입력하세요.</p>';
+ const adjust=u?.role==='member'?'<h2>'+e(u.username)+'</h2>'+balanceMarkup(u)+form('/admin/points',token(c),'<input type="hidden" name="user_id" value="'+u.id+'"><input type="hidden" name="request_id" value="'+randomToken()+'">'+input('지급·차감 포인트','delta','','number','required min="-1000000" max="1000000"')+input('조정 사유','reason','','text','required maxlength="160"')+button('포인트 조정')):'<p class="muted">회원 관리에서 대상을 선택하거나 회원 번호를 입력하세요.</p>';
  return page(c,'포인트 관리',filter+'<p class="muted">'+(s.points_enabled==='1'?'자동 포인트 사용 중':'자동 포인트 중지')+' · 조정 내역은 삭제하지 않습니다. '+link('/admin/settings','설정')+'</p>'+adjust+'<div class="metrics"><div class="metric">현재 페이지 지급<strong>'+e(totals.credit.toLocaleString('ko-KR'))+' P</strong></div><div class="metric">현재 페이지 차감<strong>'+e(totals.debit.toLocaleString('ko-KR'))+' P</strong></div><div class="metric">현재 페이지 순변동<strong>'+e(totals.net.toLocaleString('ko-KR'))+' P</strong></div></div>'+(bounded?'<p class="muted">필터 사용 시 한 번에 '+SEARCH_SPAN+'개 기록 번호 범위를 확인합니다. 일치 항목이 없는 구간도 다음 구간으로 이동할 수 있습니다.</p>':'')+pointTable(rows,true)+'<div class="pagination">'+(cursor?link(url(),'처음'):'')+(next?link(url(next),bounded?'다음 검색 구간':'다음'):'')+'</div>',200,true);
+});
+app.get('/admin/thumbnails',async c=>{
+ const q=await one<{thumbnail_count:number}>(c,'SELECT thumbnail_count FROM thumbnail_quota WHERE id=1');
+ return page(c,'갤러리 썸네일','<div class="metric">썸네일 보관<strong>'+e(q?.thumbnail_count??0)+' / '+THUMBNAIL_COUNT+'</strong></div><p class="muted">공개·무료 갤러리 미리보기 사용 게시판의 신규 정적 이미지 업로드에서 브라우저가 자동 생성합니다. 128×128 WebP 최대 '+THUMBNAIL_BYTES+' bytes, 원본 비변경, 생성 실패 시 기존 첨부파일은 유지됩니다. 기존 첨부파일에는 소급 생성하지 않습니다. 썸네일은 업로더가 제출하는 별도 이미지이며 서버에서 원본과 픽셀 일치를 검증하지 않습니다. 현재 게시판/게시글 정책을 다시 검사해 공개 불가 시 표시하지 않습니다.</p>',200,true);
+});
+app.get('/admin/point-expiry',async c=>{
+ const s=await settings(c),next=await one<{expires_at:number}>(c,'SELECT expires_at FROM point_expiry_lots ORDER BY expires_at,id LIMIT 1');
+ return page(c,'포인트 유효기간',form('/admin/point-expiry',token(c),input('새 자동 적립의 유효기간 (일, 0은 무기한)','days',s.point_expiry_days||'0','number','required min="0" max="365"')+button('저장'))+'<p class="muted">가입·글쓰기·댓글·설문 참여 자동 적립만 적용합니다. 기존 잔액과 수동 지급은 무기한입니다. 적립 당일을 제외한 UTC 기준 1~365일이 지난 뒤 자정에 만료됩니다. 설정 변경은 앞으로의 적립에만 적용하며 이미 정한 만료일은 바꾸지 않습니다. 사용 시 만료가 가장 빠른 유효 포인트부터 차감합니다. 만료 포인트는 즉시 사용할 수 없고 30분 주기의 정리 작업에서 장부에 기록합니다. 자동 포인트 기능을 중지해도 기존 만료일은 유지됩니다.</p><p>가장 오래된 미정산 만료일: '+e(next?fmtDate(next.expires_at):'없음')+'</p>'+link('/admin/points','포인트 관리','btn secondary'),200,true);
+});
+app.post('/admin/point-expiry',async c=>{
+ const days=expiryDays(field(c,'days')),uid=viewer(c)!.id;
+ if(days===null)return error(c,'유효기간은 0~365일이어야 합니다.');
+ if(!await rate(c,'expiry-setting:'+uid,20,3600))return error(c,'요청이 너무 많습니다.',429);
+ await c.env.DB.batch([stmt(c,"UPDATE settings SET value=? WHERE key='point_expiry_days' AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin')",String(days),uid),stmt(c,"INSERT INTO audit_log(actor_id,action,target) SELECT ?,'points.expiry_setting',? WHERE changes()=1",uid,String(days))]);
+ return redir(c,'/admin/point-expiry');
 });
 app.post('/admin/points',async c=>{
  const actor=viewer(c)!,uid=idOf(field(c,'user_id')),delta=signedPoints(field(c,'delta'),-1000000,1000000,0),reason=cut(field(c,'reason'),160),request=field(c,'request_id');
