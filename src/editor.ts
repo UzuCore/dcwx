@@ -1,5 +1,6 @@
 import {parseFragment, type DefaultTreeAdapterTypes as Tree} from 'parse5';
 import {escapeHtml as e} from './security.ts';
+import {mediaPath} from './images.ts';
 export const MAX_RICH_LENGTH=50000;
 export const MAX_TEXT_LENGTH=20000;
 export const EDITOR_VERSION='8.11.1';
@@ -17,16 +18,27 @@ function href(value:string){
  return '';
 }
 export type RichBody={html:string;text:string};
-export function sanitizeRich(raw:string):RichBody|null{
+export type ImageScope={postId:number;ids:ReadonlySet<number>};
+export type EditorImages={postId:number;uploadUrl?:string;items:{id:number;name:string}[]};
+export function sanitizeRich(raw:string,scope?:ImageScope):RichBody|null{
  if(raw.length>MAX_RICH_LENGTH)return null;
  const root=parseFragment(raw,{scriptingEnabled:true});
- let count=0,failed=false;
+ let count=0,imageCount=0,failed=false;
  const out:string[]=[],text:string[]=[];
  function visit(node:Tree.Node,depth:number){
   if(++count>4000||depth>48){failed=true;return;}
   if(node.nodeName==='#text'&&'value' in node){out.push(e(node.value));text.push(node.value);return;}
   if(!('tagName' in node))return;
-  if(node.namespaceURI!==htmlNamespace||dropped.has(node.tagName))return;
+  if(node.namespaceURI!==htmlNamespace)return;
+  if(node.tagName==='img'){
+   const src=node.attrs.find(a=>a.name==='src'&&!a.namespace)?.value||'',match=/^\/media\/([1-9]\d{0,15})\/([1-9]\d{0,15})$/.exec(src);
+   if(!scope||!match||Number(match[1])!==scope.postId||!Number.isSafeInteger(Number(match[2]))||!scope.ids.has(Number(match[2])))return;
+   if(++imageCount>10){failed=true;return;}
+   const alt=(node.attrs.find(a=>a.name==='alt'&&!a.namespace)?.value||'').slice(0,160);
+   out.push('<img src="'+mediaPath(scope.postId,Number(match[2]))+'" alt="'+e(alt)+'" loading="lazy" decoding="async">');
+   text.push('\n[이미지'+(alt?': '+alt:'')+']\n');return;
+  }
+  if(dropped.has(node.tagName))return;
   const tag=node.tagName==='b'?'strong':node.tagName==='i'?'em':node.tagName==='del'?'s':node.tagName;
   if(allowed.has(tag)){
    let attrs='';
@@ -52,14 +64,14 @@ export function sanitizeRich(raw:string):RichBody|null{
  if(html.length>MAX_RICH_LENGTH||!plain.trim()||plain.length>MAX_TEXT_LENGTH)return null;
  return {html,text:plain};
 }
-export function renderBody(post:{body:string;body_html?:string|null}){
+export function renderBody(post:{body:string;body_html?:string|null},scope?:ImageScope){
  // Rich HTML is only written by sanitizeRich; re-validate to guard legacy/imported rows.
- return post.body_html?(sanitizeRich(post.body_html)?.html??e(post.body)):e(post.body);
+ return post.body_html?(sanitizeRich(post.body_html,scope)?.html??e(post.body)):e(post.body);
 }
 export function editorEnabled(env:{EDITOR_GPL?:string}){return env.EDITOR_GPL==='1';}
-export function editorField(post:{body:string;body_html?:string|null}|undefined,enabled:boolean){
- const html=post?.body_html?sanitizedHtml(post.body_html):null;
+export function editorField(post:{body:string;body_html?:string|null}|undefined,enabled:boolean,images?:EditorImages){
+ const scope=images?{postId:images.postId,ids:new Set(images.items.map(x=>x.id))}:undefined;
+ const html=post?.body_html?sanitizeRich(post.body_html,scope)?.html??null:null;
  const value=html??post?.body??'';
- return '<label>내용<textarea name="body" id="cb-post-body" required maxlength="'+(html?MAX_RICH_LENGTH:MAX_TEXT_LENGTH)+'">'+e(value)+'</textarea></label><input type="hidden" name="body_format" id="cb-body-format" value="'+(html?'html':'text')+'">'+(enabled?'<p class="muted" id="cb-editor-status">에디터를 불러오는 중입니다. 실패하면 텍스트 입력을 사용할 수 있습니다.</p><script src="/vendor/tinymce-8.11.1/tinymce.min.js" defer></script><script src="/editor.js" defer></script>':html?'<p class="muted">현재 서식 편집기가 비활성화되어 HTML 원문을 표시합니다. 저장 시 서버 검증이 적용됩니다.</p>':'');
+ return '<label>내용<textarea name="body" id="cb-post-body"'+(images?' data-images="'+e(JSON.stringify(images))+'"':'')+' required maxlength="'+(html?MAX_RICH_LENGTH:MAX_TEXT_LENGTH)+'">'+e(value)+'</textarea></label><input type="hidden" name="body_format" id="cb-body-format" value="'+(html?'html':'text')+'">'+(enabled?'<p class="muted" id="cb-editor-status">에디터를 불러오는 중입니다. 실패하면 텍스트 입력을 사용할 수 있습니다.</p><script src="/vendor/tinymce-8.11.1/tinymce.min.js" defer></script><script src="/editor.js" defer></script>':html?'<p class="muted">현재 서식 편집기가 비활성화되어 HTML 원문을 표시합니다. 저장 시 서버 검증이 적용됩니다.</p>':'');
 }
-function sanitizedHtml(value:string){return sanitizeRich(value)?.html??null;}

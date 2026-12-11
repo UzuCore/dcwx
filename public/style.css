@@ -3,3 +3,4 @@
 .comment details{margin-top:.75rem}.comment summary{cursor:pointer;font-size:.875rem}.comment .inline:empty{display:none}
 @media(max-width:600px){.comment.reply{margin-inline-start:.75rem}}
 .rich-body{white-space:normal}.rich-body p,.rich-body ul,.rich-body ol,.rich-body blockquote{margin:.7em 0}.rich-body blockquote{border-inline-start:3px solid #94a3b8;padding-inline-start:1em}.rich-body pre{white-space:pre-wrap;background:rgba(128,128,128,.12);padding:1em;border-radius:4px}.rich-body table{display:block;max-width:100%;overflow-x:auto}.rich-body td,.rich-body th{border:1px solid #94a3b8;white-space:normal}.rich-body a{text-decoration:underline}.rich-body h2,.rich-body h3,.rich-body h4{margin:.9em 0 .4em}.rich-body ul,.rich-body ol{padding-inline-start:1.6em}
+.rich-body img{display:block;max-width:100%;height:auto;margin:.75em 0}

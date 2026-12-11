@@ -7,6 +7,11 @@
  if(!window.tinymce){status.textContent='에디터를 불러오지 못했습니다. 직접 입력할 수 있습니다.';return;}
  const original=textarea.value;
  const originalFormat=format.value;
+ let images=null;
+ try{images=textarea.dataset.images?JSON.parse(textarea.dataset.images):null;}catch{}
+ const form=textarea.closest('form');
+ let uploading=false;
+ form?.addEventListener('submit',event=>{if(uploading){event.preventDefault();event.stopImmediatePropagation();status.textContent='이미지 업로드가 끝난 뒤 저장할 수 있습니다.';}},true);
  const escape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const plainToHtml=s=>s?'<p>'+escape(s).replace(/\r\n|\r|\n/g,'<br>')+'</p>':'';
  let ready=false;
@@ -22,10 +27,10 @@
   branding:false,
   menubar:false,
   plugins:'lists link table fullscreen wordcount',
-  toolbar:'undo redo | blocks | bold italic underline strikethrough | bullist numlist | blockquote | link table | removeformat fullscreen',
+  toolbar:'undo redo | blocks | bold italic underline strikethrough | bullist numlist | blockquote | link table'+(images?.uploadUrl?' cbimage':'')+(images?' cbimages':'')+' | removeformat fullscreen',
   block_formats:'본문=p;제목 2=h2;제목 3=h3;제목 4=h4;인용=blockquote;코드=pre',
   formats:{underline:{inline:'u'},strikethrough:{inline:'s'}},
-  valid_elements:'p,br,div,strong/b,em/i,u,s,sub,sup,blockquote,pre,code,h2,h3,h4,ul,ol,li,table,thead,tbody,tfoot,tr,th[colspan|rowspan],td[colspan|rowspan],a[href],hr,span',
+  valid_elements:'p,br,div,strong/b,em/i,u,s,sub,sup,blockquote,pre,code,h2,h3,h4,ul,ol,li,table,thead,tbody,tfoot,tr,th[colspan|rowspan],td[colspan|rowspan],a[href],hr,span'+(images?',img[src|alt|loading|decoding]':''),
   height:400,
   resize:true,
   toolbar_mode:'sliding',
@@ -39,13 +44,33 @@
   table_advtab:false,table_row_advtab:false,table_cell_advtab:false,
   table_appearance_options:false,
   table_default_styles:{},
-  content_security_policy:"default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'none'; font-src 'self'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none';",
+  content_security_policy:"default-src 'none'; style-src 'self' 'unsafe-inline'; img-src "+(images?"'self'":"'none'")+"; font-src 'self'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none';",
   setup(editor){
+   if(images){
+    const insert=item=>editor.insertContent('<img src="/media/'+images.postId+'/'+item.id+'" alt="'+escape(item.name)+'">');
+    editor.ui.registry.addMenuButton('cbimages',{text:'첨부 이미지',tooltip:'이 글의 이미지 다시 삽입',fetch:callback=>callback(images.items.length?images.items.map(item=>({type:'menuitem',text:item.name,onAction:()=>insert(item)})):[{type:'menuitem',text:'등록된 이미지 없음',enabled:false}])});
+    if(images.uploadUrl)editor.ui.registry.addButton('cbimage',{icon:'image',tooltip:'본문 이미지 업로드',onAction:()=>{
+     if(uploading)return;
+     const picker=document.createElement('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp';
+     picker.addEventListener('change',async()=>{
+      const file=picker.files?.[0];if(!file)return;
+      if(file.size<24||file.size>5000000){status.textContent='이미지는 5MB 이하 PNG, JPEG, WebP 파일만 가능합니다.';return;}
+      const bookmark=editor.selection.getBookmark(2,true);uploading=true;status.textContent='이미지 업로드 중…';
+      try{
+       const response=await fetch(images.uploadUrl,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-CB-CSRF':form.querySelector('input[name=csrf]').value,'X-CB-File-Name':encodeURIComponent(file.name),'X-CB-File-Size':String(file.size),'X-CB-Inline-Image':'1'},body:file,credentials:'same-origin'});
+       const data=await response.json();
+       if(!response.ok||!data.ok||!Number.isSafeInteger(data.id)||data.id<1||data.location!=='/media/'+images.postId+'/'+data.id)throw Error(data.message||'이미지 업로드 실패');
+       const item={id:data.id,name:file.name};images.items.push(item);
+       editor.focus();try{editor.selection.moveToBookmark(bookmark);}catch{}insert(item);editor.save();status.textContent='이미지가 첨부되었습니다. 저장하면 본문에 표시됩니다.';
+      }catch(error){status.textContent=error instanceof Error?error.message:'이미지 업로드 실패';}finally{uploading=false;}
+     },{once:true});picker.click();
+    }});
+   }
    editor.on('init',()=>{
     editor.setContent(originalFormat==='html'?original:plainToHtml(original));
     textarea.removeAttribute('required');textarea.maxLength=50000;
     format.value='html';ready=true;
-    status.textContent='TinyMCE 8.11.1 · 이미지 파일은 기존 첨부 기능을 이용하세요.';
+    status.textContent='TinyMCE 8.11.1 · '+(images?'본문 이미지 또는 첨부 이미지 메뉴를 이용하세요.':'본문 이미지는 글을 저장한 뒤 수정 화면에서 삽입할 수 있습니다.');
    });
   }
  };
