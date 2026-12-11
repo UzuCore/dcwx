@@ -6,7 +6,7 @@ test('random tokens',()=>{assert.match(randomToken(),/^[a-f0-9]{64}$/);assert.no
 test('digest',async()=>assert.equal(await digest('abc'),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'));
 test('password verification',async()=>{const h=await hashPassword('example password 123');assert.ok(await verifyPassword('example password 123',h));assert.ok(!await verifyPassword('wrong',h));assert.ok(!await verifyPassword('x','invalid'));});
 test('password salt',async()=>assert.notEqual(await hashPassword('same password'),await hashPassword('same password')));
-test('password bounds',()=>{assert.ok(!validPassword('a'.repeat(11)));assert.ok(validPassword('a'.repeat(12)));assert.ok(!validPassword('a'.repeat(129)));});
+test('password bounds',()=>{assert.ok(!validPassword('a'.repeat(7)));assert.ok(validPassword('a'.repeat(8)));assert.ok(validPassword('a'.repeat(128)));assert.ok(!validPassword('a'.repeat(129)));});
 test('identifiers',()=>{assert.ok(validUsername('user_1'));assert.ok(!validUsername('a b'));assert.ok(validSlug('free-board'));assert.ok(!validSlug('../admin'));});
 test('email',()=>{assert.ok(validEmail('user@example.com'));assert.ok(!validEmail('a b@x.com'));});
 test('permissions',()=>{assert.ok(canAccess(0,0));assert.ok(!canAccess(2,3));assert.ok(!canAccess(10,0,false));});

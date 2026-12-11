@@ -13,7 +13,7 @@ export async function verifyPassword(password:string, stored:string) {
  const p=stored.split('$'); if(p.length!==4||p[0]!=='pbkdf2-sha256'||p[1]!==String(ITERATIONS)||! /^[a-f0-9]{32}$/.test(p[2])||! /^[a-f0-9]{64}$/.test(p[3]))return false;
  return equal(await hashPassword(password,p[2]),stored);
 }
-export function validPassword(s:string) {return s.length>=12&&s.length<=128;}
+export function validPassword(s:string) {return s.length>=8&&s.length<=128;}
 export function validUsername(s:string) {return /^[a-zA-Z0-9_]{3,24}$/.test(s);}
 export function validSlug(s:string) {return /^[a-z][a-z0-9-]{1,39}$/.test(s);}
 export function validEmail(s:string) {return s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);}

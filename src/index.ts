@@ -105,12 +105,12 @@ app.post('/login',async c=>{
  const old=getCookie(c,'cb_session');if(old)await run(c,'DELETE FROM sessions WHERE token_hash=?',await digest(old));
  if(!await startSession(c,u.id,u.password_hash,u.role==='admin'))return error(c,'로그인 정보를 다시 확인하세요.',403);return redir(c,u.role==='admin'?'/admin':'/');
 });
-app.get('/register',async c=>{if((await settings(c)).registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);return page(c,'회원가입',form('/register',token(c),input('아이디 (영문·숫자·밑줄 3~24자)','username','','text','required maxlength="24" autocomplete="username"')+input('닉네임','display_name','','text','required maxlength="40"')+input('이메일','email','','email','required maxlength="254"')+input('비밀번호 (12자 이상)','password','','password','required minlength="12" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="12" maxlength="128" autocomplete="new-password"')+button('가입')));});
+app.get('/register',async c=>{if((await settings(c)).registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);return page(c,'회원가입',form('/register',token(c),input('아이디 (영문·숫자·밑줄 3~24자)','username','','text','required maxlength="24" autocomplete="username"')+input('닉네임','display_name','','text','required maxlength="40"')+input('이메일','email','','email','required maxlength="254"')+input('비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+button('가입')));});
 app.post('/register',async c=>{
  if((await settings(c)).registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);
  if(!(await rate(c,'register:'+ip(c),5,3600)))return error(c,'가입 요청이 너무 많습니다.',429);
  const username=field(c,'username').trim().toLowerCase(),email=field(c,'email').trim().toLowerCase(),name=cut(field(c,'display_name'),40),password=field(c,'password');
- if(username==='admin'||email==='admin@cloudboard.invalid'||!validUsername(username)||!validEmail(email)||!name||!validPassword(password)||password!==field(c,'confirm'))return error(c,'입력 정보를 확인하세요.');
+ if((username==='admin'||username==='root')||email==='admin@cloudboard.invalid'||!validUsername(username)||!validEmail(email)||!name||!validPassword(password)||password!==field(c,'confirm'))return error(c,'입력 정보를 확인하세요.');
  const hash=await hashPassword(password);
  const u=await one<{id:number}>(c,'INSERT INTO users(username,email,display_name,password_hash) VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',username,email,name,hash);
  if(!u)return error(c,'이미 사용 중인 아이디 또는 이메일입니다.',409);
@@ -238,7 +238,7 @@ app.post('/board/:slug/post/:id/attachments/:aid/delete',async c=>{
  return redir(c,'/board/'+b.slug+'/post/'+p.id);
 });
 
-app.get('/account/password',c=>viewer(c)?page(c,'비밀번호 변경',form('/account/password',token(c),input('현재 비밀번호','current','','password','required autocomplete="current-password" maxlength="128"')+input('새 비밀번호 (12자 이상)','password','','password','required minlength="12" maxlength="128" autocomplete="new-password"')+input('새 비밀번호 확인','confirm','','password','required maxlength="128" autocomplete="new-password"')+button('변경 및 모든 세션 로그아웃'))):error(c,'로그인이 필요합니다.',403));
+app.get('/account/password',c=>viewer(c)?page(c,'비밀번호 변경',form('/account/password',token(c),input('현재 비밀번호','current','','password','required autocomplete="current-password" maxlength="128"')+input('새 비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('새 비밀번호 확인','confirm','','password','required maxlength="128" autocomplete="new-password"')+button('변경 및 모든 세션 로그아웃'))):error(c,'로그인이 필요합니다.',403));
 app.post('/account/password',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
  if(!await rate(c,'password:'+v.id,5,900))return error(c,'요청이 너무 많습니다.',429);
