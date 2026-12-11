@@ -4,6 +4,7 @@ import {spawn} from 'node:child_process';
 import {existsSync,readFileSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {photoSource} from '../tests/fixtures/profile-photo.mjs';
 const base='http://127.0.0.1:8794';
 const candidates=[process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/google-chrome','/usr/bin/chromium'].filter(Boolean);
 const chrome=candidates.find(p=>existsSync(p));if(!chrome)throw Error('Set CHROME_PATH to a Chromium executable');
@@ -75,7 +76,7 @@ try{
  // Verify the actual browser layout across desktop, tablet, and small mobile widths.
  for(const width of [1920,1366,1024,768,390,320]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
-  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/admin/stats','/admin/backup','/admin/reports','/admin/moderation','/admin/posts','/admin/permissions','/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/staff/inquiries','/','/latest-comments','/polls','/board/free','/search']){
+  for(const path of ['/admin','/admin/users','/admin/boards/2','/admin/site-content/page','/admin/stats','/admin/backup','/admin/reports','/admin/moderation','/admin/posts','/admin/permissions','/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/admin/popular-search','/admin/registration-policy','/admin/profile-photos','/staff/inquiries','/account/photo','/','/latest-comments','/polls','/board/free','/search']){
    await call('Page.navigate',{url:base+path});
    await waitFor("location.pathname==="+JSON.stringify(path)+"&&document.readyState==='complete'&&document.querySelector('main')!==null");
    const m=await evalJS("(()=>{const main=document.querySelector('main'),side=document.querySelector('.shell aside'),r=main.getBoundingClientRect(),s=side?.getBoundingClientRect(),client=document.documentElement.clientWidth;return {width:innerWidth,client,scroll:document.documentElement.scrollWidth,main:Math.round(r.width),left:r.left,right:r.right,side:!!side,sideBottom:s?.bottom??0,sideRight:s?.right??0,top:r.top,tableOverflow:[...document.querySelectorAll('.table-wrap')].every(t=>t.getBoundingClientRect().right<=client+1)}})()");
@@ -132,6 +133,25 @@ try{
  }
  console.log('PASS mobile sequential popup bounds and session dismissal '+popupCount);
  }
+ await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+ await call('Page.navigate',{url:base+'/account/photo'});
+ await waitFor("document.readyState==='complete'&&document.querySelector('form[data-profile-photo] input[type=file]')");
+ const source=resolve('.wrangler/e2e/synthetic-photo.webp');
+ writeFileSync(source,Buffer.from(photoSource,'base64'));
+ const dom=await call('DOM.getDocument'),node=await call('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'form[data-profile-photo] input[type=file]'});
+ await call('DOM.setFileInputFiles',{nodeId:node.nodeId,files:[source]});
+ await waitFor("document.querySelector('form[data-profile-photo] input[name=photo]').value.length>32&&!document.querySelector('form[data-profile-photo] button').disabled");
+ await waitFor("(()=>{const img=document.querySelector('form[data-profile-photo] img');return img.naturalWidth===128&&img.naturalHeight===128})()");
+ if(process.argv.includes('--inspect-photo')){
+  const raw=Buffer.from(await evalJS("document.querySelector('form[data-profile-photo] input[name=photo]').value"),'base64');
+  const chunks=[];for(let pos=12;pos+8<=raw.length;){const n=raw.readUInt32LE(pos+4);chunks.push({name:raw.toString('ascii',pos,pos+4),len:n,flags:raw[pos+8]});pos+=8+n+(n&1);}
+  console.log('Synthetic browser photo '+JSON.stringify({bytes:raw.length,chunks,head:raw.subarray(0,40).toString('hex')}));
+ }
+ await evalJS("document.querySelector('form[data-profile-photo]').requestSubmit()");
+ await waitFor("location.pathname==='/account/photo'&&document.querySelector('img[src^=\"/profile-photo/\"]')?.naturalWidth===128");
+ await evalJS("document.querySelector('form[action=\"/account/photo/delete\"]').requestSubmit()");
+ await waitFor("location.pathname==='/account/photo'&&document.readyState==='complete'&&!document.querySelector('img[src^=\"/profile-photo/\"]')");
+ console.log('PASS actual browser crop, WebP save, load and deletion');
  await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
  await call('Page.navigate',{url:base+'/board/free/write'});
  const init=await waitFor("(()=>{const t=window.tinymce?.get('cb-post-body');return t?.initialized&&document.getElementById('cb-body-format')?.value==='html'&&t.getContainer()?.querySelector('.tox-toolbar__primary,.tox-toolbar,.tox-toolbar-overlord')?{version:tinymce.majorVersion+'.'+tinymce.minorVersion,language:t.options.get('language'),status:document.getElementById('cb-editor-status').textContent,readonly:t.mode.isReadOnly()}:null})()");

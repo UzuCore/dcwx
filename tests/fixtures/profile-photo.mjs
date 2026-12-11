@@ -1,0 +1,3 @@
+// Synthetic solid-blue 128x128 static WebP; not a real member's photograph.
+export const profilePhoto='UklGRmYAAABXRUJQVlA4IFoAAADwBgCdASqAAIAAPlEokkcjoqGhIIgAcAoJaW7hdJlwH4AAAVnYi8QVHPbEXiCo57Yi8QVHPbEXiCo57Yi8QU9AAP7+RsP//zNExzH7V///izkYjsvAAAAAAAA=';
+export const photoSource='UklGRqAAAABXRUJQVlA4IJQAAADQDQCdASoAAcAAPm02mUmkIyKhICgAgA2JaW7hdrEe3AAAFZu14uTkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk4UAAD+/22of//xDnbv4FbFP//sWctgWIAAAAAAAAAA';

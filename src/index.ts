@@ -26,6 +26,10 @@ import {activitySeries,trendChart,storageGauge,operationMeter} from './admin-cha
 import {uiIcon} from './ui-icons';
 import {ENGINE_VERSION} from './version';
 import {mountServiceRoutes} from './service-routes';
+import {mountMemberExtraRoutes} from './member-extra-routes';
+import {registrationPolicy,registrationFields,signupChoice,signupSql} from './registration-policy';
+import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
+import {photoMarkup} from './profile-photo';
 import {recordView,recordDownloadSql,viewEvent,latestCommentsSql,memberPostsSql,activityTable,type ActivityItem,memberCsv,type ExportMember,VIEW_CAP} from './activity-extras';
 import {reportQueue,reportSummary,openReasonSql} from './report-insights';
 import {REPORT_REASONS} from './moderation';
@@ -208,16 +212,20 @@ app.post('/login',async c=>{
  const old=getCookie(c,'cb_session');if(old)await run(c,'DELETE FROM sessions WHERE token_hash=?',await digest(old));
  if(!await startSession(c,u.id,u.password_hash,u.role==='admin'))return error(c,'로그인 정보를 다시 확인하세요.',403);return redir(c,u.role==='admin'?'/admin':'/');
 });
-app.get('/register',async c=>{if((await settings(c)).registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);return page(c,'회원가입',form('/register',token(c),input('아이디 (영문·숫자·밑줄 3~24자)','username','','text','required maxlength="24" autocomplete="username"')+input('닉네임','display_name','','text','required maxlength="40"')+input('이메일','email','','email','required maxlength="254"')+input('비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+challengeMarkup(c.env,'register')+button('가입')));});
+app.get('/register',async c=>{const s=await settings(c);if(s.registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);const policy=await registrationPolicy(c.env.DB,s.registration_policy_id);return page(c,'회원가입',form('/register',token(c),input('아이디 (영문·숫자·밑줄 3~24자)','username','','text','required maxlength="24" autocomplete="username"')+input('닉네임','display_name','','text','required maxlength="40"')+input('이메일','email','','email','required maxlength="254"')+input('비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+registrationFields(policy)+challengeMarkup(c.env,'register')+button('가입')));});
 app.post('/register',async c=>{
- if((await settings(c)).registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);
+ const s=await settings(c);if(s.registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);
  if(!(await rate(c,'register:'+ip(c),5,3600)))return error(c,'가입 요청이 너무 많습니다.',429);
  if(!await challenge(c,'register'))return error(c,'보안 인증에 실패했습니다.',403);
  const username=field(c,'username').trim().toLowerCase(),email=field(c,'email').trim().toLowerCase(),name=cut(field(c,'display_name'),40),password=field(c,'password');
  if((username==='admin'||username==='root')||email==='admin@cloudboard.invalid'||!validUsername(username)||!validEmail(email)||!name||!validPassword(password)||password!==field(c,'confirm'))return error(c,'입력 정보를 확인하세요.');
+ const policy=await registrationPolicy(c.env.DB,s.registration_policy_id),choice=signupChoice(policy,c.get('fields'),now());
+ if(!choice)return error(c,'현재 가입 안내를 다시 확인하고 필요한 동의를 선택하세요.',409);
  const hash=await hashPassword(password);
- const u=await one<{id:number}>(c,'INSERT INTO users(username,email,display_name,password_hash,level) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',username,email,name,hash,intRange((await settings(c)).default_member_level,1,9,2));
- if(!u)return error(c,'이미 사용 중인 아이디 또는 이메일입니다.',409);
+ let u:{id:number}|null;
+ try{u=await one<{id:number}>(c,signupSql,username,email,name,hash,intRange(s.default_member_level,1,9,2),choice.id,choice.agreed,choice.public,s.registration_policy_id||'0');}
+ catch(err){if(String(err).includes('signup_policy_changed'))return error(c,'가입 정책이 변경되었습니다. 다시 시도하세요.',409);throw err;}
+ if(!u)return error(c,'이미 사용 중인 아이디·이메일이거나 가입 설정이 변경되었습니다.',409);
  if(!await startSession(c,u.id,hash))return error(c,'가입은 완료되었습니다. 다시 로그인해주세요.',409);return redir(c,'/');
 });
 app.post('/logout',async c=>{const t=getCookie(c,'cb_session');if(t)await run(c,'DELETE FROM sessions WHERE token_hash=?',await digest(t));deleteCookie(c,'cb_session',{path:'/',secure:secure(c),sameSite:'Lax'});cookie(c,'cb_csrf',randomToken(),SESSION_TTL);return redir(c,'/');});
@@ -249,15 +257,21 @@ app.get('/search',async c=>{
  if(!['all','title','body','author'].includes(mode)||!['all','7','30'].includes(period)||(board&&!validSlug(board))||(raw&&!searchCursor(raw)))return error(c,'검색 조건을 확인하세요.');
  const boards=isAdmin(c)?await all<Board>(c,'SELECT * FROM boards ORDER BY sort_order,id LIMIT 100'):await visibleBoards(c);
  const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+select('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자 닉네임']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+input('분류 (정확히 일치)','category',category,'text','maxlength="50"')+select('기간 (한국 시간)','period',[['all','전체'],['7','최근 7일'],['30','최근 30일']],period)+'</div>'+button('검색')+'</form>';
+ const popularEnabled=(await settings(c)).popular_search_enabled==='1',day=searchDay(now());
+ const popular=async()=>popularEnabled?popularMarkup(await all<PopularTerm>(c,popularSql,day-6,day)):'';
  const note='<p class="muted">최신 글부터 검색합니다. 한 번에 최대 '+SEARCH_SPAN+'개의 글 번호 범위를 확인하며, 다음 구간을 선택하면 이전 글을 계속 검색합니다. 열람할 수 없는 본문은 검색하지 않습니다.</p>';
- if(Array.from(q).length<2)return page(c,'통합 검색',searchForm+note+'<p>검색어를 두 글자 이상 입력하세요.</p>');
+ if(Array.from(q).length<2)return page(c,'통합 검색',searchForm+note+await popular()+'<p>검색어를 두 글자 이상 입력하세요.</p>');
  const top=raw?null:await one<{max_id:number}>(c,'SELECT COALESCE(MAX(id),0) AS max_id FROM posts');
  const before=raw?searchCursor(raw)!:searchStart(top?.max_id??0);
  const entries=await searchPosts(c.env.DB,{uid:viewer(c)?.id??0,admin:isAdmin(c),level:level(c)},q,mode as SearchMode,before,board,{category,since});
  const next=searchNext(before,entries),rows=entries.slice(0,SEARCH_TAKE);
+ if(popularEnabled&&!raw&&!board&&!category&&period==='all'&&mode==='all'&&c.req.method==='GET'&&!/prefetch|prerender/i.test((c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''))){
+  const term=approvedTerm(q),ts=now();
+  if(term){try{const d=searchDay(ts),hit=await one<{term_id:number}>(c,recordSearchSql,d,d%30,term,previousSearch(getCookie(c,'cb_popular_search')||'',ts),d,d);if(hit)cookie(c,'cb_popular_search',hit.term_id+'.'+Math.floor(ts/300),300);}catch{console.warn('CloudBoard search aggregation failed');}}
+ }
  const url=(cursor?:number)=>'/search?'+new URLSearchParams({q,mode,board,category,period,...(cursor?{before:String(cursor)}:{})});
  const results=table(['게시판','제목','작성자','날짜'],rows.map(x=>[e(x.board_name),(x.secret?'<span class="notice">비밀글</span> ':'')+link('/board/'+x.slug+'/post/'+x.id,x.title)+(x.readable?'':' <span class="muted">열람 제한</span>'),authorLink(x),fmtDate(x.created_at)]));
- return page(c,'통합 검색',searchForm+note+results+(!rows.length&&next?'<p class="muted">이 구간에는 일치하는 글이 없습니다. 이전 구간을 계속 검색할 수 있습니다.</p>':'')+'<div class="pagination">'+(raw?link(url(),'처음'):'')+(next?link(url(next),'다음 검색 구간'):'')+'</div>');
+ return page(c,'통합 검색',searchForm+note+await popular()+results+(!rows.length&&next?'<p class="muted">이 구간에는 일치하는 글이 없습니다. 이전 구간을 계속 검색할 수 있습니다.</p>':'')+'<div class="pagination">'+(raw?link(url(),'처음'):'')+(next?link(url(next),'다음 검색 구간'):'')+'</div>');
 });
 app.get('/board/:slug',async c=>{
  const {board:b}=await pageFrame(c,false,c.req.param('slug'));if(!b||!allow(c,b.list_level))return error(c,'게시판에 접근할 수 없습니다.',403);
@@ -503,9 +517,9 @@ app.post('/board/:slug/post/:id/scrap',async c=>{
 });
 app.get('/account',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
- const u=await one<{display_name:string;bio:string;profile_public:number;created_at:number}>(c,'SELECT display_name,bio,profile_public,created_at FROM users WHERE id=? AND active=1',v.id);
+ const u=await one<{display_name:string;bio:string;profile_public:number;created_at:number;has_photo:number;signup_policy_id:number|null;signup_agreed_at:number|null}>(c,'SELECT u.display_name,u.bio,u.profile_public,u.created_at,u.signup_policy_id,u.signup_agreed_at,EXISTS(SELECT 1 FROM profile_photos p WHERE p.user_id=u.id) AS has_photo FROM users u WHERE u.id=? AND u.active=1',v.id);
  if(!u)return error(c,'회원정보를 확인할 수 없습니다.',403);
- return page(c,'회원정보','<p>아이디: '+e(v.username)+' · 등급: '+e(v.level)+' · 가입일: '+fmtDate(u.created_at)+'</p>'+form('/account',token(c),input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+area('자기소개','bio',u.bio,'maxlength="500"')+select('공개 프로필','profile_public',[[0,'비공개'],[1,'닉네임과 자기소개만 공개']],u.profile_public)+button('회원정보 저장'))+'<div class="inline">'+link('/account/scraps','스크랩','btn secondary')+link('/account/messages','쪽지','btn secondary')+link('/account/notifications','알림','btn secondary')+link('/account/communications','수신 설정','btn secondary')+link('/account/reports','내 신고 내역','btn secondary')+link('/account/password','계정 및 비밀번호','btn secondary')+(v.role==='member'?link('/account/email','이메일 인증','btn secondary')+link('/account/withdraw','회원 탈퇴','btn secondary'):'')+(u.profile_public?link('/member/'+v.id,'내 공개 프로필','btn secondary'):'')+'</div>');
+ return page(c,'회원정보',(u.has_photo?photoMarkup(v.id):'')+'<p>아이디: '+e(v.username)+' · 등급: '+e(v.level)+' · 가입일: '+fmtDate(u.created_at)+'</p>'+form('/account',token(c),input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+area('자기소개','bio',u.bio,'maxlength="500"')+select('공개 프로필','profile_public',[[0,'비공개'],[1,'닉네임·자기소개·등록한 사진 공개']],u.profile_public)+button('회원정보 저장'))+(u.signup_policy_id?'<p class="muted">가입 안내 버전 #'+e(u.signup_policy_id)+(u.signup_agreed_at?' · 동의 '+fmtDate(u.signup_agreed_at):' · 동의 필수 아님')+'</p>':'')+'<div class="inline">'+link('/account/photo','프로필 사진','btn secondary')+link('/account/scraps','스크랩','btn secondary')+link('/account/messages','쪽지','btn secondary')+link('/account/notifications','알림','btn secondary')+link('/account/communications','수신 설정','btn secondary')+link('/account/reports','내 신고 내역','btn secondary')+link('/account/password','계정 및 비밀번호','btn secondary')+(v.role==='member'?link('/account/email','이메일 인증','btn secondary')+link('/account/withdraw','회원 탈퇴','btn secondary'):'')+(u.profile_public?link('/member/'+v.id,'내 공개 프로필','btn secondary'):'')+'</div>');
 });
 app.post('/account',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
@@ -520,10 +534,10 @@ app.get('/latest-comments',async c=>{
  return page(c,'최신 댓글','<p class="muted">최근 댓글 500개 후보 중 현재 무료로 열람 가능한 공개 글의 최신 20개를 표시합니다. 댓글 본문과 비밀글은 표시하지 않습니다.</p>'+activityTable(rows.slice(0,20)));
 });
 app.get('/member/:id',async c=>{
- const u=await one<{display_name:string;bio:string}>(c,'SELECT display_name,bio FROM users WHERE id=? AND active=1 AND profile_public=1',idOf(c.req.param('id')));
+ const u=await one<{display_name:string;bio:string;has_photo:number}>(c,'SELECT u.display_name,u.bio,EXISTS(SELECT 1 FROM profile_photos p WHERE p.user_id=u.id) AS has_photo FROM users u WHERE u.id=? AND u.active=1 AND u.profile_public=1',idOf(c.req.param('id')));
  if(!u)return error(c,'공개 프로필이 없습니다.',404);
  const posts=await all<ActivityItem>(c,memberPostsSql,idOf(c.req.param('id')),Number.MAX_SAFE_INTEGER,level(c),level(c));
- return page(c,u.display_name+' 님의 프로필','<div class="post-body">'+e(u.bio||'등록된 자기소개가 없습니다.')+'</div><h2>최근 공개 게시글</h2>'+activityTable(posts.slice(0,20))+(viewer(c)&&viewer(c)!.id!==idOf(c.req.param('id'))?link('/account/messages/new?member='+idOf(c.req.param('id')),'쪽지 보내기','btn secondary'):''));
+ return page(c,u.display_name+' 님의 프로필',(u.has_photo?photoMarkup(idOf(c.req.param('id'))):'')+'<div class="post-body">'+e(u.bio||'등록된 자기소개가 없습니다.')+'</div><h2>최근 공개 게시글</h2>'+activityTable(posts.slice(0,20))+(viewer(c)&&viewer(c)!.id!==idOf(c.req.param('id'))?link('/account/messages/new?member='+idOf(c.req.param('id')),'쪽지 보내기','btn secondary'):''));
 });
 app.get('/account/scraps',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
@@ -826,6 +840,7 @@ app.post('/account/password',async c=>{
 
 app.use('/admin/*',async(c,next)=>{if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);await next();});
 mountServiceRoutes(app,{page,error,rate});
+mountMemberExtraRoutes(app,{page,error,rate});
 app.get('/admin/password-reset',async c=>{
  const s=await settings(c);
  return page(c,'비밀번호 찾기 설정',form('/admin/password-reset',token(c),select('이메일 재설정','enabled',[[0,'중지'],[1,'사용']],s.password_reset_enabled||'0')+button('저장'))+'<p class="muted">메일 연결 '+(mailReady(c.env)?'설정됨':'미설정')+' · 실제 발송 가능 주소 및 인증은 운영자가 별도 확인해야 합니다. 인증한 일반 회원만 사용할 수 있으며 15분 일회용 코드로 기존 세션을 모두 해지합니다.</p>',200,true);

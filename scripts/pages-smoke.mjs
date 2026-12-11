@@ -13,11 +13,11 @@ check('home discovery panels',home.body.includes('class="home-feed"')&&home.body
 check('guest home configuration denied',(await get('/admin/home')).status===403);
 check('latest comments page',(await get('/latest-comments')).status===200);
 check('poll page',(await get('/polls')).status===200);
-for(const path of ['/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/staff','/staff/inquiries','/account/inquiries','/password-reset'])check('guest or unconfigured feature denied '+path,(await get(path)).status===403);
+for(const path of ['/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/admin/popular-search','/admin/registration-policy','/admin/profile-photos','/account/photo','/staff','/staff/inquiries','/account/inquiries','/password-reset'])check('guest or unconfigured feature denied '+path,(await get(path)).status===403);
 check('community layout is independent of admin console',home.body.includes('data-ui="public" data-mode="light"')&&home.body.includes('class="public-nav"')&&!home.body.includes('class="nav-pill"')&&!home.body.includes('id="cb-appearance"')&&!home.body.includes('/admin.css'));
-const css=await get('/style.css?v=console-5');check('static CSS served',css.status===200&&css.headers.get('content-type')?.includes('text/css'));check('static CSS cache policy',css.headers.get('cache-control')?.includes('max-age=300'));
+const css=await get('/style.css?v=console-6');check('static CSS served',css.status===200&&css.headers.get('content-type')?.includes('text/css'));check('static CSS cache policy',css.headers.get('cache-control')?.includes('max-age=300'));
 const adminCss=await get('/admin.css?v=1');check('admin-only CSS served',adminCss.status===200&&adminCss.headers.get('content-type')?.includes('text/css')&&adminCss.headers.get('cache-control')?.includes('max-age=300'));
-for(const path of ['/editor.js','/upload.js','/site-popup.js','/appearance.js']){const r=await get(path);check('static '+path,r.status===200&&/javascript/.test(r.headers.get('content-type')||''));}
+for(const path of ['/editor.js','/upload.js','/site-popup.js','/appearance.js','/profile-photo.js']){const r=await get(path);check('static '+path,r.status===200&&/javascript/.test(r.headers.get('content-type')||''));}
 const login=await get('/login');check('login cookie',login.status===200&&login.headers.getSetCookie().some(s=>s.startsWith('cb_csrf=')&&/HttpOnly/i.test(s)&&/SameSite=Lax/i.test(s)&&(!remote||/; Secure/i.test(s))));check('login CSP',login.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
 check('unauthenticated admin denied',(await get('/admin')).status===403);
 check('unauthenticated stats denied',(await get('/admin/stats')).status===403);

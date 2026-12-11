@@ -1,0 +1,78 @@
+// Isolated localhost E2E only, with synthetic member identities and image.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {profilePhoto} from '../tests/fixtures/profile-photo.mjs';
+const base='http://127.0.0.1:8794',admin=new Map(),owner=new Map(),other=new Map(),guest=new Map();
+let count=0;
+function check(name,ok){assert.ok(ok,name);count++;console.log('PASS '+name);}
+async function req(j,path,fields,opts={}){
+ const headers={Origin:opts.origin||base,...opts.headers};if(j.size)headers.Cookie=[...j].map(([k,v])=>k+'='+v).join('; ');
+ let body;if(fields){headers['Content-Type']='application/x-www-form-urlencoded';body=new URLSearchParams({...fields,csrf:opts.noCsrf?'':j.get('cb_csrf')||''});}
+ const r=await fetch(base+path,{method:body?'POST':'GET',headers,body,redirect:'manual'});
+ for(const cookie of r.headers.getSetCookie()){const pair=cookie.split(';')[0],i=pair.indexOf('=');if(pair.slice(i+1))j.set(pair.slice(0,i),pair.slice(i+1));else j.delete(pair.slice(0,i));}
+ const bytes=Buffer.from(await r.arrayBuffer());
+ return {status:r.status,body:bytes.toString('utf8'),bytes,location:r.headers.get('location'),type:r.headers.get('content-type'),cache:r.headers.get('cache-control'),policy:r.headers.get('cross-origin-resource-policy')};
+}
+const creds=JSON.parse(readFileSync('.wrangler/e2e/private/initial-admin.json','utf8'));
+await req(admin,'/login');check('extras admin login',(await req(admin,'/login',{account:creds.username,password:creds.password})).status===303);
+await req(other,'/login');check('extras existing member login',(await req(other,'/login',{account:'qa_service_staff',password:'QA-service-test-1234'})).status===303);
+await req(guest,'/');
+check('extra admin routes protected',(await req(other,'/admin/popular-search')).status===403&&(await req(guest,'/admin/registration-policy')).status===403&&(await req(other,'/admin/profile-photos')).status===403);
+const registration='/admin/registration-policy';
+check('empty mandatory notice rejected',(await req(admin,registration,{notice:'',agreement_required:'1',profile_choice:'1'})).status===400);
+check('policy created',(await req(admin,registration,{notice:'QA versioned notice <b>literal</b>',agreement_required:'1',profile_choice:'1'})).status===303);
+let p=await req(owner,'/register'),version=p.body.match(/name="signup_policy" value="(\d+)"/)?.[1];
+check('signup policy displayed safely',!!version&&p.body.includes('&lt;b&gt;literal&lt;/b&gt;')&&p.body.includes('name="signup_agree"')&&p.body.includes('name="signup_public"'));
+const data={username:'qa_member_extra',email:'qa_member_extra@example.invalid',display_name:'QA Photo Member',password:'QA-member-extra-1234',confirm:'QA-member-extra-1234'};
+check('missing agreement denied',(await req(owner,'/register',{...data,signup_policy:version})).status===409);
+check('new policy replaces old',(await req(admin,registration,{notice:'QA updated notice',agreement_required:'1',profile_choice:'1'})).status===303);
+check('stale agreement denied',(await req(owner,'/register',{...data,signup_policy:version,signup_agree:'1'})).status===409);
+p=await req(owner,'/register');const version2=p.body.match(/name="signup_policy" value="(\d+)"/)?.[1];
+check('new version differs',!!version2&&version2!==version);
+check('signup with current agreement',(await req(owner,'/register',{...data,signup_policy:version2,signup_agree:'1',signup_public:'0'})).status===303);
+let account=await req(owner,'/account');
+check('agreement record appears on own account',account.body.includes('가입 안내 버전 #'+version2)&&account.body.includes('프로필 사진'));
+check('old policy still readable',(await req(admin,registration+'/'+version)).body.includes('&lt;b&gt;literal&lt;/b&gt;'));
+check('existing member has no retroactive agreement',!(await req(other,'/account')).body.includes('가입 안내 버전 #'));
+check('disable signup policy',(await req(admin,registration+'/disable',{})).status===303&&!(await req(guest,'/register')).body.includes('name="signup_policy"'));
+const users=await req(admin,'/admin/users?q=qa_member_extra'),id=users.body.match(/href="\/admin\/users\/(\d+)"/)?.[1];
+check('photo member fixture found',!!id);
+const media='/profile-photo/'+id;
+check('photo upload page owner only',(await req(guest,'/account/photo')).status===403&&(await req(owner,'/account/photo')).body.includes('data-profile-photo'));
+check('malformed photo denied',(await req(owner,'/account/photo',{photo:'invalid'})).status===400);
+check('photo CSRF denied',(await req(owner,'/account/photo',{photo:profilePhoto},{noCsrf:true})).status===403);
+check('photo cross origin denied',(await req(owner,'/account/photo',{photo:profilePhoto},{origin:'https://example.invalid'})).status===403);
+check('photo upload',(await req(owner,'/account/photo',{photo:profilePhoto,user_id:'1'})).status===303);
+const own=await req(owner,media);
+check('own photo exact bytes, MIME and cache policy',own.status===200&&own.type==='image/webp'&&own.bytes.equals(Buffer.from(profilePhoto,'base64'))&&own.cache.includes('no-store')&&own.policy==='same-origin');
+check('private photo denied to all other visitors',(await req(guest,media)).status===404&&(await req(other,media)).status===404&&(await req(admin,media)).status===404);
+check('private profile hidden',(await req(guest,'/member/'+id)).status===404);
+check('explicitly publish profile',(await req(owner,'/account',{display_name:data.display_name,bio:'QA bio',profile_public:'1'})).status===303);
+check('public photo and profile visible',(await req(guest,media)).status===200&&(await req(guest,'/member/'+id)).body.includes('src="'+media+'"'));
+check('hide profile again',(await req(owner,'/account',{display_name:data.display_name,bio:'QA bio',profile_public:'0'})).status===303&&(await req(guest,media)).status===404);
+check('replace existing photo',(await req(owner,'/account/photo',{photo:profilePhoto})).status===303);
+check('photo quota exactly one',(await req(admin,'/admin/profile-photos')).body.includes('1 / 512'));
+check('delete own photo',(await req(owner,'/account/photo/delete',{})).status===303&&(await req(owner,media)).status===404);
+check('photo quota released',(await req(admin,'/admin/profile-photos')).body.includes('0 / 512'));
+check('restore private QA photo for backup',(await req(owner,'/account/photo',{photo:profilePhoto})).status===303);
+const catalog='/admin/popular-search';
+check('bad term rejected',(await req(admin,catalog,{term:'qa@example.invalid'})).status===400);
+check('approved term added',(await req(admin,catalog,{term:'QA Camping'})).status===303);
+check('duplicate term denied',(await req(admin,catalog,{term:'qa camping'})).status===409);
+check('disabled search does not show ranking',(await req(guest,'/search?q=qa+camping')).body.includes('통합 검색')&&!guest.has('cb_popular_search'));
+check('enable ranking',(await req(admin,catalog+'/switch',{enabled:'1'})).status===303);
+check('unapproved search ignored',(await req(guest,'/search?q=unapproved+qa+marker')).status===200&&!guest.has('cb_popular_search'));
+check('prefetch ignored',(await req(guest,'/search?q=qa+camping',undefined,{headers:{'Sec-Purpose':'prefetch'}})).status===200&&!guest.has('cb_popular_search'));
+check('filtered search ignored',(await req(guest,'/search?q=qa+camping&mode=title')).status===200&&!guest.has('cb_popular_search'));
+const initial=await req(guest,'/search?q=qa+camping');
+check('approved first search counted',initial.status===200&&guest.has('cb_popular_search')&&initial.body.includes('class="popular-search"'));
+const termId=guest.get('cb_popular_search').split('.')[0];
+const again=await req(guest,'/search?q=qa+camping');check('repeat search still displays rank',again.status===200&&again.body.includes('qa camping'));
+let adminPage=await req(admin,catalog);
+check('same browser approximate dedup',(adminPage.body.match(/qa camping<\/td><td>1<\/td>/)||[]).length===1);
+check('second member search counts',(await req(other,'/search?q=qa+camping')).status===200&&other.has('cb_popular_search'));
+adminPage=await req(admin,catalog);check('rank totals accurate',adminPage.body.includes('qa camping</td><td>2</td>')&&!adminPage.body.includes('unapproved qa marker'));
+check('disabled term hidden and not counted',(await req(admin,catalog+'/'+termId,{enabled:'0'})).status===303&&!(await req(guest,'/search')).body.includes('class="popular-search"'));
+check('reenable term',(await req(admin,catalog+'/'+termId,{enabled:'1'})).status===303);
+check('global switch disables ranking',(await req(admin,catalog+'/switch',{enabled:'0'})).status===303&&!(await req(guest,'/search')).body.includes('class="popular-search"'));
+console.log('Member/search extras E2E '+count+' passed');
