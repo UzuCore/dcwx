@@ -1,6 +1,6 @@
 {
   "name": "cloudboard",
-  "version": "0.35.0-dev.16",
+  "version": "0.35.0-dev.17",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "editor:prepare": "node scripts/prepare-editor.mjs",
     "dev:editor": "pnpm editor:prepare && wrangler dev --local --ip 127.0.0.1 --assets .wrangler/editor-assets --var EDITOR_GPL:1",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/unit.test.ts tests/storage.test.ts tests/community.test.ts tests/operations.test.ts tests/communications.test.ts tests/identity.test.ts tests/editor.test.ts tests/images.test.ts tests/access-points.test.ts tests/search-admin.test.ts tests/site-content.test.ts tests/page-data.test.ts tests/stats.test.ts tests/admin-charts.test.ts tests/backup.test.mjs tests/pages-target.test.mjs tests/moderation.test.ts tests/admin-bulk.test.ts tests/discovery.test.ts tests/admin-insights.test.ts tests/community-services.test.ts tests/menu-replies-rewards.test.ts tests/member-search-extras.test.ts tests/expiry-thumbnails.test.ts tests/group-access.test.ts tests/staff-items.test.ts tests/legacy-import.test.mjs tests/mail.test.ts tests/social-login.test.ts tests/mail-announcements.test.ts tests/board-presentation.test.ts tests/gnuboard5-converter.test.mjs tests/gnuboard5-rich-files.test.mjs tests/gnuboard5-member-review.test.mjs tests/legacy-attachment-intake.test.mjs",
+    "test": "node --experimental-strip-types --test tests/unit.test.ts tests/storage.test.ts tests/community.test.ts tests/operations.test.ts tests/communications.test.ts tests/identity.test.ts tests/editor.test.ts tests/images.test.ts tests/access-points.test.ts tests/search-admin.test.ts tests/site-content.test.ts tests/page-data.test.ts tests/stats.test.ts tests/admin-charts.test.ts tests/backup.test.mjs tests/pages-target.test.mjs tests/moderation.test.ts tests/admin-bulk.test.ts tests/discovery.test.ts tests/admin-insights.test.ts tests/community-services.test.ts tests/menu-replies-rewards.test.ts tests/member-search-extras.test.ts tests/expiry-thumbnails.test.ts tests/group-access.test.ts tests/staff-items.test.ts tests/legacy-import.test.mjs tests/mail.test.ts tests/social-login.test.ts tests/mail-announcements.test.ts tests/board-presentation.test.ts tests/gnuboard5-converter.test.mjs tests/gnuboard5-rich-files.test.mjs tests/gnuboard5-member-review.test.mjs tests/legacy-attachment-intake.test.mjs tests/gnuboard5-content-review.test.mjs",
     "bench": "node scripts/bench-db.mjs",
     "bench:members": "node scripts/bench-members.mjs",
     "bench:communications": "node scripts/bench-communications.mjs",
@@ -35,6 +35,7 @@
     "inventory:gnuboard5": "node scripts/gnuboard5-files.mjs",
     "review:gnuboard5-members": "node scripts/gnuboard5-member-review.mjs",
     "intake:legacy-attachments": "node scripts/legacy-attachment-intake.mjs",
+    "review:gnuboard5-content": "node scripts/gnuboard5-content-review.mjs",
     "backup:verify": "node scripts/backup.mjs verify"
   },
   "dependencies": {

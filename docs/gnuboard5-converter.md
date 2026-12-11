@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (5차)
+# 그누보드5 전용 오프라인 컨버터 (6차)
 
 ## 범위
 
@@ -178,6 +178,42 @@ pnpm intake:legacy-attachments --snapshot=D:/private-review/review.sqlite --pack
 예약/검증/취소 감사 기록과 원본 대응표, 게시판 비활성·등급10·업로드0 및 비공개 그룹을 유지합니다. 이관 예약이 있는 글의 이동·삭제·비밀 상태 변경, 검토 게시판 공개 또는 검토 그룹 회원 부여는 명시적으로 차단됩니다. 정상 기존 게시판은 영향을 받지 않습니다. 백업 검증기는 일반 첨부와 이관 첨부 예약 합계 및 비공개 대응 관계를 함께 검사합니다. 파일 미러에 대한 검증은 별도의 로컬 명령에서 수행합니다.
 
 실제 R2/D1 게시·다운로드, 비밀/제한 자료 보존 및 공개 승인, 실 운영 요청 예산·예약·GC·원격 장애 복구는 후속 구현 범위입니다. verified는 로컬 파일이 정확하다는 뜻이지 R2 업로드나 공개 허가를 뜻하지 않습니다. 현재 이관 테이블의 파일은 사이트에서 조회하거나 다운로드할 수 없습니다. 운영 DB를 이 검토 SQLite로 덮어쓰지 마세요.
+
+### 11. 전체 원본 본문/댓글 검토 및 에디터 이미지 패키지
+
+앞선 공개 글 전용 변환과 달리, 이 검토 도구는 제한/비밀 자료와 첨부 및 깊은 댓글 답글을 포함한 선택 게시판 전체를 검토합니다. **공개 import:legacy 형식이나 실제 대상 게시글/회원 이관 완료본이 아닙니다.** 원본 HTML은 정적 source-review.sqlite에 그대로 남기고 각 본문 SHA-256, 원본 번호, 대상 slug, 작성자, 날짜, 공지 순서, 비밀 여부, 읽기/다운로드 등급 및 포인트 등 정책, 실제 첨부 해시 참조, 댓글의 원래 부모·깊이·경로를 별도 구조로 정리합니다. 확인되지 않은 대상 ID는 null입니다. 설명할 수 없는 관계나 자료 누락은 검토 플래그 또는 입력 거부로 처리합니다.
+
+다음 명령으로 비공개 입력을 추출합니다(Linux/WSL, 승인된 0700 디렉터리와 0600 정적 검토 DB 필요).
+
+```bash
+python3 -B scripts/gnuboard5-editor-package.py extract \
+  --snapshot=/private/review/source-review.sqlite \
+  --source=g5-old-site --origin=https://www.example.invalid --offset=540 \
+  --output=/private/review/content-review-input.json
+```
+
+추출 입력은 게시판·그룹·선택 글/댓글·첨부 검증 상태·원본 회원 ID로 구성됩니다. 실제 원본 사이트 origin과 시간대 오프셋을 확인하여 지정합니다. 비공개 경로에서 Node 24로 다음 명령을 실행합니다. WSL에서 Node를 사용하지 않는 경우 접근 제한된 파일 전달 경로를 별도로 검토합니다.
+
+```bash
+pnpm review:gnuboard5-content --input=/private/review/content-review-input.json \
+  --output=/private/review/content-review.json
+```
+
+parse5와 기존 에디터 sanitizer로 안전한 미리보기 HTML/텍스트를 생성합니다. 원본 스타일·클래스·지원하지 않는 태그/속성·링크 및 이미지 의존성은 플래그로 표시하며 원문은 삭제하지 않습니다. 이미지는 번호가 있는 검토용 텍스트로 표시합니다. 이미지의 원본 URL은 SHA-256으로 식별하고 명시된 origin 또는 정확한 /data/editor/ 상대 경로만 로컬 경로 후보로 처리합니다. 외부 URL을 다운로드하거나 직접 img src에 넣지 않습니다. HTML2 공백 변환, 긴 본문/댓글, 깊은 답글, 원래 공지 순서, 제한 자료 등은 실제 이관 규칙의 추가 검증이 필요합니다. 미리보기는 원래 외형을 완전히 재현하지 않습니다.
+
+검토 JSON의 실제 SHA-256을 확인한 후 원본 data/editor에서 참조된 고유 파일만 별도 패키지로 복사할 수 있습니다.
+
+```bash
+python3 -B scripts/gnuboard5-editor-package.py pack \
+  --snapshot=/private/review/source-review.sqlite \
+  --review=/private/review/content-review.json --review-sha=REVIEWED_SHA256 \
+  --files-root=/private/gnuboard/data/editor \
+  --output=/private/review/editor-images-package --confirm=private-editor-archive
+```
+
+최대 참조 2,000개, 개별 이미지 20,000,000 bytes, 논리 읽기/복사 예산 512MiB. 원본 해시 및 승인 검토본 해시, 안전한 경로, 링크·파일 상태, 파일 시그니처 및 복사본 SHA-256을 검사합니다. 고유 경로는 한 번씩 검사하고 같은 내용은 패키지 내부에서만 중복 제거합니다. 누락·지원하지 않는 시그니처·안전하지 않은 파일은 별도 상태로 기록하며 정상 파일만 보존합니다. 검토본의 이미지 참조와 패키지 파일 목록을 연결할 수 있습니다. 이 작업은 이미지 디코딩 검증, 악성코드 검사 또는 게시 허가가 아닙니다. 전체 원본 이미지가 있는지 여부는 all_local_sources_present로 표시합니다.
+
+같은 snapshot/review/review-sha/output 인수로 pack 대신 verify를 사용하면 독립적으로 매니페스트/완료 표식과 모든 보존된 객체를 재검증합니다. 기존 출력은 덮어쓰지 않습니다. 원본 및 이 검토 자료는 비공개로 보존하고 Git/웹 루트/운영 R2에 넣지 않습니다. 실제 대상 글/댓글/회원/첨부 ID, 인라인 이미지 URL 치환, 원본 권한 정책의 구현 및 검증은 후속 작업입니다.
 
 ### 검증 및 남은 범위
 
