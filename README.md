@@ -2,7 +2,17 @@
 
 Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판 엔진입니다. 그누보드식 게시판 그룹, 게시판별 권한 및 관리자 기능을 지향합니다. FreeIDX의 소스를 사용하지 않습니다.
 
-## v0.5.0 개발판
+## v0.6.0 개발판
+
+### 회원 탈퇴·복구 및 인증 연동
+
+- 일반 회원은 현재 비밀번호 및 동의 확인 후 탈퇴 요청할 수 있습니다. 즉시 계정 비활성화 및 모든 세션 폐기, 30일 내 기존 비밀번호로 복구 후 재로그인. 관리자 차단과 자발적 탈퇴는 분리하며 관리자 일반 활성화로 탈퇴를 우회할 수 없습니다. 관리자는 자발적 복구를 제한/해제할 수 있습니다. 탈퇴·복구 기록은 감사 로그에 남깁니다.
+- 탈퇴 후 게시글, 포인트, 쪽지 및 계정 정보는 기존 데이터 보존 원칙에 따라 자동 삭제하지 않습니다. 30일 이후 셀프 복구는 불가하며 개인정보 영구 삭제·보존 기간 정책은 별도 운영 결정 및 구현이 필요합니다. 법적 개인정보 정책이 완성되었다는 의미는 아닙니다.
+- Turnstile 선택 연동: 운영자가 실제 위젯의 site key/secret key를 설정하면 로그인·가입·탈퇴 계정 복구에 적용됩니다. `TURNSTILE_SITE_KEY`는 Worker 변수, `TURNSTILE_SECRET_KEY`는 Worker Secret으로 관리하고 `TURNSTILE_REQUIRED=1` 설정으로 미완료 구성을 실패 처리합니다. 실제 위젯 생성·키 설정 전에는 비활성 상태입니다. 5초 검증 타임아웃, 호스트와 action 확인, D1 유일키로 재사용 방지. 기존 빈도 제한·CSRF 유지.
+- 이메일 인증 선택 연동: Cloudflare Email Sending `EMAIL` 바인딩과 `EMAIL_FROM` 발신 주소 설정이 있는 경우 일반 회원의 기존 등록 이메일로 15분 유효 코드 발송. 해시만 저장, 재발급 시 이전 코드 무효, 한 번만 사용, 회원/이메일 바인딩, 비활성화 및 이메일 변경 시 무효화. 회원당 시간당 3회/IP당 시간당 20회/사이트 전체 하루 100회 발송 요청 상한. 발송 실패 시 해당 코드 제거. 로그인·가입의 이메일 인증 의무화 및 비밀번호 찾기는 미구현입니다.
+- 실제 발송 도메인·수신 제한·바인딩 및 실제 Turnstile 키는 이번 배치에서 설정하지 않았습니다. Cloudflare Workers Free의 Email Sending은 계정의 검증된 수신 주소로만 발송할 수 있습니다. 임의의 일반 회원에게 메일을 발송하려면 지원되는 발송 서비스 및 설정이 필요합니다. 추가 유료 활성화 금지. 공식 참고: https://developers.cloudflare.com/changelog/post/2026-11-24-email-sending-workers-free/ 및 https://developers.cloudflare.com/turnstile/get-started/server-side-validation/ .
+
+### 기존 v0.5.0 기능
 
 ### 회원 쪽지·알림 및 게시글 복사
 
@@ -67,6 +77,7 @@ pnpm test
 pnpm bench
 pnpm bench:members
 pnpm bench:communications
+pnpm bench:identity
 pnpm build
 ```
 

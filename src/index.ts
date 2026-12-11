@@ -7,11 +7,12 @@ import { maintain } from './maintenance';
 import { boardOptions, defaultBoardOptions, optionKeys, newSecret, profileBio } from './community';
 import { TRASH_SECONDS, signedPoints, pointMessage, writeFailure } from './operations';
 import { mailBox, mailCondition, messageFailure, type MailBox } from './communications';
+import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mailReady, issueEmailChallenge, confirmEmailChallenge, memberState, type ChallengeConfig, type ChallengeAction, type MailConfig } from './identity';
 
-type Bindings={DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string};
+type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string};
 type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<Board[]>};
 type C=Context<{Bindings:Bindings;Variables:Vars}>;
-type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number};
+type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
 type Group={id:number;name:string;sort_order:number};
 type Post={id:number;board_id:number;author_id:number;title:string;body:string;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;trashed_at:number|null};
 type Comment={id:number;author_id:number;body:string;created_at:number;display_name:string;profile_public:number;parent_id:number|null;edited_at:number};
@@ -50,6 +51,8 @@ async function rate(c:C,key:string,max:number,seconds=900){
  return (r?.hits??max+1)<=max;
 }
 const ip=(c:C)=>c.req.header('CF-Connecting-IP')||'local';
+const FAKE_PASSWORD='pbkdf2-sha256$100000$00000000000000000000000000000000$'+'0'.repeat(64);
+const challenge=(c:C,action:ChallengeAction)=>verifyChallenge(c.env,c.env.DB,field(c,'cf-turnstile-response'),action,new URL(c.req.url).hostname,c.req.header('CF-Connecting-IP'));
 async function startSession(c:C,uid:number,passwordHash:string,admin=false){
  const t=randomToken(),ttl=admin?43200:SESSION_TTL;
  const created=await one<{token_hash:string}>(c,'INSERT INTO sessions(token_hash,user_id,expires_at) SELECT ?,id,? FROM users WHERE id=? AND password_hash=? AND active=1 RETURNING token_hash',await digest(t),now()+ttl,uid,passwordHash);
@@ -63,7 +66,9 @@ const canManage=(c:C,p:{author_id:number})=>!!viewer(c)&&(isAdmin(c)||viewer(c)!
 
 app.use('*',async(c,next)=>{
  c.header('X-Content-Type-Options','nosniff'); c.header('Referrer-Policy','same-origin');
- c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+ const challengePage=challengeMode(c.env)==='ready'&&['/login','/register','/account/recover'].includes(c.req.path);
+ const origin=challengePage?' https://challenges.cloudflare.com':'';
+ c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'"+origin+"; style-src 'self'; img-src 'self' data:; frame-src "+(challengePage?"https://challenges.cloudflare.com":"'none'")+"; connect-src 'self'"+origin+"; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
  c.header('X-Frame-Options','DENY');
  c.header('Cache-Control','private, no-store'); if(secure(c))c.header('Strict-Transport-Security','max-age=31536000');
  if(c.env.DEVELOPMENT_PREVIEW==='1')c.header('X-Robots-Tag','noindex, nofollow');
@@ -89,30 +94,32 @@ app.use('*',async(c,next)=>{
  }
  await next();
 });
-app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.5.0'}));
+app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.6.0'}));
 app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\nDisallow: /\n':'User-agent: *\nDisallow: /admin\nDisallow: /account\n'));
 app.get('/',async c=>{
  const [groups,boards]=await Promise.all([all<Group>(c,'SELECT * FROM board_groups ORDER BY sort_order,id LIMIT 100'),visibleBoards(c)]);
 
  return page(c,'커뮤니티',groups.map(g=>'<h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span></a>').join('')+'</div>').join('')||'<p>게시판이 없습니다.</p>');
 });
-app.get('/login',c=>page(c,'로그인',form('/login',token(c),input('아이디 또는 이메일','account','','text','required autocomplete="username" maxlength="254"')+input('비밀번호','password','','password','required autocomplete="current-password" maxlength="128"')+button('로그인'))));
+app.get('/login',c=>page(c,'로그인',form('/login',token(c),input('아이디 또는 이메일','account','','text','required autocomplete="username" maxlength="254"')+input('비밀번호','password','','password','required autocomplete="current-password" maxlength="128"')+challengeMarkup(c.env,'login')+button('로그인'))+link('/account/recover','탈퇴 계정 복구','btn secondary')));
 app.post('/login',async c=>{
  const account=cut(field(c,'account'),254).toLowerCase(),password=field(c,'password');
  if(!account||password.length>128||!password)return error(c,'로그인 정보를 확인하세요.');
  if(!(await rate(c,'login:ip:'+ip(c),30))||!(await rate(c,'login:account:'+account,8)))return error(c,'로그인 요청이 너무 많습니다.',429);
+ if(!await challenge(c,'login'))return error(c,'보안 인증에 실패했습니다.',403);
  const u=await one<User>(c,'SELECT * FROM users WHERE username=? OR email=?',account,account);
  // Uniform PBKDF2 work even when the account is absent.
- const fake='pbkdf2-sha256$100000$00000000000000000000000000000000$'+'0'.repeat(64);
- const good=await verifyPassword(password,u?.password_hash||fake);
+ const good=await verifyPassword(password,u?.password_hash||FAKE_PASSWORD);
+ // Credential comparison is shared with the recovery flow.
  if(!u||!u.active||!good)return error(c,'로그인 정보를 확인하세요.',403);
  const old=getCookie(c,'cb_session');if(old)await run(c,'DELETE FROM sessions WHERE token_hash=?',await digest(old));
  if(!await startSession(c,u.id,u.password_hash,u.role==='admin'))return error(c,'로그인 정보를 다시 확인하세요.',403);return redir(c,u.role==='admin'?'/admin':'/');
 });
-app.get('/register',async c=>{if((await settings(c)).registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);return page(c,'회원가입',form('/register',token(c),input('아이디 (영문·숫자·밑줄 3~24자)','username','','text','required maxlength="24" autocomplete="username"')+input('닉네임','display_name','','text','required maxlength="40"')+input('이메일','email','','email','required maxlength="254"')+input('비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+button('가입')));});
+app.get('/register',async c=>{if((await settings(c)).registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);return page(c,'회원가입',form('/register',token(c),input('아이디 (영문·숫자·밑줄 3~24자)','username','','text','required maxlength="24" autocomplete="username"')+input('닉네임','display_name','','text','required maxlength="40"')+input('이메일','email','','email','required maxlength="254"')+input('비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+challengeMarkup(c.env,'register')+button('가입')));});
 app.post('/register',async c=>{
  if((await settings(c)).registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);
  if(!(await rate(c,'register:'+ip(c),5,3600)))return error(c,'가입 요청이 너무 많습니다.',429);
+ if(!await challenge(c,'register'))return error(c,'보안 인증에 실패했습니다.',403);
  const username=field(c,'username').trim().toLowerCase(),email=field(c,'email').trim().toLowerCase(),name=cut(field(c,'display_name'),40),password=field(c,'password');
  if((username==='admin'||username==='root')||email==='admin@cloudboard.invalid'||!validUsername(username)||!validEmail(email)||!name||!validPassword(password)||password!==field(c,'confirm'))return error(c,'입력 정보를 확인하세요.');
  const hash=await hashPassword(password);
@@ -278,7 +285,7 @@ app.get('/account',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
  const u=await one<{display_name:string;bio:string;profile_public:number;created_at:number}>(c,'SELECT display_name,bio,profile_public,created_at FROM users WHERE id=? AND active=1',v.id);
  if(!u)return error(c,'회원정보를 확인할 수 없습니다.',403);
- return page(c,'회원정보','<p>아이디: '+e(v.username)+' · 등급: '+e(v.level)+' · 가입일: '+fmtDate(u.created_at)+'</p>'+form('/account',token(c),input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+area('자기소개','bio',u.bio,'maxlength="500"')+select('공개 프로필','profile_public',[[0,'비공개'],[1,'닉네임과 자기소개만 공개']],u.profile_public)+button('회원정보 저장'))+'<div class="inline">'+link('/account/scraps','스크랩','btn secondary')+link('/account/messages','쪽지','btn secondary')+link('/account/notifications','알림','btn secondary')+link('/account/communications','수신 설정','btn secondary')+link('/account/password','계정 및 비밀번호','btn secondary')+(u.profile_public?link('/member/'+v.id,'내 공개 프로필','btn secondary'):'')+'</div>');
+ return page(c,'회원정보','<p>아이디: '+e(v.username)+' · 등급: '+e(v.level)+' · 가입일: '+fmtDate(u.created_at)+'</p>'+form('/account',token(c),input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+area('자기소개','bio',u.bio,'maxlength="500"')+select('공개 프로필','profile_public',[[0,'비공개'],[1,'닉네임과 자기소개만 공개']],u.profile_public)+button('회원정보 저장'))+'<div class="inline">'+link('/account/scraps','스크랩','btn secondary')+link('/account/messages','쪽지','btn secondary')+link('/account/notifications','알림','btn secondary')+link('/account/communications','수신 설정','btn secondary')+link('/account/password','계정 및 비밀번호','btn secondary')+(v.role==='member'?link('/account/email','이메일 인증','btn secondary')+link('/account/withdraw','회원 탈퇴','btn secondary'):'')+(u.profile_public?link('/member/'+v.id,'내 공개 프로필','btn secondary'):'')+'</div>');
 });
 app.post('/account',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
@@ -485,6 +492,62 @@ app.post('/account/notifications/:id/delete',async c=>{
  return redir(c,'/account/notifications');
 });
 
+app.get('/account/withdraw',c=>{
+ const v=viewer(c);if(!v||v.role!=='member')return error(c,'일반 회원만 이용할 수 있습니다.',403);
+ return page(c,'회원 탈퇴 요청','<p class="notice">탈퇴 요청 즉시 모든 로그인 세션이 종료되고 계정이 비활성화됩니다. 30일 이내 기존 비밀번호로 복구할 수 있습니다. 글·댓글·포인트 및 계정 정보는 자동 삭제하지 않으며, 영구 삭제는 별도의 운영 정책이 필요합니다.</p>'+form('/account/withdraw',token(c),input('현재 비밀번호','current','','password','required autocomplete="current-password" maxlength="128"')+'<label><input type="checkbox" name="confirm" value="1" required> 위 내용을 확인했고 탈퇴를 요청합니다.</label>'+button('탈퇴 요청')));
+});
+app.post('/account/withdraw',async c=>{
+ const v=viewer(c);if(!v||v.role!=='member')return error(c,'일반 회원만 이용할 수 있습니다.',403);
+ const current=field(c,'current');
+ if(!current||current.length>128||field(c,'confirm')!=='1')return error(c,'탈퇴 확인 및 비밀번호를 입력하세요.');
+ if(!await rate(c,'withdraw:'+v.id,5,900))return error(c,'요청이 너무 많습니다.',429);
+ const u=await one<{password_hash:string}>(c,"SELECT password_hash FROM users WHERE id=? AND active=1 AND role='member' AND withdrawn_at IS NULL",v.id);
+ if(!u||!await verifyPassword(current,u.password_hash))return error(c,'현재 비밀번호를 확인하세요.',403);
+ const session=getCookie(c,'cb_session');
+ if(!session)return error(c,'다시 로그인하세요.',403);
+ const r=await one<{id:number}>(c,"UPDATE users SET active=0,withdrawn_at=unixepoch(),recovery_blocked=0 WHERE id=? AND role='member' AND active=1 AND withdrawn_at IS NULL AND password_hash=? AND EXISTS(SELECT 1 FROM sessions WHERE user_id=users.id AND token_hash=? AND expires_at>unixepoch()) RETURNING id",v.id,u.password_hash,await digest(session));
+ if(!r)return error(c,'계정 상태가 변경되었습니다.',409);
+ deleteCookie(c,'cb_session',{path:'/',secure:secure(c),sameSite:'Lax'});cookie(c,'cb_csrf',randomToken(),SESSION_TTL);
+ return redir(c,'/account/withdrawn');
+});
+app.get('/account/withdrawn',c=>page(c,'탈퇴 요청 안내','<p>정상 처리된 탈퇴 요청은 계정이 비활성화됩니다. 계정 정보는 보존되며 30일 이내 복구할 수 있습니다.</p>'+link('/account/recover','계정 복구','btn secondary')));
+app.get('/account/recover',c=>{
+ if(viewer(c))return error(c,'로그아웃 후 이용하세요.',403);
+ return page(c,'탈퇴 계정 복구','<p class="muted">본인이 탈퇴를 요청한 일반 회원만 30일 이내 복구할 수 있습니다. 관리자 차단 계정과 복구 제한 계정은 대상이 아닙니다.</p>'+form('/account/recover',token(c),input('아이디 또는 이메일','account','','text','required autocomplete="username" maxlength="254"')+input('기존 비밀번호','password','','password','required autocomplete="current-password" maxlength="128"')+challengeMarkup(c.env,'recover')+button('복구 요청')));
+});
+app.post('/account/recover',async c=>{
+ if(viewer(c))return error(c,'로그아웃 후 이용하세요.',403);
+ const account=cut(field(c,'account'),254).toLowerCase(),password=field(c,'password');
+ if(!account||!password||password.length>128)return error(c,'계정 정보를 확인하세요.');
+ if(!await rate(c,'login:ip:'+ip(c),30)||!await rate(c,'login:account:'+account,8))return error(c,'요청이 너무 많습니다.',429);
+ if(!await challenge(c,'recover'))return error(c,'보안 인증에 실패했습니다.',403);
+ const u=await one<User>(c,'SELECT id,password_hash,role,active,withdrawn_at,recovery_blocked FROM users WHERE username=? OR email=?',account,account);
+ const good=await verifyPassword(password,u?.password_hash||FAKE_PASSWORD);
+ if(!u||!good||u.role!=='member'||u.active||u.withdrawn_at===null||u.recovery_blocked||u.withdrawn_at+RECOVERY_SECONDS<=now())return error(c,'복구할 수 없는 계정이거나 정보가 일치하지 않습니다.',403);
+ const r=await one<{id:number}>(c,"UPDATE users SET active=1,withdrawn_at=NULL WHERE id=? AND role='member' AND active=0 AND withdrawn_at=? AND withdrawn_at+2592000>unixepoch() AND recovery_blocked=0 AND password_hash=? RETURNING id",u.id,u.withdrawn_at,u.password_hash);
+ if(!r)return error(c,'복구할 수 없는 계정이거나 정보가 일치하지 않습니다.',403);
+ return redir(c,'/login');
+});
+app.get('/account/email',async c=>{
+ const v=viewer(c);if(!v||v.role!=='member')return error(c,'일반 회원만 이용할 수 있습니다.',403);
+ const u=await one<{email:string;email_verified_at:number|null}>(c,'SELECT email,email_verified_at FROM users WHERE id=? AND active=1',v.id);
+ if(!u)return error(c,'회원정보가 없습니다.',403);
+ return page(c,'이메일 인증','<p>등록 이메일: '+e(u.email)+'</p>'+(u.email_verified_at?'<p>인증 완료 · '+fmtDate(u.email_verified_at)+'</p>':!mailReady(c.env)?'<p class="notice">현재 이메일 발송 서비스가 연결되지 않았습니다. 인증은 아직 사용할 수 없습니다.</p>':'<p class="muted">인증 코드는 등록된 이메일로만 발송되며 15분 동안 유효합니다.</p>'+form('/account/email/request',token(c),button('인증 코드 발송'))+form('/account/email/confirm',token(c),input('이메일 인증 코드','code','','text','required minlength="64" maxlength="64" autocomplete="off"')+button('인증 확인'))));
+});
+app.post('/account/email/request',async c=>{
+ const v=viewer(c);if(!v||v.role!=='member'||!mailReady(c.env))return error(c,'이메일 인증을 사용할 수 없습니다.',403);
+ if(!await rate(c,'email-send:'+v.id,3,3600)||!await rate(c,'email-send-ip:'+ip(c),20,3600)||!await rate(c,'email-send-global',100,86400))return error(c,'인증 요청이 너무 많습니다.',429);
+ const u=await one<{id:number;email:string}>(c,"SELECT id,email FROM users WHERE id=? AND active=1 AND role='member' AND email_verified_at IS NULL",v.id);
+ if(!u||!await issueEmailChallenge(c.env,c.env.DB,u))return error(c,'인증 메일을 발송하지 못했습니다.',409);
+ return page(c,'인증 코드 발송','<p>인증 메일 발송 요청을 처리했습니다. 이메일을 확인하세요.</p>'+link('/account/email','코드 입력','btn secondary'));
+});
+app.post('/account/email/confirm',async c=>{
+ const v=viewer(c);if(!v||v.role!=='member'||!mailReady(c.env))return error(c,'이메일 인증을 사용할 수 없습니다.',403);
+ if(!await rate(c,'email-confirm:'+v.id,10,900))return error(c,'인증 요청이 너무 많습니다.',429);
+ if(!await confirmEmailChallenge(c.env.DB,v.id,field(c,'code').trim()))return error(c,'인증 코드가 올바르지 않거나 만료되었습니다.',409);
+ return redir(c,'/account/email');
+});
+
 app.get('/account/password',c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
  return page(c,v.role==='admin'?'관리자 계정 변경':'비밀번호 변경',form('/account/password',token(c),(v.role==='admin'?input('새 관리자 아이디','username',v.username,'text','required minlength="3" maxlength="24" autocomplete="username"'):'')+input('현재 비밀번호','current','','password','required autocomplete="current-password" maxlength="128"')+input('새 비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('새 비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+button('변경 및 모든 세션 로그아웃')));
@@ -594,9 +657,9 @@ app.get('/admin',async c=>{
  if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);
  const counts=await one<{users:number;boards:number;posts:number;comments:number}>(c,'SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM boards) boards,(SELECT COUNT(*) FROM posts WHERE deleted=0) posts,(SELECT COUNT(*) FROM comments WHERE deleted=0) comments');
  const metrics=[['회원',counts?.users],['게시판',counts?.boards],['게시글',counts?.posts],['댓글',counts?.comments]];
- return page(c,'운영 현황','<div class="metrics">'+metrics.map(([n,v])=>'<div class="metric">'+e(n)+'<strong>'+e(v)+'</strong></div>').join('')+'</div><h2>시스템</h2><p>CloudBoard 0.5.0 · D1 · 한국어</p><p class="muted">첨부파일은 비용 보호 한도를 적용합니다.</p>'+link('/admin/storage','저장소 사용량','btn secondary'),200,true);
+ return page(c,'운영 현황','<div class="metrics">'+metrics.map(([n,v])=>'<div class="metric">'+e(n)+'<strong>'+e(v)+'</strong></div>').join('')+'</div><h2>시스템</h2><p>CloudBoard 0.6.0 · D1 · 한국어</p><p class="muted">첨부파일은 비용 보호 한도를 적용합니다.</p>'+link('/admin/storage','저장소 사용량','btn secondary'),200,true);
 });
-app.get('/admin/settings',async c=>{const s=await settings(c);return page(c,'환경설정',form('/admin/settings',token(c),input('사이트 이름','site_name',s.site_name,'text','required maxlength="80"')+area('사이트 소개','site_description',s.site_description,'maxlength="500"')+select('회원가입','registration',[[1,'허용'],[0,'중지']],s.registration)+select('신규 회원 기본 등급','default_member_level',levels.slice(1,10),s.default_member_level||'2')+select('포인트 사용','points_enabled',[[0,'사용 안 함'],[1,'사용']],s.points_enabled||'0')+input('가입 포인트 (0~10000)','signup_points',s.signup_points||'0','number','min="0" max="10000"')+select('회원 쪽지 발송','messages_enabled',[[1,'허용'],[0,'중지']],s.messages_enabled)+select('댓글·답글 알림 생성','notifications_enabled',[[1,'사용'],[0,'중지']],s.notifications_enabled)+button('저장')),200,true);});
+app.get('/admin/settings',async c=>{const s=await settings(c);return page(c,'환경설정',form('/admin/settings',token(c),input('사이트 이름','site_name',s.site_name,'text','required maxlength="80"')+area('사이트 소개','site_description',s.site_description,'maxlength="500"')+select('회원가입','registration',[[1,'허용'],[0,'중지']],s.registration)+select('신규 회원 기본 등급','default_member_level',levels.slice(1,10),s.default_member_level||'2')+select('포인트 사용','points_enabled',[[0,'사용 안 함'],[1,'사용']],s.points_enabled||'0')+input('가입 포인트 (0~10000)','signup_points',s.signup_points||'0','number','min="0" max="10000"')+select('회원 쪽지 발송','messages_enabled',[[1,'허용'],[0,'중지']],s.messages_enabled)+select('댓글·답글 알림 생성','notifications_enabled',[[1,'사용'],[0,'중지']],s.notifications_enabled)+button('저장'))+'<h2>가입·인증 연결 상태</h2><p>Turnstile: '+e(challengeMode(c.env)==='ready'?'키 설정됨':challengeMode(c.env)==='off'?'미연결':'설정 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'발송 미연결')+'</p><p class="muted">실제 인증 서비스는 외부 설정과 연결 검증이 필요합니다.</p>',200,true);});
 app.post('/admin/settings',async c=>{const name=cut(field(c,'site_name'),80);if(!name)return error(c,'사이트 이름을 입력하세요.');await c.env.DB.batch([stmt(c,'UPDATE settings SET value=? WHERE key=?',name,'site_name'),stmt(c,'UPDATE settings SET value=? WHERE key=?',cut(field(c,'site_description'),500),'site_description'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'registration')==='1'?'1':'0','registration'),stmt(c,'UPDATE settings SET value=? WHERE key=?',String(intRange(field(c,'default_member_level'),1,9,intRange((await settings(c)).default_member_level,1,9,2))),'default_member_level'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'points_enabled')===''?(await settings(c)).points_enabled:field(c,'points_enabled')==='1'?'1':'0','points_enabled'),stmt(c,'UPDATE settings SET value=? WHERE key=?',String(signedPoints(field(c,'signup_points'),0,10000,signedPoints((await settings(c)).signup_points,0,10000,0))),'signup_points'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'messages_enabled')===''?(await settings(c)).messages_enabled:field(c,'messages_enabled')==='1'?'1':'0','messages_enabled'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'notifications_enabled')===''?(await settings(c)).notifications_enabled:field(c,'notifications_enabled')==='1'?'1':'0','notifications_enabled'),stmt(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,'settings.update','site')]);return redir(c,'/admin/settings');});
 app.get('/admin/groups',async c=>{const groups=await all<Group>(c,'SELECT * FROM board_groups ORDER BY sort_order,id LIMIT 100');return page(c,'게시판 그룹',table(['번호','그룹명','순서','관리'],groups.map(g=>[String(g.id),e(g.name),String(g.sort_order),link('/admin/groups/'+g.id,'수정')]))+'<h2>그룹 추가</h2>'+form('/admin/groups',token(c),input('그룹명','name','','text','required maxlength="80"')+input('순서','sort_order','0','number','min="0" max="9999"')+button('추가')),200,true);});
 app.post('/admin/groups',async c=>{const name=cut(field(c,'name'),80);if(!name)return error(c,'그룹명을 입력하세요.');const r=await one<{id:number}>(c,'INSERT INTO board_groups(name,sort_order) VALUES (?,?) ON CONFLICT DO NOTHING RETURNING id',name,intRange(field(c,'sort_order'),0,9999,0));if(!r)return error(c,'동일한 그룹명이 있습니다.',409);await audit(c,'group.create',String(r.id));return redir(c,'/admin/groups');});
@@ -639,19 +702,43 @@ app.get('/admin/users',async c=>{
  const q=cut(c.req.query('q')||'',80),status=c.req.query('status')||'',grade=c.req.query('level')||'',before=idOf(c.req.query('before')),after=before?0:idOf(c.req.query('after'));
  const where:string[]=[],args:unknown[]=[];
  if(q){const like='%'+escapeLike(q)+'%';where.push("(username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')");args.push(like,like,like);}
- if(status==='0'||status==='1'){where.push('active=?');args.push(Number(status));}
+ if(status==='withdrawn'){where.push('withdrawn_at IS NOT NULL');}
+ else if(status==='0'||status==='1'){where.push('active=? AND withdrawn_at IS NULL');args.push(Number(status));}
  if(/^[1-9]$|^10$/.test(grade)){where.push('level=?');args.push(Number(grade));}
  if(before||after){where.push(before?'id<?':'id>?');args.push(before||after);}
- const result=await all<User>(c,'SELECT id,username,email,display_name,role,level,active,created_at,point_balance FROM users'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY id '+(after?'ASC':'DESC')+' LIMIT 51',...args);
+ const result=await all<User>(c,'SELECT id,username,email,display_name,role,level,active,created_at,point_balance,withdrawn_at,recovery_blocked,email_verified_at FROM users'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY id '+(after?'ASC':'DESC')+' LIMIT 51',...args);
  const rows=result.slice(0,50);if(after)rows.reverse();
  const url=(key='',id=0)=>'/admin/users?'+new URLSearchParams({q,status,level:grade,...(key?{[key]:String(id)}:{})});
- const filters='<form method="get" action="/admin/users"><div class="form-grid">'+input('아이디·닉네임·이메일 검색','q',q,'search','maxlength="80"')+select('회원 상태','status',[['','전체'],[1,'정상'],[0,'차단']],status)+select('회원 등급','level',[['','전체'],...levels.slice(1)],grade)+'</div>'+button('검색')+'</form>';
+ const filters='<form method="get" action="/admin/users"><div class="form-grid">'+input('아이디·닉네임·이메일 검색','q',q,'search','maxlength="80"')+select('회원 상태','status',[['','전체'],[1,'정상'],[0,'차단'],['withdrawn','탈퇴']],status)+select('회원 등급','level',[['','전체'],...levels.slice(1)],grade)+'</div>'+button('검색')+'</form>';
  const prev=rows.length&&(after?result.length>50:!!before),next=rows.length&&(after||result.length>50);
- return page(c,'회원 관리',filters+table(['ID','아이디','닉네임','이메일','등급','상태','포인트','가입일','관리'],rows.map(u=>[String(u.id),e(u.username),e(u.display_name),e(u.email),e(u.role==='admin'?'최고관리자':u.level),u.active?'정상':'차단',e(u.point_balance.toLocaleString('ko-KR')),fmtDate(u.created_at),u.role==='admin'?'보호됨':link('/admin/users/'+u.id,'수정')+' · '+link('/admin/points?user_id='+u.id,'포인트')]))+'<div class="pagination">'+(before||after?link(url(),'처음'):'')+(prev?link(url('after',rows[0].id),'이전'):'')+(next?link(url('before',rows[rows.length-1].id),'다음'):'')+'</div>',200,true);
+ return page(c,'회원 관리',filters+table(['ID','아이디','닉네임','이메일','등급','상태','포인트','가입일','관리'],rows.map(u=>[String(u.id),e(u.username),e(u.display_name),e(u.email)+(u.email_verified_at?' · 인증':' · 미인증'),e(u.role==='admin'?'최고관리자':u.level),memberState(u,now()),e(u.point_balance.toLocaleString('ko-KR')),fmtDate(u.created_at),u.role==='admin'?'보호됨':link('/admin/users/'+u.id,'수정')+' · '+link('/admin/points?user_id='+u.id,'포인트')]))+'<div class="pagination">'+(before||after?link(url(),'처음'):'')+(prev?link(url('after',rows[0].id),'이전'):'')+(next?link(url('before',rows[rows.length-1].id),'다음'):'')+'</div>',200,true);
 });
-app.get('/admin/users/:id',async c=>{const u=await one<User>(c,'SELECT id,username,email,display_name,role,level,active FROM users WHERE id=?',idOf(c.req.param('id')));if(!u||u.role==='admin')return error(c,'관리자 계정은 보호됩니다.',403);return page(c,'회원 수정',form('/admin/users/'+u.id,token(c),input('아이디','username',u.username,'text','readonly')+input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+select('등급','level',levels.slice(1,10),u.level)+select('상태','active',[[1,'정상'],[0,'차단']],u.active)+button('저장')),200,true);});
-app.post('/admin/users/:id',async c=>{const id=idOf(c.req.param('id')),u=await one<User>(c,'SELECT id,role FROM users WHERE id=?',id);if(!u||u.role==='admin')return error(c,'관리자 계정은 보호됩니다.',403);const name=cut(field(c,'display_name'),40),lvl=intRange(field(c,'level'),1,9,2),active=field(c,'active')==='1'?1:0;if(!name)return error(c,'닉네임을 입력하세요.');await c.env.DB.batch([stmt(c,'UPDATE users SET display_name=?,level=?,active=? WHERE id=? AND role=?',name,lvl,active,id,'member'),stmt(c,'DELETE FROM sessions WHERE user_id=?',id),stmt(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,'member.update',String(id))]);return redir(c,'/admin/users');});
-app.get('/admin/audit',async c=>{const logs=await all<{action:string;target:string;created_at:number;display_name:string}>(c,'SELECT a.action,a.target,a.created_at,u.display_name FROM audit_log a JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 100');return page(c,'운영 기록',table(['작업','대상','관리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)])),200,true);});
+app.get('/admin/users/:id',async c=>{
+ const u=await one<User>(c,'SELECT id,username,email,display_name,role,level,active,withdrawn_at,recovery_blocked,email_verified_at FROM users WHERE id=?',idOf(c.req.param('id')));
+ if(!u||u.role==='admin')return error(c,'관리자 계정은 보호됩니다.',403);
+ const info='<p>이메일: '+e(u.email)+' · '+(u.email_verified_at?'인증 완료':'미인증')+' · 상태: '+e(memberState(u,now()))+'</p>';
+ if(u.withdrawn_at!==null)return page(c,'탈퇴 회원 관리',info+'<p>탈퇴 요청일: '+fmtDate(u.withdrawn_at)+' · 복구 기한: '+fmtDate(u.withdrawn_at+RECOVERY_SECONDS)+'</p><p class="muted">일반 회원 활성화로 탈퇴를 우회할 수 없습니다. 본인 복구 허용 여부만 변경할 수 있습니다.</p>'+form('/admin/users/'+u.id+'/recovery',token(c),'<input type="hidden" name="withdrawn_at" value="'+u.withdrawn_at+'">'+select('본인 복구','blocked',[[0,'허용'],[1,'차단']],u.recovery_blocked)+button('복구 정책 저장')),200,true);
+ return page(c,'회원 수정',info+form('/admin/users/'+u.id,token(c),input('아이디','username',u.username,'text','readonly')+input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+select('등급','level',levels.slice(1,10),u.level)+select('상태','active',[[1,'정상'],[0,'차단']],u.active)+button('저장')),200,true);
+});
+app.post('/admin/users/:id',async c=>{
+ const id=idOf(c.req.param('id')),u=await one<User>(c,'SELECT id,role,withdrawn_at FROM users WHERE id=?',id);
+ if(!u||u.role==='admin')return error(c,'관리자 계정은 보호됩니다.',403);
+ if(u.withdrawn_at!==null)return error(c,'탈퇴 회원은 복구 정책 화면에서 관리하세요.',409);
+ const name=cut(field(c,'display_name'),40),lvl=intRange(field(c,'level'),1,9,2),active=field(c,'active')==='1'?1:0;
+ if(!name)return error(c,'닉네임을 입력하세요.');
+ const result=await c.env.DB.batch([stmt(c,"UPDATE users SET display_name=?,level=?,active=? WHERE id=? AND role='member' AND withdrawn_at IS NULL RETURNING id",name,lvl,active,id),stmt(c,"DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND withdrawn_at IS NULL)",id,id),stmt(c,"INSERT INTO audit_log(actor_id,action,target) SELECT ?,'member.update',CAST(id AS TEXT) FROM users WHERE id=? AND role='member' AND withdrawn_at IS NULL",viewer(c)!.id,id)]);
+ if(!result[0].results.length)return error(c,'회원 상태가 변경되었습니다.',409);
+ return redir(c,'/admin/users');
+});
+app.post('/admin/users/:id/recovery',async c=>{
+ const id=idOf(c.req.param('id')),when=idOf(field(c,'withdrawn_at')),blocked=field(c,'blocked');
+ if(!id||!when||!['0','1'].includes(blocked))return error(c,'복구 정책을 확인하세요.');
+ if(!await rate(c,'recovery-policy:'+viewer(c)!.id,60,3600))return error(c,'요청이 너무 많습니다.',429);
+ const r=await one<{id:number}>(c,"UPDATE users SET recovery_blocked=? WHERE id=? AND role='member' AND active=0 AND withdrawn_at=? RETURNING id",Number(blocked),id,when);
+ if(!r)return error(c,'탈퇴 회원 상태가 변경되었습니다.',409);
+ await audit(c,'member.recovery_policy',id+':'+blocked);return redir(c,'/admin/users/'+id);
+});
+app.get('/admin/audit',async c=>{const logs=await all<{action:string;target:string;created_at:number;display_name:string}>(c,'SELECT a.action,a.target,a.created_at,u.display_name FROM audit_log a JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 100');return page(c,'운영 기록',table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)])),200,true);});
 app.notFound(c=>error(c,'페이지가 없습니다.',404));
 app.onError((err,c)=>{console.error('CloudBoard request failed',err.name);return c.html('<!doctype html><html lang="ko"><meta charset="utf-8"><h1>일시적인 오류입니다.</h1><p>다시 시도해주세요.</p></html>',500);});
 export default {fetch:app.fetch,scheduled:async(controller:ScheduledController,env:Bindings,ctx:ExecutionContext)=>{ctx.waitUntil(maintain(env.DB,env.FILES,Math.floor(controller.scheduledTime/1000)).then(result=>console.log('CloudBoard maintenance',result)).catch(()=>console.error('CloudBoard maintenance failed; will retry')));}};
