@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (6차)
+# 그누보드5 전용 오프라인 컨버터 (7차)
 
 ## 범위
 
@@ -214,6 +214,24 @@ python3 -B scripts/gnuboard5-editor-package.py pack \
 최대 참조 2,000개, 개별 이미지 20,000,000 bytes, 논리 읽기/복사 예산 512MiB. 원본 해시 및 승인 검토본 해시, 안전한 경로, 링크·파일 상태, 파일 시그니처 및 복사본 SHA-256을 검사합니다. 고유 경로는 한 번씩 검사하고 같은 내용은 패키지 내부에서만 중복 제거합니다. 누락·지원하지 않는 시그니처·안전하지 않은 파일은 별도 상태로 기록하며 정상 파일만 보존합니다. 검토본의 이미지 참조와 패키지 파일 목록을 연결할 수 있습니다. 이 작업은 이미지 디코딩 검증, 악성코드 검사 또는 게시 허가가 아닙니다. 전체 원본 이미지가 있는지 여부는 all_local_sources_present로 표시합니다.
 
 같은 snapshot/review/review-sha/output 인수로 pack 대신 verify를 사용하면 독립적으로 매니페스트/완료 표식과 모든 보존된 객체를 재검증합니다. 기존 출력은 덮어쓰지 않습니다. 원본 및 이 검토 자료는 비공개로 보존하고 Git/웹 루트/운영 R2에 넣지 않습니다. 실제 대상 글/댓글/회원/첨부 ID, 인라인 이미지 URL 치환, 원본 권한 정책의 구현 및 검증은 후속 작업입니다.
+
+### 12. 전체 자료의 실제 대상 DB 비공개 스테이징
+
+`0032_legacy_private_review.sql`과 `pnpm stage:legacy-private`는 승인된 본문/댓글 검토, 회원 목록, 첨부 및 에디터 이미지 매니페스트를 서로 대조하고 최신 스키마의 신뢰할 수 있는 CloudBoard 로컬 SQL 백업에서 별도의 대상 SQLite를 생성합니다. 이전 단계의 검토 JSON을 또 만드는 작업과 달리 실제 boards 및 board_groups 행을 생성하고, 원문/작성자/깊은 댓글/첨부·이미지 참조를 해당 게시판의 실제 ID에 연결합니다. 다만 일반 posts/comments/users/attachments 테이블의 활성 자료로 가져오는 기능은 아닙니다.
+
+입력은 앞선 단계에서 검증한 원본 추출 JSON, 회원 roster JSON, 첨부·이미지 package manifest.json 및 complete.json입니다. 원본 snapshot SHA-256의 일치, 본문 검토의 재계산 해시, 각 승인 매니페스트와 회원 목록의 SHA-256, 원래 참조 개수와 대상 slug, 작성자별 건수 및 원본 본문 해시를 검사합니다. 실제 객체 파일의 독립 verify를 먼저 실행해야 합니다. 이 명령은 객체 본체를 다시 복사하거나 R2에 올리지 않습니다.
+
+```powershell
+pnpm stage:legacy-private --snapshot=D:/private/target.sql --content=D:/private/content-review-input.json --roster=D:/private/member-roster.json --attachment-manifest=D:/private/attachments-package/manifest.json --attachment-complete=D:/private/attachments-package/complete.json --image-manifest=D:/private/editor-images-package/manifest.json --image-complete=D:/private/editor-images-package/complete.json --review-sha=REVIEWED_CONTENT_SHA256 --roster-sha=REVIEWED_ROSTER_SHA256 --attachment-sha=REVIEWED_ATTACHMENT_SHA256 --image-sha=REVIEWED_IMAGE_SHA256 --actor=1
+```
+
+기본은 메모리 검토입니다. 승인된 해시를 실제 64자리 소문자 값으로 바꾸고 새 파일에 `--output=D:/private/target-review.sqlite --confirm=stage-private`를 추가하면 원본 백업을 변경하지 않고 새 SQLite를 생성합니다. Windows에서는 비공개 상위 폴더 ACL을 먼저 설정합니다. Linux 파일 권한 0600. 검토본을 운영 DB로 덮어쓰면 안 됩니다.
+
+실제 대상 게시판은 비활성/등급10/업로드0/검색 비활성, 빈 비공개 그룹으로 생성합니다. 별도 legacy_review_* 테이블은 원문(신뢰할 수 있는 원본이지만 렌더링 금지), 안전한 검토 미리보기, 원본 회원·정책·공지·부모 답글, 파일 해시 및 이미지 참조 상태를 보존합니다. 최대5개 배치/게시판20/회원5000/글5000/댓글15000/첨부 패키지100/이미지 참조2000. 이 상태에서는 정상 글 작성·이동, 공개, 그룹 회원 부여 및 검토 데이터 직접 삭제를 차단합니다. 기존 사이트의 사용자, 글·댓글, 설정, 포인트, 세션, 일반 첨부 및 저장 용량은 그대로 유지합니다. 저장 객체는 로컬 패키지 참조일 뿐이며 실제 R2 공간을 차지하지 않습니다. 동일 배치 재실행은 멱등, 다른 해시 또는 slug 충돌은 거부합니다.
+
+오프라인 함수 bindReviewedMember/revokeReviewedMember는 관리자가 실제 신원을 별도로 검증한 기존 활성 이메일 인증 회원과 원본 일반 회원의 일대일 대응을 기록/철회합니다. 검토 증거의 SHA-256은 검토 결과의 기록이지 신원 인증 자체가 아닙니다. 원본 관리자·탈퇴·차단 등 수동 검토 대상은 이 일반 회원 대응으로 연결하지 않습니다. 자동 가입, 이메일/비밀번호/역할/포인트 승계, 로그인 권한 부여 없음. 실제 승격 전에 계정과 검토 증거를 다시 확인해야 합니다. 공개 승격 및 기존 관리자 대응은 별도 구현이 필요합니다.
+
+백업 검증기는 검토 배치 수량, 본문 해시, 게시판 비공개 상태, 부모 댓글 및 첨부 관계를 검사합니다. 이 단계의 생성 완료는 공개 이관 완료가 아닙니다. 대상 게시판 ID는 사용한 로컬 백업에 따라 달라지며 실 운영 ID로 가정해서는 안 됩니다. 실제 운영 이관은 아직 지원하지 않으며 누락 이미지/외부 이미지/권한 및 재인증/원본 HTML 렌더링 검토와 안전한 승격·파일 적용 작업이 필요합니다.
 
 ### 검증 및 남은 범위
 

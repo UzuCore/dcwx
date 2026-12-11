@@ -1,6 +1,7 @@
 // Validate only trusted Wrangler exports, in a new in-memory SQLite database.
 import {DatabaseSync,constants} from 'node:sqlite';
 import {readFileSync,statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 export const MAX_DUMP_BYTES=64*1024*1024;
 export function restoreTrustedDump(file){
  const bytes=statSync(file).size;
@@ -87,6 +88,14 @@ export function verifyDatabase(db){
   }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_import_batches'").get()){
    if(db.prepare("SELECT 1 FROM legacy_import_batches b WHERE b.board_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='board') OR b.post_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='post') OR b.comment_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='comment') LIMIT 1").get())throw Error('Legacy import provenance mismatch');
+  }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_review_batches'").get()){
+   const badCounts=db.prepare("SELECT 1 FROM legacy_review_batches x WHERE x.board_count<>(SELECT COUNT(*) FROM legacy_review_boards WHERE source=x.source) OR x.member_count<>(SELECT COUNT(*) FROM legacy_review_members WHERE source=x.source) OR x.post_count<>(SELECT COUNT(*) FROM legacy_review_posts WHERE source=x.source) OR x.comment_count<>(SELECT COUNT(*) FROM legacy_review_comments WHERE source=x.source) OR x.attachment_count<>(SELECT COUNT(*) FROM legacy_review_files WHERE source=x.source) OR x.image_count<>(SELECT COUNT(*) FROM legacy_review_images WHERE source=x.source) LIMIT 1").get();
+   const badHold=db.prepare("SELECT 1 FROM legacy_review_boards r JOIN legacy_review_batches x ON x.source=r.source JOIN boards b ON b.id=r.board_id JOIN board_groups g ON g.id=b.group_id WHERE g.id<>x.group_id OR g.members_only<>1 OR b.enabled<>0 OR b.list_level<>10 OR b.read_level<>10 OR b.write_level<>10 OR b.comment_level<>10 OR b.download_level<>10 OR b.upload_count<>0 OR b.search_enabled<>0 OR EXISTS(SELECT 1 FROM group_members WHERE group_id=g.id) OR EXISTS(SELECT 1 FROM posts WHERE board_id=b.id) LIMIT 1").get();
+   const badParent=db.prepare("SELECT 1 FROM legacy_review_comments c LEFT JOIN legacy_review_comments p ON p.id=c.parent_id WHERE (c.depth=0 AND c.parent_id IS NOT NULL) OR (c.depth>0 AND (p.id IS NULL OR p.source<>c.source OR p.post_id<>c.post_id OR p.depth<>c.depth-1)) LIMIT 1").get();
+   const badFile=db.prepare("SELECT 1 FROM legacy_review_files f WHERE NOT EXISTS(SELECT 1 FROM legacy_review_posts p WHERE p.source=f.source AND p.id=f.post_id AND p.external_id=f.source_write) AND NOT EXISTS(SELECT 1 FROM legacy_review_comments c WHERE c.source=f.source AND c.post_id=f.post_id AND c.external_id=f.source_write) LIMIT 1").get();
+   if(badCounts||badHold||badParent||badFile||db.prepare('SELECT 1 FROM legacy_review_batches r JOIN legacy_import_batches x ON x.source=r.source LIMIT 1').get()||db.prepare('SELECT COUNT(*) AS n FROM legacy_review_batches').get().n>5)throw Error('Private legacy content invariant failed');
+   for(const table of ['legacy_review_posts','legacy_review_comments'])for(const r of db.prepare('SELECT source_body,source_body_sha256 FROM '+table).iterate())if(createHash('sha256').update(r.source_body).digest('hex')!==r.source_body_sha256)throw Error('Private legacy body hash mismatch');
   }
   return counts;
 }
