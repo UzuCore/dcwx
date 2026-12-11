@@ -2,12 +2,20 @@
 
 Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판 엔진입니다. 그누보드식 게시판 그룹, 게시판별 권한 및 관리자 기능을 지향합니다. FreeIDX의 소스를 사용하지 않습니다.
 
-## Pages 메인 사이트 운영 (개발판 v0.35.0-dev.8)
+## Pages 메인 사이트 운영 (개발판 v0.35.0-dev.9)
 
 - 메인 접속 주소: https://dcwxx.pages.dev (사용자가 생성한 프로젝트의 고정 접속 주소; 현재 프로젝트 이름 `dcwx`, 이전 `dcwx-a15.pages.dev` 프로젝트는 삭제 완료). Cloudflare Pages Advanced Mode에서 `src/pages.ts`가 기존 Hono 엔진의 HTTP 요청을 직접 처리합니다. 별도 HTTP Worker 프록시를 호출하지 않습니다. D1·R2는 기존 자원을 연결하며 스키마·계정·파일의 이전이나 복제는 필요하지 않습니다.
 - `pnpm dev:pages`로 로컬 Pages 에디터 개발 서버(http://127.0.0.1:8787)를 실행합니다. `pnpm db:local` 선행. `pnpm build:pages`는 라이선스 제한이 있는 에디터 자산을 제외한 로컬 빌드입니다. `pnpm deploy:pages`는 실제 개발 사이트 직접 업로드이므로 권한과 기존 `wrangler.preview.jsonc`의 바인딩을 확인한 경우에만 실행합니다. 배포 시 고정 호스트와 정확히 일치하는 기존 프로젝트를 조회하여 프로젝트 이름 변경에도 대응하며, 불일치하면 배포하지 않습니다. CI는 배포하지 않고 격리 로컬 DB의 Pages HTTP 및 예약 작업을 검증합니다.
 - 생성된 빌드만 별도 Pages 설정 디렉터리로 복사해 배포합니다. `.wrangler/pages-*`에는 D1/R2 설정과 생성된 번들만 보존하고 비밀값은 포함하지 않습니다. `_routes.json`으로 정적 CSS/JS를 엣지에서 직접 제공하고 엔진 요청을 Functions에서 실행합니다. 소스·설정 파일은 배포하지 않습니다. 미리보기 호스트의 동적 요청은 정식 Pages 주소 외 차단하며, 검색 엔진 노출 및 가입 기본 중지를 유지합니다. 도메인 변경으로 기존 로그인 쿠키는 재사용되지 않아 새 주소에서 로그인해야 합니다.
 - 기존 Worker는 `src/cron.ts`의 30분 간격 자동 정리 전용으로 유지합니다. `node scripts/prepare-cron.mjs --live`로 생성한 `wrangler.cron.preview.jsonc`를 명시적으로 지정하여 배포하며, `workers_dev:false`, `preview_urls:false`로 HTTP 접속을 차단합니다. 기존 전체 Worker 설정과 소스는 향후 복귀를 위해 보존합니다. 개인용 관리자 전용 TinyMCE, 이메일/Turnstile 실제 연결 미완료, 운영 보안 검증 조건은 기존과 같습니다.
+
+## v0.35.0-dev.9 — 기존 회원 Google 소셜 로그인
+
+- 기본 비활성인 Google OpenID Connect 서버 측 Authorization Code + PKCE(S256) 연동을 추가했습니다. 정확한 origin과 환경 변수 확인, 기존 인증된 일반 회원의 현재 비밀번호·활성 세션·명시적 연결을 요구합니다. Google의 검증된 이메일과 등록 이메일이 일치해야 하지만 이메일 일치만으로 자동 연결 또는 가입하지 않습니다. 관리자 소셜 로그인 및 다른 제공자는 미지원입니다.
+- 5분짜리 일회용 상태 및 브라우저/클라이언트/연결 세션 바인딩, 현재 계정 정보 지문 확인, 기존 CSRF·Origin·Turnstile 및 IP/회원/사이트 요청 한도를 적용합니다. 고정 HTTPS 토큰·JWKS 주소, 리다이렉트 금지, 하나의 8초 제한 및 응답별 32KiB 상한, WebCrypto RS256 서명·issuer·audience·azp·nonce·만료·인증 이메일 검증. 원본 Google subject 및 Google 비밀번호·ID/access/refresh token·인증 코드·PKCE verifier는 지속 저장하지 않습니다.
+- `/account/social`에서 연결 및 해제. 해제 시 모든 해당 회원 세션 종료, 이메일/인증 상태/비밀번호/역할·활성 상태 변경 시 자동 해제. 기존 비밀번호와 계정·게시글·포인트 보존. `/admin/social`은 환경 설정 형식 및 집계만 표시합니다. 설정 및 실제 연동은 [소셜 로그인 안내](docs/social-login.md) 참조.
+- `0028_social_login.sql`은 기존 데이터 보존형 마이그레이션. 연결 5,000개, 진행 상태 1,000개, 만료 정리 200개씩 처리. 로컬 SQLite 5,000개 연결·999개 진행 상태/100회 중앙값: 인덱스 조회 0.0020ms, 세션 삽입 0.0113ms, 일회용 상태 소비 0.0097ms, 상태 시작 0.0127ms. `node --experimental-strip-types scripts/bench-social-login.mjs` 재현. 신규 기능의 로컬 측정값이며 원격 지연·비용 및 이전 버전 대비 향상 수치가 아닙니다.
+- 검증: 단위·DB 151/151(신규 7), HTTP 819/819(신규 19), Pages smoke 64/64, 커서/정렬 및 로컬 D1 SQL 백업 218898 bytes 복원·기존 이관 검토본 검증 성공. 일반/개인용 Pages 빌드 PASS. 합성 RSA 키와 모의 fetch로 제공자 검증, 실제 Pages는 미설정 상태로 검사했습니다. 실제 Google 클라이언트 연결, 활성화된 브라우저 로그인/연결/해제 및 최종 원격 검증은 미완료입니다. 제공자 키 설정·유료 활성화·원격 마이그레이션·배포 없음.
 
 ## v0.35.0-dev.8 — 계정 메일 연동 및 공지 수신 동의
 

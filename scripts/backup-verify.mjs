@@ -71,6 +71,9 @@ export function verifyDatabase(db){
    if(!db.prepare('SELECT 1 FROM mail_usage WHERE id=1 AND day_attempts<=month_attempts AND day_attempts BETWEEN 0 AND 100 AND month_attempts BETWEEN 0 AND 1000').get())throw Error('Mail budget mismatch');
    if(db.prepare("SELECT 1 FROM mail_subscriptions s JOIN users u ON u.id=s.user_id WHERE u.role<>'member' OR u.active<>1 OR u.withdrawn_at IS NOT NULL OR u.email_verified_at IS NULL LIMIT 1").get()||db.prepare('SELECT COUNT(*) AS n FROM mail_subscriptions').get().n>5000)throw Error('Mail subscription invariant failed');
   }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='social_accounts'").get()){
+   if(db.prepare("SELECT 1 FROM social_accounts a JOIN users u ON u.id=a.user_id WHERE u.role<>'member' OR u.active<>1 OR u.withdrawn_at IS NOT NULL OR u.email_verified_at IS NULL LIMIT 1").get()||db.prepare('SELECT COUNT(*) AS n FROM social_accounts').get().n>5000||db.prepare('SELECT COUNT(*) AS n FROM social_pending').get().n>1000)throw Error('Social account invariant failed');
+  }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_import_batches'").get()){
    if(db.prepare("SELECT 1 FROM legacy_import_batches b WHERE b.board_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='board') OR b.post_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='post') OR b.comment_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='comment') LIMIT 1").get())throw Error('Legacy import provenance mismatch');
   }

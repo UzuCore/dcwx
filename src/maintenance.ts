@@ -7,6 +7,7 @@ import {pruneBulk} from './admin-bulk';
 import {prunePasswordResets} from './password-reset';
 import {prunePopular} from './popular-search';
 import {settleExpiry} from './point-expiry';
+import {pruneSocial} from './social-login';
 export async function maintain(db:D1Database,bucket:R2Bucket|undefined,ts:number){
  // Expiry indexes + bounded batches prevent one cron invocation from scanning/deleting the entire database.
  const sessions=await db.prepare('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at<=? ORDER BY expires_at LIMIT 200)').bind(ts).run();
@@ -20,6 +21,7 @@ export async function maintain(db:D1Database,bucket:R2Bucket|undefined,ts:number
  const passwordResets=await prunePasswordResets(db,ts);
  const popular=await prunePopular(db,ts);
  const expiredPoints=await settleExpiry(db);
+ const social=await pruneSocial(db,ts);
  await db.prepare('UPDATE operation_status SET maintenance_at=? WHERE id=1 AND maintenance_at<?').bind(ts,ts).run();
- return {sessions:sessions.meta.changes,limits:limits.meta.changes,attachments,visits:visits.meta.changes,reports:reports.meta.changes,bulk:bulk.meta.changes,passwordResets:passwordResets.meta.changes,popular:popular.meta.changes,expiredPoints:expiredPoints.results.length,...communications,...identity};
+ return {sessions:sessions.meta.changes,limits:limits.meta.changes,attachments,visits:visits.meta.changes,reports:reports.meta.changes,bulk:bulk.meta.changes,passwordResets:passwordResets.meta.changes,popular:popular.meta.changes,expiredPoints:expiredPoints.results.length,social:social.meta.changes,...communications,...identity};
 }

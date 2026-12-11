@@ -30,6 +30,8 @@ import {mountMemberExtraRoutes} from './member-extra-routes';
 import {mountGroupAccessRoutes} from './group-access-routes';
 import {mountStaffItemRoutes} from './staff-item-routes';
 import {mountMailRoutes} from './mail-routes';
+import {mountSocialRoutes} from './social-routes';
+import {socialMode,type SocialConfig} from './social-login';
 import {registrationPolicy,registrationFields,signupChoice,signupSql} from './registration-policy';
 import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
 import {photoMarkup} from './profile-photo';
@@ -45,7 +47,7 @@ import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
 import {homeConfig,validHomeConfig,HOME_KEYS,loadHomeRows,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 
-export type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
+export type Bindings=ChallengeConfig & MailConfig & SocialConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
 export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
 export type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
@@ -121,7 +123,7 @@ const canManage=(c:C,p:{author_id:number})=>!!viewer(c)&&(isAdmin(c)||viewer(c)!
 
 app.use('*',async(c,next)=>{
  c.header('X-Content-Type-Options','nosniff'); c.header('Referrer-Policy','same-origin');
- const challengePage=challengeMode(c.env)==='ready'&&['/login','/register','/account/recover','/password-reset'].includes(c.req.path);
+ const challengePage=challengeMode(c.env)==='ready'&&['/login','/register','/account/recover','/password-reset','/auth/google'].includes(c.req.path);
  const richEditorPage=c.req.method==='GET'&&editorEnabled(c.env,true)&&(/^(?:\/board\/[a-z0-9-]+\/(?:write|post\/\d+\/edit)|\/admin\/site-content\/page(?:\/\d+)?)$/.test(c.req.path));
  const origin=challengePage?' https://challenges.cloudflare.com':'';
  c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'"+origin+"; style-src 'self'"+(richEditorPage?" 'unsafe-inline'":"")+"; img-src 'self' data:; frame-src "+(challengePage?"https://challenges.cloudflare.com":richEditorPage?"'self'":"'none'")+"; connect-src 'self'"+origin+"; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -184,7 +186,7 @@ app.get('/content/:slug',async c=>{
  const row=await publishedPage(c.env.DB,c.req.param('slug'),level(c),now());
  return row?page(c,row.title,'<div class="post-body'+(row.body_html?' rich-body':'')+'">'+renderBody(row)+'</div>'):error(c,'페이지가 없습니다.',404);
 });
-app.get('/login',c=>page(c,'로그인',form('/login',token(c),input('아이디 또는 이메일','account','','text','required autocomplete="username" maxlength="254"')+input('비밀번호','password','','password','required autocomplete="current-password" maxlength="128"')+challengeMarkup(c.env,'login')+button('로그인'))+link('/account/recover','탈퇴 계정 복구','btn secondary')+link('/password-reset','비밀번호 찾기','btn secondary')));
+app.get('/login',c=>page(c,'로그인',form('/login',token(c),input('아이디 또는 이메일','account','','text','required autocomplete="username" maxlength="254"')+input('비밀번호','password','','password','required autocomplete="current-password" maxlength="128"')+challengeMarkup(c.env,'login')+button('로그인'))+link('/account/recover','탈퇴 계정 복구','btn secondary')+link('/password-reset','비밀번호 찾기','btn secondary')+(!viewer(c)&&socialMode(c.env,new URL(c.req.url).origin)==='ready'?link('/auth/google','Google 로그인','btn secondary'):'')));
 app.get('/password-reset',async c=>{
  if((await settings(c)).password_reset_enabled!=='1'||!mailReady(c.env))return error(c,'비밀번호 찾기가 현재 비활성화되어 있습니다.',403);
  return page(c,'비밀번호 찾기',form('/password-reset/request',token(c),input('인증한 이메일','email','','email','required maxlength="254" autocomplete="email"')+challengeMarkup(c.env,'password-reset')+button('재설정 코드 요청'))+'<p class="muted">이메일 인증을 완료한 일반 회원만 이용 가능합니다. 관리자 계정과 탈퇴·차단 계정은 제외합니다.</p><h2>코드로 변경</h2>'+form('/password-reset/confirm',token(c),input('이메일 재설정 코드','code','','text','required minlength="64" maxlength="64" autocomplete="one-time-code"')+input('새 비밀번호','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+button('비밀번호 변경')));
@@ -525,7 +527,7 @@ app.get('/account',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
  const u=await one<{display_name:string;bio:string;profile_public:number;created_at:number;has_photo:number;signup_policy_id:number|null;signup_agreed_at:number|null}>(c,'SELECT u.display_name,u.bio,u.profile_public,u.created_at,u.signup_policy_id,u.signup_agreed_at,EXISTS(SELECT 1 FROM profile_photos p WHERE p.user_id=u.id) AS has_photo FROM users u WHERE u.id=? AND u.active=1',v.id);
  if(!u)return error(c,'회원정보를 확인할 수 없습니다.',403);
- return page(c,'회원정보',(u.has_photo?photoMarkup(v.id):'')+'<p>아이디: '+e(v.username)+' · 등급: '+e(v.level)+' · 가입일: '+fmtDate(u.created_at)+'</p>'+form('/account',token(c),input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+area('자기소개','bio',u.bio,'maxlength="500"')+select('공개 프로필','profile_public',[[0,'비공개'],[1,'닉네임·자기소개·등록한 사진 공개']],u.profile_public)+button('회원정보 저장'))+(u.signup_policy_id?'<p class="muted">가입 안내 버전 #'+e(u.signup_policy_id)+(u.signup_agreed_at?' · 동의 '+fmtDate(u.signup_agreed_at):' · 동의 필수 아님')+'</p>':'')+'<div class="inline">'+link('/account/photo','프로필 사진','btn secondary')+link('/account/scraps','스크랩','btn secondary')+link('/account/messages','쪽지','btn secondary')+link('/account/notifications','알림','btn secondary')+link('/account/communications','수신 설정','btn secondary')+link('/account/reports','내 신고 내역','btn secondary')+link('/account/password','계정 및 비밀번호','btn secondary')+(v.role==='member'?link('/account/email','이메일 인증','btn secondary')+link('/account/mail-preferences','공지 메일 수신 설정','btn secondary')+link('/account/withdraw','회원 탈퇴','btn secondary'):'')+(u.profile_public?link('/member/'+v.id,'내 공개 프로필','btn secondary'):'')+'</div>');
+ return page(c,'회원정보',(u.has_photo?photoMarkup(v.id):'')+'<p>아이디: '+e(v.username)+' · 등급: '+e(v.level)+' · 가입일: '+fmtDate(u.created_at)+'</p>'+form('/account',token(c),input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+area('자기소개','bio',u.bio,'maxlength="500"')+select('공개 프로필','profile_public',[[0,'비공개'],[1,'닉네임·자기소개·등록한 사진 공개']],u.profile_public)+button('회원정보 저장'))+(u.signup_policy_id?'<p class="muted">가입 안내 버전 #'+e(u.signup_policy_id)+(u.signup_agreed_at?' · 동의 '+fmtDate(u.signup_agreed_at):' · 동의 필수 아님')+'</p>':'')+'<div class="inline">'+link('/account/photo','프로필 사진','btn secondary')+link('/account/scraps','스크랩','btn secondary')+link('/account/messages','쪽지','btn secondary')+link('/account/notifications','알림','btn secondary')+link('/account/communications','수신 설정','btn secondary')+link('/account/reports','내 신고 내역','btn secondary')+link('/account/password','계정 및 비밀번호','btn secondary')+(v.role==='member'?link('/account/email','이메일 인증','btn secondary')+link('/account/mail-preferences','공지 메일 수신 설정','btn secondary')+link('/account/social','소셜 로그인 설정','btn secondary')+link('/account/withdraw','회원 탈퇴','btn secondary'):'')+(u.profile_public?link('/member/'+v.id,'내 공개 프로필','btn secondary'):'')+'</div>');
 });
 app.post('/account',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
@@ -865,6 +867,7 @@ mountMemberExtraRoutes(app,{page,error,rate});
 mountGroupAccessRoutes(app,{page,error,rate});
 mountStaffItemRoutes(app,{page,error,rate});
 mountMailRoutes(app,{page,error,rate});
+mountSocialRoutes(app,{page,error,rate,challenge});
 app.get('/admin/password-reset',async c=>{
  const s=await settings(c);
  return page(c,'비밀번호 찾기 설정',form('/admin/password-reset',token(c),select('이메일 재설정','enabled',[[0,'중지'],[1,'사용']],s.password_reset_enabled||'0')+button('저장'))+'<p class="muted">메일 연결 '+(mailReady(c.env)?'설정됨':'미설정')+' · 실제 발송 가능 주소 및 인증은 운영자가 별도 확인해야 합니다. 인증한 일반 회원만 사용할 수 있으며 15분 일회용 코드로 기존 세션을 모두 해지합니다.</p>',200,true);
