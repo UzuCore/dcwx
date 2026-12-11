@@ -8,6 +8,7 @@ import {runImport} from './legacy-import.mjs';
 import {runConverter} from './gnuboard5-convert.mjs';
 import {fixtureDump,fixtureConfig,post,comment} from '../tests/fixtures/gnuboard5.mjs';
 import {inventoryGnuboard5} from './gnuboard5-files.mjs';
+import {runIntake} from './legacy-attachment-intake.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -77,5 +78,46 @@ try{
   const inventory=inventoryGnuboard5(fileDump,config,fileRoot);
   assert.equal(inventory.complete,true);assert.equal(inventory.verified_bytes,fileBytes.length);assert.equal(inventory.files[0].sha256,createHash('sha256').update(fileBytes).digest('hex'));
   console.log('Gnuboard5 local attachment inventory and SHA-256 PASS');
+  // Exercise the actual Wrangler-export-derived archive and a separate local
+  // object mirror. No original R2 state, remote credentials or live bucket.
+  const pkg=join(dir,'intake-package'),pkgObjects=join(pkg,'objects'),intakeDir=join(dir,'intake-stage');
+  mkdirSync(pkg,{mode:0o700});mkdirSync(pkgObjects,{mode:0o700});
+  const sha=createHash('sha256').update(fileBytes).digest('hex'),bytes=fileBytes.length;
+  writeFileSync(join(pkgObjects,sha+'.blob'),fileBytes,{mode:0o600});
+  const policy={bo_list_level:1,bo_read_level:1,bo_download_level:1,bo_read_point:0,bo_download_point:0,bo_use_secret:1,bo_device:'both',bo_use_cert:'',gr_id:'public',gr_use_access:0,gr_device:'both'};
+  const manifest=JSON.stringify({format:'cloudboard-private-attachment-package-v1',source_snapshot_sha256:createHash('sha256').update(syntheticDump).digest('hex'),scope:{free:config.boards[0].slug},boards:{free:{target_slug:config.boards[0].slug,target_name:'QA archive',policy,posts:1,comments:2}},summary:{files:1,logical_bytes:bytes,unique_objects:1,unique_bytes:bytes,ordinary_upload_limit_bytes:20000000},files:[{source_board:'free',target_slug:config.boards[0].slug,source_id:1,source_post_id:1,source_kind:'post',slot:0,source_path:'free/qa.bin',original_name:'QA.bin',bytes,sha256:sha,blob:'objects/'+sha+'.blob',restricted_thread:false,above_ordinary_limit:false,target_post_id:null,target_attachment_id:null,publication:'held_private_admin_review'}],count_adjustments:[],policy:{public:false,local_only:true,remote_upload:false,d1_rows_created:false,ordinary_upload_limit_changed:false,requires_admin_review:true}});
+  const manifestSha=createHash('sha256').update(manifest).digest('hex');
+  writeFileSync(join(pkg,'manifest.json'),manifest,{mode:0o600});
+  writeFileSync(join(pkg,'complete.json'),JSON.stringify({format:'cloudboard-private-attachment-complete-v1',manifest_sha256:manifestSha,files:1,unique_objects:1,unique_bytes:bytes,remote_uploaded:false}),{mode:0o600});
+  const archive=new DatabaseSync(g5stage,{readOnly:true});
+  let batchSha,quotaBefore;
+  try{batchSha=archive.prepare('SELECT digest FROM legacy_import_batches WHERE source=?').get(config.source).digest;quotaBefore=archive.prepare('SELECT used_bytes FROM storage_quota WHERE id=1').get().used_bytes}finally{archive.close()}
+  const intakeArgs={snapshot:g5stage,packagePath:pkg,source:config.source,manifestSha,batchSha,actor};
+  const stageFingerprint=createHash('sha256').update(readFileSync(g5stage)).digest('hex');
+  assert.equal((await runIntake(intakeArgs)).eligible,1);
+  const staged=await runIntake({...intakeArgs,output:intakeDir,confirm:'stage-private'});
+  assert.equal(staged.files,1);assert.equal(staged.bytes,bytes);assert.equal(staged.remote_uploaded,false);
+  assert.equal((await runIntake({...intakeArgs,output:intakeDir,confirm:'stage-private',resume:true})).reserved,0);
+  const checked=new DatabaseSync(join(intakeDir,'review.sqlite'),{readOnly:true});
+  let objectKey;
+  try{
+   verifyDatabase(checked);const row=checked.prepare('SELECT object_key,state,bytes FROM legacy_attachment_intake WHERE source=?').get(config.source);
+   assert.equal(row.state,'verified');assert.equal(row.bytes,bytes);objectKey=row.object_key;
+   assert.equal(checked.prepare('SELECT used_bytes FROM storage_quota WHERE id=1').get().used_bytes,quotaBefore+bytes);
+  }finally{checked.close()}
+  const localBucket=join(dir,'intake-r2-only'),r2Object='cloudboard-files/'+objectKey,download=join(dir,'intake-r2-readback.bin');
+  const localR2=(verb,args=[])=>{
+   const result=spawnSync(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'r2','object',verb,r2Object,'--local','--persist-to',localBucket,'--config',join(dir,'wrangler.jsonc'),...args],{encoding:'utf8',timeout:60000});
+   assert.equal(result.status,0,'Isolated local R2 '+verb+' failed');
+  };
+  localR2('put',['--file',join(intakeDir,'objects',objectKey.slice(7)+'.blob'),'--content-type','application/octet-stream','--storage-class','Standard']);
+  localR2('get',['--file',download]);assert.equal(createHash('sha256').update(readFileSync(download)).digest('hex'),sha);
+  localR2('delete');
+  assert.equal((await runIntake({...intakeArgs,output:intakeDir,confirm:'stage-private',cancel:true})).removed,1);
+  const cancelled=new DatabaseSync(join(intakeDir,'review.sqlite'),{readOnly:true});
+  try{verifyDatabase(cancelled);assert.equal(cancelled.prepare('SELECT used_bytes FROM storage_quota WHERE id=1').get().used_bytes,quotaBefore)}finally{cancelled.close()}
+  assert.equal(createHash('sha256').update(readFileSync(g5stage)).digest('hex'),stageFingerprint);
+  assert.equal(fingerprint(),before);
+  console.log('Private attachment intake -> local mirror -> isolated local R2 readback -> cleanup PASS');
  }
 }finally{rmSync(dir,{recursive:true,force:true});}
