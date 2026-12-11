@@ -238,17 +238,24 @@ app.post('/board/:slug/post/:id/attachments/:aid/delete',async c=>{
  return redir(c,'/board/'+b.slug+'/post/'+p.id);
 });
 
-app.get('/account/password',c=>viewer(c)?page(c,'비밀번호 변경',form('/account/password',token(c),input('현재 비밀번호','current','','password','required autocomplete="current-password" maxlength="128"')+input('새 비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('새 비밀번호 확인','confirm','','password','required maxlength="128" autocomplete="new-password"')+button('변경 및 모든 세션 로그아웃'))):error(c,'로그인이 필요합니다.',403));
+app.get('/account/password',c=>{
+ const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
+ return page(c,v.role==='admin'?'관리자 계정 변경':'비밀번호 변경',form('/account/password',token(c),(v.role==='admin'?input('새 관리자 아이디','username',v.username,'text','required minlength="3" maxlength="24" autocomplete="username"'):'')+input('현재 비밀번호','current','','password','required autocomplete="current-password" maxlength="128"')+input('새 비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('새 비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+button('변경 및 모든 세션 로그아웃')));
+});
 app.post('/account/password',async c=>{
  const v=viewer(c);if(!v)return error(c,'로그인이 필요합니다.',403);
  if(!await rate(c,'password:'+v.id,5,900))return error(c,'요청이 너무 많습니다.',429);
  const current=field(c,'current'),password=field(c,'password');
  if(!current||current.length>128||!validPassword(password)||password!==field(c,'confirm')||current===password)return error(c,'비밀번호를 확인하세요.');
- const u=await one<{password_hash:string}>(c,'SELECT password_hash FROM users WHERE id=? AND active=1',v.id);
+ const u=await one<{password_hash:string;username:string;role:string}>(c,'SELECT password_hash,username,role FROM users WHERE id=? AND active=1',v.id);
  if(!u||!await verifyPassword(current,u.password_hash))return error(c,'현재 비밀번호를 확인하세요.',403);
+ const requested=field(c,'username').trim().toLowerCase();
+ if(u.role!=='admin'&&requested&&requested!==u.username)return error(c,'아이디 변경 권한이 없습니다.',403);
+ const username=u.role==='admin'&&requested?requested:u.username;
+ if(!validUsername(username))return error(c,'아이디 형식을 확인하세요.',400);
  const next=await hashPassword(password);
- const result=await c.env.DB.batch([stmt(c,'UPDATE users SET password_hash=? WHERE id=? AND active=1 AND password_hash=? RETURNING id',next,v.id,u.password_hash),stmt(c,'DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)',v.id,v.id,next)]);
- if(!result[0].results.length)return error(c,'계정 상태가 변경되었습니다. 다시 시도하세요.',409);
+ const result=await c.env.DB.batch([stmt(c,'UPDATE users SET username=?,password_hash=? WHERE id=? AND active=1 AND role=? AND username=? AND password_hash=? AND NOT EXISTS(SELECT 1 FROM users AS other WHERE other.username=? AND other.id<>?) RETURNING id',username,next,v.id,u.role,u.username,u.password_hash,username,v.id),stmt(c,'DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)',v.id,v.id,next)]);
+ if(!result[0].results.length)return error(c,'사용 중인 아이디이거나 계정 상태가 변경되었습니다. 다시 시도하세요.',409);
  deleteCookie(c,'cb_session',{path:'/',secure:secure(c),sameSite:'Lax'});cookie(c,'cb_csrf',randomToken(),SESSION_TTL);return redir(c,'/login');
 });
 
