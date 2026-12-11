@@ -1,9 +1,9 @@
 import {escapeHtml as e} from './security';
 import {form,select,button,link,table,fmtDate} from './views';
-import {trendChart,activitySeries,visitSeries} from './admin-charts';
+import {trendChart,activitySeries,visitSeries,operationMeter} from './admin-charts';
 import {VISIT_CAP,VISIT_SECONDS,ACTIVITY_LIMIT,dayStart,type loadStats,type OperationStatus} from './stats';
 export function statsMarkup(data:Awaited<ReturnType<typeof loadStats>>,enabled:boolean,csrf:string,days:7|30){
- const t=data.rows[0],num=(n:number)=>e(n.toLocaleString('ko-KR'));
+ const t=data.rows[0],num=(n:number)=>e(n.toLocaleString('ko-KR')),peak=Math.max(1,...data.boards.map(b=>b.n));
  return form('/admin/stats',csrf,select('방문 집계','enabled',[[0,'중지'],[1,'사용']],enabled?'1':'0')+button('저장'))+
  '<p class="muted">정확한 개인 수나 동시 접속자 수가 아닙니다. 식별자 없이 5분 구간만 기억하는 쿠키를 사용합니다. 브라우저·기기·쿠키 초기화·동시 요청·자동화 트래픽에 따라 차이가 있습니다. IP, 사용자 ID, 방문 경로 및 검색어는 저장하지 않습니다. 구간당 최대 '+VISIT_CAP+'건, 일 최대 '+(86400/VISIT_SECONDS*VISIT_CAP).toLocaleString('ko-KR')+'건의 성공 집계로 제한합니다. 비동기 수집 실패 시 서비스는 계속되며 누락될 수 있습니다. 31일 보존.</p>'+
  '<div class="metrics"><div class="metric">오늘 첫 방문 브라우저(근사)<strong>'+num(t.first_visits)+'</strong></div><div class="metric">최근 3개 5분 구간 활동<strong>'+num(data.recent.guests+data.recent.members)+'</strong></div><div class="metric">최근 비회원 / 회원 활동<strong>'+num(data.recent.guests)+' / '+num(data.recent.members)+'</strong></div></div>'+
@@ -12,7 +12,7 @@ export function statsMarkup(data:Awaited<ReturnType<typeof loadStats>>,enabled:b
  '<p class="muted">가입·게시글·댓글은 현재 보존된 레코드의 생성 시각 기준입니다. 삭제/차단 상태도 포함하며 완전 삭제된 기록은 포함되지 않습니다. 각 종류 최대 '+ACTIVITY_LIMIT.toLocaleString('ko-KR')+'건 최근 기록 집계.'+(data.limited.some(Boolean)?' 상한 도달: '+e(['가입','게시글','댓글'].filter((_,i)=>data.limited[i]).join(', '))+'의 이전 기록이 누락될 수 있습니다.':'')+'</p>'+
  '<div class="stats-chart-grid">'+trendChart('방문 활동 추이',data.rows,visitSeries,enabled?'기록된 5분 구간 활동 · 오늘은 집계 진행 중':'집계 중지 · 보존 기록만 표시, 0에는 미수집 포함')+trendChart('회원·게시판 활동 추이',data.rows,activitySeries,'선택 기간의 보존된 생성 기록 · 오늘은 진행 중'+(data.limited.some(Boolean)?' · 일부 이전 기록 누락 가능':''))+'</div>'+
  table(['날짜','첫 방문(근사)','비회원 활동','회원 활동','상한 구간','가입','게시글','댓글'],data.rows.map(r=>[e(fmtDate(dayStart(r.day))),num(r.first_visits),num(r.guests),num(r.members),num(r.capped),num(r.users),num(r.posts),num(r.comments)]))+
- '<h2>게시판별 생성 기록 (상위 20)</h2>'+table(['게시판','게시글 기록'],data.boards.map(b=>[link('/admin/boards/'+b.id,b.name),num(b.n)]));
+ '<h2>게시판별 생성 기록 (상위 20)</h2><p class="muted">막대는 조회 기간 내 가장 많은 기록이 있는 게시판을 기준으로 비교합니다.</p>'+table(['게시판','게시글 기록','상대 활동량'],data.boards.map(b=>[link('/admin/boards/'+b.id,b.name),num(b.n),operationMeter(b.n,peak)]));
 }
 const dateTime=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'medium',timeStyle:'medium'});
 const statusDate=(n:number)=>n>0?dateTime.format(new Date(n*1000)):'미확인';

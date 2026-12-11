@@ -1,0 +1,61 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {homeConfig,validHomeConfig,homeQueries,loadHomeRows,homeFeed,boardCandidatesSql,boardOrder,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW,type HomeRow} from '../src/discovery.ts';
+import {searchQuery} from '../src/search.ts';
+
+function fixture(){
+ const db=new DatabaseSync(':memory:');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ db.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','owner@example.invalid','Owner','fixture','admin',10),(2,'reader','reader@example.invalid','Reader','fixture','member',2);INSERT INTO boards(id,slug,group_id,name,list_level,read_level) VALUES(3,'restricted',1,'Restricted',0,3),(4,'hidden',1,'Hidden',3,3),(5,'paid',1,'Paid',0,0),(6,'disabled',1,'Disabled',0,0);UPDATE boards SET enabled=0 WHERE id=6;UPDATE boards SET read_cost=5 WHERE id=5;UPDATE settings SET value='1' WHERE key='points_enabled'");
+ db.exec("INSERT INTO posts(id,board_id,author_id,title,body,category,secret,pinned,created_at) VALUES(1,2,1,'Public <title>','Needle','QA',0,1,100),(2,2,1,'Secret title','Needle','QA',1,0,101),(3,3,1,'Restricted title','Needle','QA',0,1,102),(4,4,1,'Hidden title','Needle','QA',0,1,103),(5,5,1,'Paid title','Needle','QA',0,1,104),(6,6,1,'Disabled title','Needle','QA',0,1,105),(7,2,1,'Deleted title','Needle','QA',0,1,106),(8,2,1,'Latest public','Needle','Other',0,0,200);UPDATE posts SET deleted=1 WHERE id=7;UPDATE posts SET good_count=3,comment_count=2 WHERE id=1;UPDATE posts SET good_count=9 WHERE id IN (3,4,5,6,7)");
+ return db;
+}
+function rows(db:DatabaseSync,level:number){
+ return homeQueries(homeConfig({}),level).flatMap(q=>db.prepare(q.sql).all(...q.args)) as unknown as HomeRow[];
+}
+test('home config is allowlisted; disabled panels skip DB entirely',async()=>{
+ const c=homeConfig({});
+ assert.equal(c.home_items,'5');
+ assert.equal(validHomeConfig({...c,home_items:'100000'}),null);
+ assert.equal(validHomeConfig({...c,home_layout:'<script>'}),null);
+ const disabled=homeConfig({...c,home_latest:'0',home_popular:'0',home_notice:'0'});
+ assert.deepEqual(homeQueries(disabled,0),[]);
+ assert.deepEqual(await loadHomeRows({} as D1Database,disabled,0),[]);
+ assert.equal(homeFeed(disabled,[]),'');
+});
+test('home respects current board permission, secret, paid and deleted state across sections',()=>{
+ const db=fixture(),r=rows(db,0);
+ assert.deepEqual(r.filter(x=>x.section==='latest').map(x=>x.id),[8,1]);
+ assert.deepEqual(r.filter(x=>x.section==='popular').map(x=>x.id),[1]);
+ assert.deepEqual(r.filter(x=>x.section==='notice').map(x=>x.id),[1]);
+ assert.ok(rows(db,10).some(x=>x.id===3));
+ assert.ok(!rows(db,10).some(x=>[2,5,6,7].includes(x.id)));
+ const html=homeFeed(homeConfig({}),r);
+ assert.ok(html.includes('Public &lt;title&gt;')&&!html.includes('Public <title>')&&!html.includes('Secret title'));
+ db.exec("UPDATE boards SET read_level=4 WHERE id=2");
+ assert.equal(rows(db,0).length,0);
+ db.exec("UPDATE settings SET value='0' WHERE key='points_enabled'");
+ assert.ok(rows(db,0).some(x=>x.id===5));db.close();
+});
+test('discovery and ranking candidates use bounded indexes and retain older notices',()=>{
+ const db=fixture();
+ db.exec("WITH RECURSIVE n(i) AS(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<700) INSERT INTO posts(id,board_id,author_id,title,body) SELECT 1000+i,2,1,'fixture','fixture' FROM n");
+ const q=homeQueries(homeConfig({}),0);
+ const plan=q.map(x=>db.prepare('EXPLAIN QUERY PLAN '+x.sql).all(...x.args).map(r=>String(r.detail)).join(' ')).join(' ');
+ assert.match(plan,/posts_moderation_idx/);assert.match(plan,/posts_public_notice_idx/);
+ assert.ok(rows(db,0).some(x=>x.id===1&&x.section==='notice'));
+ const ranked=boardCandidatesSql+'SELECT p.id FROM candidates c JOIN posts p ON p.id=c.id ORDER BY '+rankedOrderSql('popular');
+ const list=db.prepare(ranked).all(2);assert.equal(list.length,DISCOVERY_WINDOW);
+ assert.ok(list.every(r=>Number(r.id)>1000));
+ assert.match(db.prepare('EXPLAIN QUERY PLAN '+ranked).all(2).map(r=>r.detail).join(' '),/posts_board_recent_idx/);
+ assert.equal(boardOrder('bad'),null);
+ assert.equal(boardSearchClause('body',false).sql,'0');assert.equal(boardSearchClause('all',false).patterns,1);assert.equal(boardSearchClause('all',true).patterns,2);
+ db.close();
+});
+test('new search filters preserve literal and permission conditions',()=>{
+ const db=fixture(),actor={uid:2,admin:false,level:2};
+ const ids=(filters:{category?:string;since?:number})=>{const q=searchQuery(actor,'Needle','body',501,'',filters);return db.prepare(q.sql).all(...q.args).map(r=>r.id);};
+ assert.deepEqual(ids({category:'QA'}),[1]);assert.deepEqual(ids({since:150}),[8]);assert.deepEqual(ids({category:"' OR 1=1 --"}),[]);db.close();
+});

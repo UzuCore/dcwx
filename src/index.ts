@@ -24,6 +24,9 @@ import {bulkAction,selectedPosts,decodeSnapshot,previewBulk,executeBulk,bulkFail
 import {bulkLabels,bulkCheckbox,bulkControls,bulkReview,permissionMarkup} from './admin-bulk-views';
 import {activitySeries,trendChart,storageGauge,operationMeter} from './admin-charts';
 import {uiIcon} from './ui-icons';
+import {ENGINE_VERSION} from './version';
+import {homeConfig,validHomeConfig,HOME_KEYS,loadHomeRows,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
+import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 
 type Bindings=ChallengeConfig & MailConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
 type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
@@ -130,7 +133,7 @@ app.use('*',async(c,next)=>{
  }
  await next();
 });
-app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:'0.15.0'}));
+app.get('/health',c=>c.json({ok:true,engine:'CloudBoard',version:ENGINE_VERSION}));
 // In personal-use deployments vendor assets pass through the same session checks as admin pages.
 app.get('/vendor/tinymce-8.11.1/*',async c=>{
  const path=new URL(c.req.url).pathname;
@@ -143,10 +146,11 @@ app.get('/vendor/tinymce-8.11.1/*',async c=>{
 app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\nDisallow: /\n':'User-agent: *\nDisallow: /admin\nDisallow: /account\n'));
 app.get('/',async c=>{
  const {groups,boards,settings:s}=await pageFrame(c,true);
- const enabled=s.site_content_enabled==='1';
- const [banners,popups]=enabled?await Promise.all([published(c.env.DB,'banner',level(c),now(),4),published(c.env.DB,'popup',level(c),now(),1)]):[[],[]];
-
- return page(c,'커뮤니티',homePromotions(banners,popups[0])+(groups.map(g=>'<h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span></a>').join('')+'</div>').join('')||'<p>게시판이 없습니다.</p>'));
+ const enabled=s.site_content_enabled==='1',config=homeConfig(s);
+ const [promotions,rows]=await Promise.all([enabled?Promise.all([published(c.env.DB,'banner',level(c),now(),4),published(c.env.DB,'popup',level(c),now(),1)]):Promise.resolve([[],[]] as [SiteContent[],SiteContent[]]),loadHomeRows(c.env.DB,config,level(c))]);
+ const [banners,popups]=promotions,feed=homeFeed(config,rows);
+ const boardList=groups.map(g=>'<h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span></a>').join('')+'</div>').join('')||'<p>게시판이 없습니다.</p>';
+ return page(c,'커뮤니티',homePromotions(banners,popups[0])+(config.home_layout==='boards-first'?boardList+feed:feed+boardList));
 });
 app.get('/faq',async c=>{
  if((await settings(c)).site_content_enabled!=='1')return error(c,'페이지가 없습니다.',404);
@@ -213,34 +217,41 @@ app.post('/board/:slug/post/:id/access/:kind',async c=>{
  return redir(c,url);
 });
 app.get('/search',async c=>{
- const q=cut(c.req.query('q')||'',80),board=cut(c.req.query('board')||'',40),mode=c.req.query('mode')||'all',raw=c.req.query('before')||'';
- if(!['all','title','body'].includes(mode)||(board&&!validSlug(board))||(raw&&!searchCursor(raw)))return error(c,'검색 조건을 확인하세요.');
+ const q=cut(c.req.query('q')||'',80),board=cut(c.req.query('board')||'',40),mode=c.req.query('mode')||'all',raw=c.req.query('before')||'',category=cut(c.req.query('category')||'',50),period=c.req.query('period')||'all';
+ const since=period==='all'?0:dayStart(Math.floor((now()+32400)/86400)-Number(period)+1);
+ if(!['all','title','body'].includes(mode)||!['all','7','30'].includes(period)||(board&&!validSlug(board))||(raw&&!searchCursor(raw)))return error(c,'검색 조건을 확인하세요.');
  const boards=isAdmin(c)?await all<Board>(c,'SELECT * FROM boards ORDER BY sort_order,id LIMIT 100'):await visibleBoards(c);
- const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+select('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+'</div>'+button('검색')+'</form>';
+ const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+select('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+input('분류 (정확히 일치)','category',category,'text','maxlength="50"')+select('기간 (한국 시간)','period',[['all','전체'],['7','최근 7일'],['30','최근 30일']],period)+'</div>'+button('검색')+'</form>';
  const note='<p class="muted">최신 글부터 검색합니다. 한 번에 최대 '+SEARCH_SPAN+'개의 글 번호 범위를 확인하며, 다음 구간을 선택하면 이전 글을 계속 검색합니다. 열람할 수 없는 본문은 검색하지 않습니다.</p>';
  if(Array.from(q).length<2)return page(c,'통합 검색',searchForm+note+'<p>검색어를 두 글자 이상 입력하세요.</p>');
  const top=raw?null:await one<{max_id:number}>(c,'SELECT COALESCE(MAX(id),0) AS max_id FROM posts');
  const before=raw?searchCursor(raw)!:searchStart(top?.max_id??0);
- const entries=await searchPosts(c.env.DB,{uid:viewer(c)?.id??0,admin:isAdmin(c),level:level(c)},q,mode as SearchMode,before,board);
+ const entries=await searchPosts(c.env.DB,{uid:viewer(c)?.id??0,admin:isAdmin(c),level:level(c)},q,mode as SearchMode,before,board,{category,since});
  const next=searchNext(before,entries),rows=entries.slice(0,SEARCH_TAKE);
- const url=(cursor?:number)=>'/search?'+new URLSearchParams({q,mode,board,...(cursor?{before:String(cursor)}:{})});
+ const url=(cursor?:number)=>'/search?'+new URLSearchParams({q,mode,board,category,period,...(cursor?{before:String(cursor)}:{})});
  const results=table(['게시판','제목','작성자','날짜'],rows.map(x=>[e(x.board_name),(x.secret?'<span class="notice">비밀글</span> ':'')+link('/board/'+x.slug+'/post/'+x.id,x.title)+(x.readable?'':' <span class="muted">열람 제한</span>'),authorLink(x),fmtDate(x.created_at)]));
  return page(c,'통합 검색',searchForm+note+results+(!rows.length&&next?'<p class="muted">이 구간에는 일치하는 글이 없습니다. 이전 구간을 계속 검색할 수 있습니다.</p>':'')+'<div class="pagination">'+(raw?link(url(),'처음'):'')+(next?link(url(next),'다음 검색 구간'):'')+'</div>');
 });
 app.get('/board/:slug',async c=>{
  const {board:b}=await pageFrame(c,false,c.req.param('slug'));if(!b||!allow(c,b.list_level))return error(c,'게시판에 접근할 수 없습니다.',403);
+ const order=boardOrder(c.req.query('sort')||'latest'),mode=c.req.query('mode')||'all';
+ if(!order||!['all','title','body'].includes(mode))return error(c,'검색 및 정렬 조건을 확인하세요.');
  const cursorRaw=c.req.query('cursor')||'',parsed=/^([np])\.([01])\.([1-9]\d{0,15})$/.exec(cursorRaw);
  const cursor=parsed&&Number.isSafeInteger(Number(parsed[3]))?{previous:parsed[1]==='p',pinned:Number(parsed[2]),id:Number(parsed[3])}:null;
- if(cursorRaw&&!cursor)return error(c,'페이지 이동 정보가 올바르지 않습니다.');
- const p=intRange(c.req.query('page'),1,cursor?1000000:500,1),q=cut(c.req.query('q')||'',80),cat=cut(c.req.query('category')||'',50);
+ if(cursorRaw&&(!cursor||order!=='latest'))return error(c,'페이지 이동 정보가 올바르지 않습니다.');
+ const p=intRange(c.req.query('page'),1,order==='latest'?(cursor?1000000:500):Math.ceil(DISCOVERY_WINDOW/b.page_size),1),q=cut(c.req.query('q')||'',80),cat=cut(c.req.query('category')||'',50);
+ const bodyAllowed=allow(c,b.read_level)&&(isAdmin(c)||b.read_cost===0||(await settings(c)).points_enabled!=='1');
+ if(order!=='latest'&&!bodyAllowed)return error(c,'이 게시판의 인기·댓글 정렬은 열람 권한이 있는 경우에만 이용할 수 있습니다.',403);
  const where=['p.board_id=?','p.deleted=0'],args:unknown[]=[b.id];
  if(!isAdmin(c)){where.push('(p.secret=0 OR p.author_id=?)');args.push(viewer(c)?.id??0);}
  if(cat){where.push('p.category=?');args.push(cat);}
- if(q){const val='%'+escapeLike(q)+'%';if(allow(c,b.read_level)&&(isAdmin(c)||b.read_cost===0||(await settings(c)).points_enabled!=='1')){where.push("(p.title LIKE ? ESCAPE '\\' OR p.body LIKE ? ESCAPE '\\')");args.push(val,val);}else{where.push("p.title LIKE ? ESCAPE '\\'");args.push(val);}}
- const query='SELECT p.id,p.title,p.category,p.pinned,p.created_at,p.author_id,u.display_name,u.profile_public*u.active AS profile_public,p.comment_count,p.secret,p.good_count,p.bad_count FROM posts p JOIN users u ON u.id=p.author_id WHERE '+where.join(' AND ');
+ if(q){const val='%'+escapeLike(q)+'%',match=boardSearchClause(mode as SearchMode,bodyAllowed);where.push(match.sql);args.push(...Array(match.patterns).fill(val));}
+ const query='SELECT p.id,p.title,p.category,p.pinned,p.created_at,p.author_id,u.display_name,u.profile_public*u.active AS profile_public,p.comment_count,p.secret,p.good_count,p.bad_count FROM '+(order==='latest'?'posts p':'candidates k JOIN posts p ON p.id=k.id')+' JOIN users u ON u.id=p.author_id WHERE '+where.join(' AND ');
  const take=b.page_size+1;
  let posts:Post[];
- if(cursor){
+ if(order!=='latest'){
+  posts=await all<Post>(c,boardCandidatesSql+query+' ORDER BY p.pinned DESC,'+rankedOrderSql(order)+' LIMIT ? OFFSET ?',b.id,...args,take,(p-1)*b.page_size);
+ }else if(cursor){
   // Seek within one pinned segment using equality on pinned and a range on id; cross at most one segment.
   const direction=cursor.previous?'ASC':'DESC',comparison=cursor.previous?'>':'<';
   const seek=(pinned:number,id:number|null,count:number)=>all<Post>(c,query+' AND p.pinned=?'+(id===null?'':' AND p.id'+comparison+'?')+' ORDER BY p.id '+direction+' LIMIT ?',...args,pinned,...(id===null?[]:[id]),count);
@@ -256,13 +267,13 @@ app.get('/board/:slug',async c=>{
  const hasPrevious=rows.length>0&&(cursor?cursor.previous?more:true:p>1);
  const hasNext=rows.length>0&&(cursor?.previous?true:more);
  const url='/board/'+b.slug;
- const firstLink=url+'?'+new URLSearchParams({q,category:cat});
- const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,cursor:direction+'.'+x.pinned+'.'+x.id});
+ const firstLink=url+'?'+new URLSearchParams({q,category:cat,sort:order,mode});
+ const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,sort:order,mode,...(order==='latest'?{cursor:direction+'.'+x.pinned+'.'+x.id}:{})});
  const title=(x:Post)=>(x.secret?'<span class="notice">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+(x.comment_count?' <span class="muted">['+x.comment_count+']</span>':'');
  const list=b.skin==='gallery'?'<div class="cards">'+rows.map(x=>'<div class="card">'+(x.pinned?'<span class="notice">공지</span> ':'')+'<strong>'+title(x)+'</strong><span class="muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div>').join('')+'</div>':table(['번호','제목','작성자','날짜'],rows.map(x=>[x.pinned?'<span class="notice">공지</span>':String(x.id),(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]));
  const categories=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
- const search='<form method="get" action="'+e(url)+'">'+select('분류','category',[['','전체'],...categories.map(x=>[x,x] as [string,string])],cat)+input('검색','q',q,'search','maxlength="80"')+button('검색')+'</form>';
- return page(c,b.name,'<p class="muted">'+e(b.description)+'</p><div class="toolbar">'+search+(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c)?link(url+'/write','글쓰기','btn'):'')+'</div>'+list+'<div class="pagination">'+(p>1||cursor?link(firstLink,'처음'):'')+(hasPrevious?link(qlink(p-1,'p',rows[0]),'이전'):'')+'<strong>'+p+'</strong>'+(hasNext?link(qlink(p+1,'n',rows[rows.length-1]),'다음'):'')+'</div>');
+ const search='<form method="get" action="'+e(url)+'">'+select('분류','category',[['','전체'],...categories.map(x=>[x,x] as [string,string])],cat)+input('검색','q',q,'search','maxlength="80"')+select('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+select('정렬','sort',bodyAllowed?[['latest','최신순'],['popular','추천순'],['comments','댓글순']]:[['latest','최신순']],order)+button('검색')+'</form>';
+ return page(c,b.name,'<p class="muted">'+e(b.description)+'</p>'+(order==='latest'?'':'<p class="muted">최근 '+DISCOVERY_WINDOW+'개 게시 기록 내 정렬 · 공지 우선 · 새 활동에 따라 순위가 달라질 수 있습니다.</p>')+'<div class="toolbar">'+search+(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c)?link(url+'/write','글쓰기','btn'):'')+'</div>'+list+'<div class="pagination">'+(p>1||cursor?link(firstLink,'처음'):'')+(hasPrevious?link(qlink(p-1,'p',rows[0]),'이전'):'')+'<strong>'+p+'</strong>'+(hasNext?link(qlink(p+1,'n',rows[rows.length-1]),'다음'):'')+'</div>');
 });
 function editor(b:Board,csrf:string,p?:Post,admin=false,rich=false,images?:EditorImages){
  const cats=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
@@ -750,13 +761,28 @@ app.post('/account/password',async c=>{
 });
 
 app.use('/admin/*',async(c,next)=>{if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);await next();});
+app.get('/admin/home',async c=>{
+ const cfg=homeConfig(await settings(c));
+ const toggle=(label:string,key:'home_latest'|'home_popular'|'home_notice')=>select(label,key,[[1,'표시'],[0,'숨김']],cfg[key]);
+ return page(c,'메인 페이지 구성',form('/admin/home',token(c),'<div class="form-grid">'+select('배치 순서','home_layout',[['feed-first','게시글 피드 먼저'],['boards-first','게시판 목록 먼저']],cfg.home_layout)+select('패널별 표시 수','home_items',[[5,'5개'],[8,'8개'],[10,'10개']],cfg.home_items)+toggle('최신 게시글','home_latest')+toggle('인기 게시글','home_popular')+toggle('공지사항','home_notice')+'</div>'+button('저장'))+'<p class="muted">게시판 그룹과 기존 공지 배너는 유지합니다. 비밀글·현재 열람 제한 글은 피드에 표시하지 않습니다. 피드를 모두 숨기면 추가 게시글 조회가 없습니다.</p>'+link('/','메인 확인','btn secondary'),200,true);
+});
+app.post('/admin/home',async c=>{
+ const config=validHomeConfig(c.get('fields')??{});
+ if(!config)return error(c,'메인 페이지 설정을 확인하세요.');
+ await c.env.DB.batch([...HOME_KEYS.map(key=>stmt(c,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,config[key])),stmt(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,'home.update','layout')]);
+ return redir(c,'/admin/home');
+});
 app.get('/admin/points',async c=>{
- const uid=idOf(c.req.query('user_id')),before=idOf(c.req.query('before'))||Number.MAX_SAFE_INTEGER;
- const [u,entries,s]=await Promise.all([uid?one<{id:number;username:string;point_balance:number;role:string}>(c,'SELECT id,username,point_balance,role FROM users WHERE id=?',uid):Promise.resolve(null),all<PointEntry>(c,'SELECT l.id,l.user_id,l.kind,l.event_key,l.delta,l.reason,l.balance_after,l.created_at,u.username,a.username AS actor FROM point_ledger l JOIN users u ON u.id=l.user_id LEFT JOIN users a ON a.id=l.actor_id WHERE l.id<?'+(uid?' AND l.user_id=?':'')+' ORDER BY l.id DESC LIMIT 51',before,...(uid?[uid]:[])),settings(c)]);
- const rows=entries.slice(0,50),url=(n?:number)=>'/admin/points?'+new URLSearchParams({...(uid?{user_id:String(uid)}:{}),...(n?{before:String(n)}:{})});
- const filter='<form method="get" action="/admin/points">'+input('회원 번호 (비우면 전체)','user_id',uid||'','number','min="1"')+button('조회')+'</form>';
+ const uid=idOf(c.req.query('user_id')),cursor=idOf(c.req.query('before')),kind=c.req.query('kind')||'',direction=c.req.query('direction')||'',filters=pointFilters(kind,direction);
+ if(!filters)return error(c,'포인트 필터를 확인하세요.');
+ const bounded=!!(kind||direction),top=bounded&&!cursor?await one<{max_id:number}>(c,'SELECT COALESCE(MAX(id),0) AS max_id FROM point_ledger'+(uid?' WHERE user_id=?':''),...(uid?[uid]:[])):null;
+ const before=cursor||(bounded?searchStart(top?.max_id??0):Number.MAX_SAFE_INTEGER),low=bounded?Math.max(1,before-SEARCH_SPAN):1;
+ const [u,entries,s]=await Promise.all([uid?one<{id:number;username:string;point_balance:number;role:string}>(c,'SELECT id,username,point_balance,role FROM users WHERE id=?',uid):Promise.resolve(null),all<PointEntry>(c,'SELECT l.id,l.user_id,l.kind,l.event_key,l.delta,l.reason,l.balance_after,l.created_at,u.username,a.username AS actor FROM point_ledger l'+(bounded?' NOT INDEXED':'')+' JOIN users u ON u.id=l.user_id LEFT JOIN users a ON a.id=l.actor_id WHERE l.id<?'+(bounded?' AND l.id>=?':'')+(uid?' AND l.user_id=?':'')+filters.sql+' ORDER BY l.id DESC LIMIT 51',before,...(bounded?[low]:[]),...(uid?[uid]:[]),...filters.args),settings(c)]);
+ const rows=entries.slice(0,50),url=(n?:number)=>'/admin/points?'+new URLSearchParams({...(uid?{user_id:String(uid)}:{}),kind,direction,...(n?{before:String(n)}:{})}),totals=pointPageTotals(rows);
+ const next=entries.length>50?rows[rows.length-1].id:bounded&&low>1?low:0;
+ const filter='<form method="get" action="/admin/points"><div class="form-grid">'+input('회원 번호 (비우면 전체)','user_id',uid||'','number','min="1"')+select('종류','kind',[['','전체'],['signup','가입'],['post','게시글'],['comment','댓글'],['adjustment','조정·열람 승인']],kind)+select('구분','direction',[['','전체'],['credit','지급'],['debit','차감']],direction)+'</div>'+button('조회')+'</form>';
  const adjust=u?.role==='member'?'<h2>'+e(u.username)+' · 잔액 '+e(u.point_balance.toLocaleString('ko-KR'))+' P</h2>'+form('/admin/points',token(c),'<input type="hidden" name="user_id" value="'+u.id+'"><input type="hidden" name="request_id" value="'+randomToken()+'">'+input('지급·차감 포인트','delta','','number','required min="-1000000" max="1000000"')+input('조정 사유','reason','','text','required maxlength="160"')+button('포인트 조정')):'<p class="muted">회원 관리에서 대상을 선택하거나 회원 번호를 입력하세요.</p>';
- return page(c,'포인트 관리',filter+'<p class="muted">'+(s.points_enabled==='1'?'자동 포인트 사용 중':'자동 포인트 중지')+' · 조정 내역은 삭제하지 않습니다. '+link('/admin/settings','설정')+'</p>'+adjust+pointTable(rows,true)+'<div class="pagination">'+(before!==Number.MAX_SAFE_INTEGER?link(url(),'처음'):'')+(entries.length>50?link(url(rows[rows.length-1].id),'다음'):'')+'</div>',200,true);
+ return page(c,'포인트 관리',filter+'<p class="muted">'+(s.points_enabled==='1'?'자동 포인트 사용 중':'자동 포인트 중지')+' · 조정 내역은 삭제하지 않습니다. '+link('/admin/settings','설정')+'</p>'+adjust+'<div class="metrics"><div class="metric">현재 페이지 지급<strong>'+e(totals.credit.toLocaleString('ko-KR'))+' P</strong></div><div class="metric">현재 페이지 차감<strong>'+e(totals.debit.toLocaleString('ko-KR'))+' P</strong></div><div class="metric">현재 페이지 순변동<strong>'+e(totals.net.toLocaleString('ko-KR'))+' P</strong></div></div>'+(bounded?'<p class="muted">필터 사용 시 한 번에 '+SEARCH_SPAN+'개 기록 번호 범위를 확인합니다. 일치 항목이 없는 구간도 다음 구간으로 이동할 수 있습니다.</p>':'')+pointTable(rows,true)+'<div class="pagination">'+(cursor?link(url(),'처음'):'')+(next?link(url(next),bounded?'다음 검색 구간':'다음'):'')+'</div>',200,true);
 });
 app.post('/admin/points',async c=>{
  const actor=viewer(c)!,uid=idOf(field(c,'user_id')),delta=signedPoints(field(c,'delta'),-1000000,1000000,0),reason=cut(field(c,'reason'),160),request=field(c,'request_id');
@@ -912,23 +938,25 @@ app.get('/admin/backup',async c=>{
  return page(c,'백업 및 복구 관리',backupMarkup(s,now()),200,true);
 });
 app.get('/admin/storage',async c=>{
- const [q,ops]=await Promise.all([quota(c.env.DB),all<{kind:'A'|'B';month_key:string;day_key:string;month_count:number;day_count:number}>(c,'SELECT * FROM storage_operations')]);
+ const [q,ops]=await Promise.all([quota(c.env.DB),all<OperationRow>(c,'SELECT kind,month_key,day_key,month_count,day_count FROM storage_operations')]);
  if(!q)return error(c,'저장소 사용량을 확인할 수 없습니다.',500);
- const {day,month}=utcKeys();
- const rows=(['A','B'] as const).map(kind=>{const o=ops.find(x=>x.kind===kind);return [kind,operationMeter(o?.day_key===day?o.day_count:0,OP_LIMITS[kind].day),operationMeter(o?.month_key===month?o.month_count:0,OP_LIMITS[kind].month)];});
+ const budgets=operationBudgets(ops);
+ const rows=budgets.map(b=>[b.kind,operationMeter(b.daily,b.dayLimit),e(b.dayLeft.toLocaleString('ko-KR')),operationMeter(b.monthly,b.monthLimit),e(b.monthLeft.toLocaleString('ko-KR'))]);
  const warning=q.used_bytes>=q.max_bytes?'저장 차단':q.used_bytes>=q.warning_bytes?'경고: 저장 한도에 근접했습니다.':'정상';
- return page(c,'저장소 및 비용 보호','<div class="dashboard-grid">'+storageGauge(q)+'<section class="chart-panel"><h2>예약 한도</h2><p>'+e(warning)+'</p><p class="muted">쓰기 한도 '+e((q.max_bytes/1e9).toFixed(3))+' GB · 예약 포함 용량 '+e((q.used_bytes/1e9).toFixed(3))+' GB</p><p class="muted">경고 기준 '+e((q.warning_bytes/1e9).toFixed(3))+' GB</p></section></div><h2>R2 요청 예약 (UTC)</h2>'+table(['종류','오늘','이번 달'],rows)+'<p class="muted">CloudBoard를 통과하는 요청의 보수적 예약량입니다. Cloudflare 계정 전체 실제 사용량 또는 과금액이 아닙니다. 실패·미완료 파일도 삭제가 확인되기 전까지 용량에 포함됩니다.</p>',200,true);
+ return page(c,'저장소 및 비용 보호','<div class="dashboard-grid">'+storageGauge(q)+'<section class="chart-panel"><h2>예약 한도</h2><p>'+e(warning)+'</p><p class="muted">쓰기 한도 '+e((q.max_bytes/1e9).toFixed(3))+' GB · 예약 포함 용량 '+e((q.used_bytes/1e9).toFixed(3))+' GB</p><p class="muted">경고 기준 '+e((q.warning_bytes/1e9).toFixed(3))+' GB</p></section></div><h2>R2 요청 예약 (UTC)</h2>'+table(['종류','오늘','오늘 잔여','이번 달','월 잔여'],rows)+'<p class="muted">CloudBoard를 통과하는 요청의 보수적 예약량입니다. Cloudflare 계정 전체 실제 사용량 또는 과금액이 아닙니다. 실패·미완료 파일도 삭제가 확인되기 전까지 용량에 포함됩니다.</p>',200,true);
 });
 app.get('/admin',async c=>{
  if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);
- const [counts,s,q,logs,trend]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8'),loadDashboardTrend(c.env.DB,now())]);
+ const [counts,s,q,logs,trend,ops]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8'),loadDashboardTrend(c.env.DB,now()),one<OperationStatus>(c,'SELECT maintenance_at,backup_verified_at,backup_bytes FROM operation_status WHERE id=1')]);
  const metrics:[string,number,string,string,string][]=[['회원 기록',counts?.users??0,'/admin/users','users','보존 회원 기록'],['게시판',counts?.boards??0,'/admin/boards','boards','등록된 게시판'],['게시글 기록',counts?.posts??0,'/admin/posts','post','보존 게시글 기록'],['댓글 기록',counts?.comments??0,'/admin/posts','message','보존 댓글 기록']];
  const shortcuts=[['/admin/boards','게시판 설정','boards'],['/admin/users','회원 관리','users'],['/admin/posts?trash=1','휴지통','trash'],['/admin/points','포인트 내역','points'],['/admin/storage','파일·비용 관리','storage'],['/admin/settings','환경설정','settings'],['/admin/permissions','게시판 권한 비교','matrix'],['/admin/reports','신고 관리','report'],['/admin/moderation','스팸·금지어','shield']];
  const flags=[['회원가입',s.registration==='1'],['포인트',s.points_enabled==='1'],['쪽지',s.messages_enabled==='1'],['알림',s.notifications_enabled==='1']];
+ const health=maintenanceHealth(ops?.maintenance_at??0,now());
+ const statusPanel='<section class="chart-panel"><div class="panel-heading"><h2>운영 상태</h2><span class="quota-state '+health.state+'">'+e(health.label)+'</span></div><p class="muted">예약 정리: '+(ops?.maintenance_at?fmtDate(ops.maintenance_at):'미확인')+' · 별도 D1 백업 검증: '+(ops?.backup_verified_at?fmtDate(ops.backup_verified_at):'미확인')+'</p>'+link('/admin/backup','백업 및 복구 상태','btn secondary')+'</section>';
  const trendNote='최근 7일 · KST · 보존 생성 기록 · 오늘은 진행 중'+(trend.limited.some(Boolean)?' · 상한 도달 항목의 이전 기록 누락 가능':'');
  const chartTable=table(['날짜','가입','게시글','댓글'],trend.rows.map(r=>[e(fmtDate(dayStart(r.day))),e(r.users),e(r.posts),e(r.comments)]));
  return page(c,'운영 현황','<div class="dashboard-intro"><p class="muted">CloudBoard · 전체 운영 기록 요약</p>'+link('/admin/stats','상세 통계','btn secondary')+'</div><div class="metrics admin-metrics dashboard-kpis">'+metrics.map(([n,v,path,icon,detail])=>'<a class="metric metric-link" href="'+e(path)+'"><span class="metric-top">'+e(n)+'<span class="metric-icon">'+uiIcon(icon)+'</span></span><strong>'+e(displayCount(v))+'</strong><span class="metric-foot">'+e(detail)+'</span></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p>'+
- '<div class="dashboard-grid">'+trendChart('최근 활동 추이',trend.rows,activitySeries,trendNote)+storageGauge(q)+'</div><details class="chart-data"><summary>일별 집계 데이터 보기 (종류별 최근 최대 '+DASHBOARD_LIMIT+'건)</summary>'+chartTable+'</details>'+
+ '<div class="dashboard-grid">'+trendChart('최근 활동 추이',trend.rows,activitySeries,trendNote)+storageGauge(q)+'</div><details class="chart-data"><summary>일별 집계 데이터 보기 (종류별 최근 최대 '+DASHBOARD_LIMIT+'건)</summary>'+chartTable+'</details>'+statusPanel+
  '<div class="dashboard-settings"><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p class="muted">Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p></div><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name,icon])=>'<a class="card" href="'+e(path)+'">'+uiIcon(icon)+e(name)+'</a>').join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
 });
 // Bounded content management. Disable a record to retain it without public exposure.
@@ -1023,24 +1051,29 @@ app.post('/admin/boards/:id/clone',async c=>{
 });
 app.post('/admin/boards/:id',async c=>{const b=await one<Board>(c,'SELECT * FROM boards WHERE id=?',idOf(c.req.param('id')));if(!b)return error(c,'게시판이 없습니다.',404);return saveBoard(c,b);});
 app.get('/admin/users',async c=>{
- const q=cut(c.req.query('q')||'',80),status=c.req.query('status')||'',grade=c.req.query('level')||'',before=idOf(c.req.query('before')),after=before?0:idOf(c.req.query('after'));
- const where:string[]=[],args:unknown[]=[];
+ const q=cut(c.req.query('q')||'',80),status=c.req.query('status')||'',grade=c.req.query('level')||'',before=idOf(c.req.query('before')),after=before?0:idOf(c.req.query('after')),role=c.req.query('role')||'',verified=c.req.query('verified')||'';
+ const extra=memberExtraFilters(role,verified),bounded=!!(role||verified);
+ if(!extra||!['','0','1','withdrawn'].includes(status)||(grade&&!/^[1-9]$|^10$/.test(grade))||(bounded&&after))return error(c,'회원 검색 조건을 확인하세요.');
+ const where:string[]=[...extra.where],args:unknown[]=[...extra.args];
  if(q){const like='%'+escapeLike(q)+'%';where.push("(username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')");args.push(like,like,like);}
  if(status==='withdrawn'){where.push('withdrawn_at IS NOT NULL');}
  else if(status==='0'||status==='1'){where.push('active=? AND withdrawn_at IS NULL');args.push(Number(status));}
  if(/^[1-9]$|^10$/.test(grade)){where.push('level=?');args.push(Number(grade));}
- if(before||after){where.push(before?'id<?':'id>?');args.push(before||after);}
- const result=await all<User>(c,'SELECT id,username,email,display_name,role,level,active,created_at,point_balance,withdrawn_at,recovery_blocked,email_verified_at FROM users'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY id '+(after?'ASC':'DESC')+' LIMIT 51',...args);
+ const top=bounded&&!before?await one<{max_id:number}>(c,'SELECT COALESCE(MAX(id),0) AS max_id FROM users'):null;
+ const upper=before||searchStart(top?.max_id??0),low=bounded?Math.max(1,upper-SEARCH_SPAN):1;
+ if(bounded){where.push('id>=? AND id<?');args.push(low,upper);}
+ else if(before||after){where.push(before?'id<?':'id>?');args.push(before||after);}
+ const result=await all<User>(c,'SELECT id,username,email,display_name,role,level,active,created_at,point_balance,withdrawn_at,recovery_blocked,email_verified_at FROM users'+(bounded?' NOT INDEXED':'')+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY id '+(after?'ASC':'DESC')+' LIMIT 51',...args);
  const rows=result.slice(0,50);if(after)rows.reverse();
- const url=(key='',id=0)=>'/admin/users?'+new URLSearchParams({q,status,level:grade,...(key?{[key]:String(id)}:{})});
- const filters='<form method="get" action="/admin/users"><div class="form-grid">'+input('아이디·닉네임·이메일 검색','q',q,'search','maxlength="80"')+select('회원 상태','status',[['','전체'],[1,'정상'],[0,'차단'],['withdrawn','탈퇴']],status)+select('회원 등급','level',[['','전체'],...levels.slice(1)],grade)+'</div>'+button('검색')+'</form>';
- const prev=rows.length&&(after?result.length>50:!!before),next=rows.length&&(after||result.length>50);
- return page(c,'회원 관리',filters+table(['ID','아이디','닉네임','이메일','등급','상태','포인트','가입일','관리'],rows.map(u=>[String(u.id),e(u.username),e(u.display_name),e(u.email)+(u.email_verified_at?' · 인증':' · 미인증'),e(u.role==='admin'?'최고관리자':u.level),memberState(u,now()),e(u.point_balance.toLocaleString('ko-KR')),fmtDate(u.created_at),u.role==='admin'?'보호됨':link('/admin/users/'+u.id,'수정')+' · '+link('/admin/points?user_id='+u.id,'포인트')]))+'<div class="pagination">'+(before||after?link(url(),'처음'):'')+(prev?link(url('after',rows[0].id),'이전'):'')+(next?link(url('before',rows[rows.length-1].id),'다음'):'')+'</div>',200,true);
+ const url=(key='',id=0)=>'/admin/users?'+new URLSearchParams({q,status,level:grade,role,verified,...(key?{[key]:String(id)}:{})});
+ const filters='<form method="get" action="/admin/users"><div class="form-grid">'+input('아이디·닉네임·이메일 검색','q',q,'search','maxlength="80"')+select('회원 상태','status',[['','전체'],[1,'정상'],[0,'차단'],['withdrawn','탈퇴']],status)+select('회원 등급','level',[['','전체'],...levels.slice(1)],grade)+select('계정 역할','role',[['','전체'],['member','일반 회원'],['admin','관리자']],role)+select('이메일 인증','verified',[['','전체'],['yes','인증 완료'],['no','미인증']],verified)+'</div>'+button('검색')+'</form>';
+ const prev=!bounded&&rows.length&&(after?result.length>50:!!before),next=bounded?(result.length>50?rows[rows.length-1].id:low>1?low:0):(rows.length&&(after||result.length>50)?rows[rows.length-1].id:0);
+ return page(c,'회원 관리',filters+(bounded?'<p class="muted">역할·이메일 인증 필터는 '+SEARCH_SPAN+'개 회원 번호 단위로 검색합니다. 다음 검색 구간을 이용하세요.</p>':'')+table(['ID','아이디','닉네임','이메일','등급','상태','포인트','가입일','관리'],rows.map(u=>[String(u.id),e(u.username),e(u.display_name),e(u.email)+(u.email_verified_at?' · 인증':' · 미인증'),e(u.role==='admin'?'최고관리자':u.level),memberState(u,now()),e(u.point_balance.toLocaleString('ko-KR')),fmtDate(u.created_at),u.role==='admin'?'보호됨':link('/admin/users/'+u.id,'수정')+' · '+link('/admin/points?user_id='+u.id,'포인트')]))+'<div class="pagination">'+(before||after?link(url(),'처음'):'')+(prev?link(url('after',rows[0].id),'이전'):'')+(next?link(url('before',next),bounded?'다음 검색 구간':'다음'):'')+'</div>',200,true);
 });
 app.get('/admin/users/:id',async c=>{
- const u=await one<User>(c,'SELECT id,username,email,display_name,role,level,active,withdrawn_at,recovery_blocked,email_verified_at FROM users WHERE id=?',idOf(c.req.param('id')));
+ const u=await one<User>(c,'SELECT id,username,email,display_name,role,level,active,withdrawn_at,recovery_blocked,email_verified_at,point_balance,created_at FROM users WHERE id=?',idOf(c.req.param('id')));
  if(!u||u.role==='admin')return error(c,'관리자 계정은 보호됩니다.',403);
- const info='<p>이메일: '+e(u.email)+' · '+(u.email_verified_at?'인증 완료':'미인증')+' · 상태: '+e(memberState(u,now()))+'</p>';
+ const info='<p>이메일: '+e(u.email)+' · '+(u.email_verified_at?'인증 완료':'미인증')+' · 상태: '+e(memberState(u,now()))+'</p><p class="muted">가입일 '+fmtDate(u.created_at)+' · 등급 '+e(u.level)+' · 현재 포인트 '+e(u.point_balance.toLocaleString('ko-KR'))+' P · '+link('/admin/points?user_id='+u.id,'포인트 내역')+'</p>';
  if(u.withdrawn_at!==null)return page(c,'탈퇴 회원 관리',info+'<p>탈퇴 요청일: '+fmtDate(u.withdrawn_at)+' · 복구 기한: '+fmtDate(u.withdrawn_at+RECOVERY_SECONDS)+'</p><p class="muted">일반 회원 활성화로 탈퇴를 우회할 수 없습니다. 본인 복구 허용 여부만 변경할 수 있습니다.</p>'+form('/admin/users/'+u.id+'/recovery',token(c),'<input type="hidden" name="withdrawn_at" value="'+u.withdrawn_at+'">'+select('본인 복구','blocked',[[0,'허용'],[1,'차단']],u.recovery_blocked)+button('복구 정책 저장')),200,true);
  return page(c,'회원 수정',info+form('/admin/users/'+u.id,token(c),input('아이디','username',u.username,'text','readonly')+input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+select('등급','level',levels.slice(1,10),u.level)+select('상태','active',[[1,'정상'],[0,'차단']],u.active)+button('저장')),200,true);
 });

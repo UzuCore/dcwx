@@ -42,4 +42,18 @@ const second=await req(admin,secondHref),b=targets(second.body);check('audit sec
 const third=await req(admin,href(second.body,'다음')),c=targets(third.body);check('audit third page',c.length===5&&c.at(-1)==='qa-audit-001'&&new Set([...first,...b,...c]).size===205);
 check('audit previous page',JSON.stringify(targets((await req(admin,href(second.body,'이전'))).body))===JSON.stringify(first));
 check('audit invalid action rejected',(await req(admin,'/admin/audit?action=%25')).status===400);
+check('home layout admin form',(await req(admin,'/admin/home')).body.includes('name="home_layout"'));
+const homeConfig={home_layout:'boards-first',home_latest:'0',home_popular:'0',home_notice:'0',home_items:'8'};
+check('home configuration rejects out-of-range item limit',(await req(admin,'/admin/home',{...homeConfig,home_items:'999'})).status===400);
+check('home configuration saved',(await req(admin,'/admin/home',homeConfig)).status===303);
+check('disabled home sections omitted',!(await req(guest,'/')).body.includes('class="home-feed"'));
+check('home configuration restored',(await req(admin,'/admin/home',{home_layout:'feed-first',home_latest:'1',home_popular:'1',home_notice:'1',home_items:'5'})).status===303);
+check('home sections restored',(await req(guest,'/')).body.includes('class="home-feed"'));
+check('member role filter',(await req(admin,'/admin/users?role=admin')).status===200);
+check('invalid member filter rejected',(await req(admin,'/admin/users?role=unknown')).status===400);
+check('ledger direction filter',(await req(admin,'/admin/points?kind=adjustment&direction=debit')).body.includes('현재 페이지 차감'));
+check('invalid ledger filter rejected',(await req(admin,'/admin/points?direction=unknown')).status===400);
+check('storage headroom columns',(await req(admin,'/admin/storage')).body.includes('월 잔여'));
+check('global search exact category filter',titles((await req(guest,'/search?q=qa-global-needle&mode=body&category=not-a-fixture')).body).length===0);
+check('global search invalid period rejected',(await req(guest,'/search?q=qa-global-needle&period=1000')).status===400);
 console.log('Search/admin E2E '+count+' passed');
