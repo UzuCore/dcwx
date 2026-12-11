@@ -8,10 +8,10 @@ if(!['dev','deploy'].includes(mode)||(live&&!process.argv.includes('--live')))th
 const repo=process.cwd(),source=resolve('.wrangler',live?'pages-live':'pages-editor');
 if(!existsSync(join(source,'.cloudboard-pages-build')))throw Error('Build Pages first');
 const config=JSON.parse(readFileSync(join(source,'wrangler.jsonc'),'utf8'));
-if(config.name!=='dcwx'||config.vars?.DEVELOPMENT_PREVIEW!=='1'||(live&&(config.vars.PAGES_CANONICAL_HOST!=='dcwx-a15.pages.dev'||config.vars.EDITOR_GPL||existsSync(join(source,'dist/vendor')))))throw Error('Unexpected deployment configuration');
+if(config.name!=='dcwxx'||config.vars?.DEVELOPMENT_PREVIEW!=='1'||(live&&(config.vars.PAGES_CANONICAL_HOST!=='dcwxx.pages.dev'||config.vars.EDITOR_GPL||existsSync(join(source,'dist/vendor')))))throw Error('Unexpected deployment configuration');
 const cli=resolve('node_modules/wrangler/bin/wrangler.js'),dir=mkdtempSync(join(tmpdir(),'cloudboard-pages-'));
 copyFileSync(join(source,'wrangler.jsonc'),join(dir,'wrangler.jsonc'));cpSync(join(source,'dist'),join(dir,'dist'),{recursive:true});
-const args=live?['pages','deploy','dist','--project-name','dcwx','--branch','setup/cloudboard','--no-bundle']:['pages','dev','dist','--ip','127.0.0.1','--port',e2e?'8794':'8787','--persist-to',resolve(e2e?'.wrangler/e2e':'.wrangler/state'),'--binding','EDITOR_GPL=1'];
+const args=live?['pages','deploy','dist','--project-name','dcwxx','--no-bundle']:['pages','dev','dist','--ip','127.0.0.1','--port',e2e?'8794':'8787','--persist-to',resolve(e2e?'.wrangler/e2e':'.wrangler/state'),'--binding','EDITOR_GPL=1'];
 if(live){
  const git=spawnSync('git',['rev-parse','HEAD'],{cwd:repo,encoding:'utf8'});
  if(git.status===0&&/^[a-f0-9]{40}$/.test(git.stdout.trim()))args.push('--commit-hash',git.stdout.trim());

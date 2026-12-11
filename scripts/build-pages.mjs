@@ -13,7 +13,7 @@ if(existsSync(root)&&!existsSync(marker))throw Error('Build directory is not own
 mkdirSync(root,{recursive:true});writeFileSync(marker,'CloudBoard generated build\n');
 for(const dir of [out,bundle])if(existsSync(dir))rmSync(dir,{recursive:true});
 mkdirSync(out);mkdirSync(bundle);
-const config={name:'dcwx',compatibility_date:input.compatibility_date,pages_build_output_dir:'./dist',d1_databases:input.d1_databases.map(({binding,database_name,database_id})=>({binding,database_name,database_id})),r2_buckets:input.r2_buckets.map(({binding,bucket_name})=>({binding,bucket_name})),vars:{DEVELOPMENT_PREVIEW:'1',...(editor?{EDITOR_GPL:'1'}:{}),...(live?{PAGES_CANONICAL_HOST:'dcwx-a15.pages.dev'}:{})}};
+const config={name:'dcwxx',compatibility_date:input.compatibility_date,pages_build_output_dir:'./dist',d1_databases:input.d1_databases.map(({binding,database_name,database_id})=>({binding,database_name,database_id})),r2_buckets:input.r2_buckets.map(({binding,bucket_name})=>({binding,bucket_name})),vars:{DEVELOPMENT_PREVIEW:'1',...(editor?{EDITOR_GPL:'1'}:{}),...(live?{PAGES_CANONICAL_HOST:'dcwxx.pages.dev'}:{})}};
 writeFileSync(join(root,'wrangler.jsonc'),JSON.stringify(config,null,2)+'\n');
 const bundler=resolve('node_modules/wrangler/bin/wrangler.js');
 const r=spawnSync(process.execPath,[bundler,'deploy','src/pages.ts','--config','wrangler.jsonc','--dry-run','--outdir',bundle],{stdio:'inherit'});

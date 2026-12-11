@@ -1,6 +1,6 @@
 // No credentials or remote writes: local or public development-site smoke test.
 import assert from 'node:assert/strict';
-const base=process.argv.includes('--remote')?'https://dcwx-a15.pages.dev':'http://127.0.0.1:8794';
+const base=process.argv.includes('--remote')?'https://dcwxx.pages.dev':'http://127.0.0.1:8794';
 const remote=process.argv.includes('--remote');
 let count=0;
 async function get(path){const r=await fetch(base+path,{redirect:'manual'});return {status:r.status,headers:r.headers,body:await r.text()};}
