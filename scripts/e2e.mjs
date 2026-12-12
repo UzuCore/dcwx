@@ -306,7 +306,7 @@ check('scrap access re-evaluated',!(await req(other,'/account/scraps')).body.inc
 check('unavailable scraps cleaned',(await req(other,'/account/scraps/cleanup','POST')).status===303);
 check('read level enforced',(await req(member,post)).status===403);
 check('file read level enforced',(await req(member,file)).status===403);
-x=await req(guest,'/board/qa-board');check('gallery rendered',x.status===200&&x.body.includes('class="cards"'));
+x=await req(guest,'/board/qa-board');check('gallery rendered',x.status===200&&x.body.includes('class="cards gallery-list"')&&x.body.includes('class="card gallery-item"'));
 check('admin delete',(await req(admin,post+'/delete','POST')).status===303);
 check('deleted hidden',(await req(admin,post)).status===404);
 check('deleted post file hidden',(await req(admin,file)).status===404);

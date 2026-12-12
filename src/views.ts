@@ -30,7 +30,11 @@ export const form=(action:string,csrf:string,body:string)=>'<form method="post" 
 export const link=(url:string,title:string,cls='')=>'<a class="'+e(cls)+'" href="'+e(url)+'">'+e(title)+'</a>';
 const dateFormatter=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
 export const fmtDate=(n:number)=>dateFormatter.format(new Date(n*1000));
-export function table(headers:string[],rows:string[][]){return '<div class="table-wrap" role="region" aria-label="데이터 표" tabindex="0"><table><thead><tr>'+headers.map(h=>'<th>'+e(h)+'</th>').join('')+'</tr></thead><tbody>'+ (rows.length?rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join(''):'<tr><td colspan="'+headers.length+'" class="empty">등록된 항목이 없습니다.</td></tr>')+'</tbody></table></div>';}
+export function table(headers:string[],rows:string[][],presentation?:'board'|'search'|'activity',highlight:readonly boolean[]=[]){
+ if(!presentation)return '<div class="table-wrap" role="region" aria-label="데이터 표" tabindex="0"><table><thead><tr>'+headers.map(h=>'<th>'+e(h)+'</th>').join('')+'</tr></thead><tbody>'+ (rows.length?rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join(''):'<tr><td colspan="'+headers.length+'" class="empty">등록된 항목이 없습니다.</td></tr>')+'</tbody></table></div>';
+ // Explicit roles preserve table semantics in the mobile row layout.
+ return '<div class="table-wrap community-table" data-table="'+presentation+'" role="region" aria-label="게시글 목록" tabindex="0"><table role="table"><thead role="rowgroup"><tr role="row">'+headers.map(h=>'<th role="columnheader" scope="col">'+e(h)+'</th>').join('')+'</tr></thead><tbody role="rowgroup">'+(rows.length?rows.map((r,i)=>'<tr role="row"'+(highlight[i]?' class="pinned-row"':'')+'>'+r.map((c,j)=>'<td role="cell" data-column="'+j+'">'+c+'</td>').join('')+'</tr>').join(''):'<tr role="row"><td role="cell" colspan="'+headers.length+'" class="empty">등록된 항목이 없습니다.</td></tr>')+'</tbody></table></div>';
+}
 export type AdminNavItem=[string,string,string];
 export type AdminNavSection=[string,string,AdminNavItem[]];
 export const adminSections:AdminNavSection[]=[
@@ -46,9 +50,21 @@ export function adminActiveSection(path:string,trash=false){
  const active=(url:string)=>url==='/admin/posts?trash=1'?path==='/admin/posts'&&trash:url==='/admin/posts'?path.startsWith(url)&&!trash:path===url||path.startsWith(url+'/');
  return adminSections.find(([, ,items])=>items.some(([url])=>active(url)))??null;
 }
+export function publicPageKind(path:string,auth=false,account=false){
+ if(auth)return 'auth';
+ if(account)return 'account';
+ if(path==='/')return 'home';
+ if(/^\/board\/[^/]+$/.test(path))return 'board';
+ if(/^\/board\/[^/]+\/post\/\d+$/.test(path))return 'post';
+ if(/^\/board\/[^/]+\/(?:write|post\/\d+\/(?:edit|guest\/edit))$/.test(path))return 'compose';
+ if(path==='/search')return 'search';
+ if(path.startsWith('/member/'))return 'profile';
+ if(path.startsWith('/staff'))return 'staff';
+ return 'general';
+}
 export function layout(title:string,body:string,viewer:Viewer|null,csrf:string,site:string,boards:Pick<Board,'slug'|'name'>[],admin=false,path='',trash=false,menus:{id?:number;title:string;href:string;parent_id?:number|null}[]=[],online=false){
  type Item=[string,string,string];
- const auth=['/login','/register','/account/recover','/password-reset','/auth/google','/auth/naver','/auth/kakao'].includes(path);
+ const auth=['/login','/register','/account/recover','/account/withdrawn','/password-reset'].includes(path)||path.startsWith('/auth/');
  const current=(url:string)=>url==='/'||url==='/admin'||url==='/account'?path===url:url==='/admin/posts?trash=1'?path==='/admin/posts'&&trash:url==='/admin/posts'?path.startsWith(url)&&!trash:path===url||path.startsWith(url+'/');
  const navLink=([url,label,icon]:Item,active=current(url))=>'<a href="'+e(url)+'"'+(active?' class="active" aria-current="page"':'')+'>'+uiIcon(icon)+'<span>'+e(label)+'</span></a>';
  const accountItems:Item[]=[['/account','회원정보','user'],['/account/photo','프로필 사진','user'],['/account/scraps','스크랩','bookmark'],['/account/points','포인트','points'],['/account/messages','쪽지','message'],['/account/notifications','알림','bell'],['/account/password','비밀번호 변경','lock'],['/account/reports','내 신고 내역','report'],['/account/inquiries','1:1 문의','message'],['/staff','위임 관리','shield']];
@@ -62,6 +78,19 @@ export function layout(title:string,body:string,viewer:Viewer|null,csrf:string,s
  const account=viewer?'<div class="account">'+modeToggle+'<a class="icon-button" href="/account/notifications" aria-label="알림" title="알림">'+uiIcon('bell')+'</a><details class="account-menu"><summary class="account-trigger"><span class="avatar">'+uiIcon('user')+'</span><span class="account-name">'+e(viewer.display_name)+'</span>'+uiIcon('arrow')+'</summary><div class="account-panel"><div class="account-panel-heading">'+e(viewer.display_name)+' 님</div>'+accountItems.map(i=>navLink(i)).join('')+form('/logout',csrf,button('로그아웃'))+'</div></details></div>':'<div class="account">'+modeToggle+link('/login','로그인','btn secondary')+link('/register','회원가입','btn')+'</div>';
  const sidebar=!admin?'':'<aside aria-label="관리자 메뉴"><div class="section-title">관리자 콘솔</div><div class="sidebar-links">'+navLink(['/admin','대시보드','dashboard'])+adminSections.map(([key,label,items])=>'<details class="admin-nav-group"'+(activeSection?.[0]===key?' open':'')+'><summary class="admin-nav-label">'+e(label)+'</summary><div class="admin-nav-items">'+items.map(i=>navLink(i)).join('')+'</div></details>').join('')+'</div><div class="sidebar-footer"><span class="brand-mark small" aria-hidden="true">'+uiIcon('boards')+'</span><span><strong>'+e(site)+'</strong><small>'+(site==='CloudBoard'?'커뮤니티':'CloudBoard')+'</small></span></div></aside>';
  const sectionTrail=admin&&activeSection?'<span aria-hidden="true">/</span> <span>'+e(activeSection[1])+'</span> ':'';
+ const accountPage=!admin&&!auth&&!!viewer&&(path==='/account'||path.startsWith('/account/'));
+ const kind=publicPageKind(path,auth,accountPage);
+ const board=boards.find(b=>path.startsWith('/board/'+b.slug+'/'));
+ const publicTrail=board?'<span aria-hidden="true">/</span> '+link('/board/'+board.slug,board.name)+' ':accountPage&&path!=='/account'?'<span aria-hidden="true">/</span> '+link('/account','마이페이지')+' ':'';
+ const quickSearch=admin?'':'<form class="header-search" method="get" action="/search" role="search"><input type="search" name="q" aria-label="통합 검색어" placeholder="게시글 검색" required minlength="2" maxlength="80"><button type="submit" aria-label="검색">'+uiIcon('search')+'</button></form>';
+ const accountGroups:[string,Item[]][]=[
+  ['내 정보',[['/account','회원정보','user'],['/account/photo','프로필 사진','user'],['/account/password','비밀번호 변경','lock'],...(viewer?.role==='member'?[['/account/email','이메일 인증','mail'],['/account/social','소셜 로그인','lock']] as Item[]:[])]],
+  ['내 활동',[['/account/scraps','스크랩','bookmark'],['/account/points','포인트','points'],['/account/messages','쪽지','message'],['/account/notifications','알림','bell'],['/account/reports','내 신고 내역','report'],...(viewer?.role==='member'?[['/account/inquiries','1:1 문의','message']] as Item[]:[])]],
+  ['설정',[['/account/communications','쪽지·알림 설정','settings'],...(viewer?.role==='member'?[['/account/mail-preferences','공지 메일 수신 설정','mail'],['/account/withdraw','회원 탈퇴','user']] as Item[]:[])]]
+ ];
+ const accountNav=accountPage?'<nav class="member-navigation" aria-label="마이페이지 메뉴">'+accountGroups.map(([label,items])=>'<div class="member-nav-group"><strong>'+e(label)+'</strong>'+items.map(i=>navLink(i)).join('')+'</div>').join('')+'</nav>':'';
+ const mainBody=accountPage?'<div class="member-workspace">'+accountNav+'<div class="member-content">'+body+'</div></div>':body;
+ const pageTitle='<div class="crumb">'+link(admin?'/admin':'/',admin?'관리자':'홈')+' '+(admin?sectionTrail:publicTrail)+'<span aria-hidden="true">/</span> '+e(title)+'</div><h1>'+e(title)+'</h1>';
  const crowd=!admin&&!auth,background=crowd?'<div class="public-crowd" aria-hidden="true"><canvas data-crowd-side="left" width="1" height="1"></canvas><canvas data-crowd-side="right" width="1" height="1"></canvas></div>':'';
- return '<!doctype html><html lang="ko" data-ui="'+(admin?'admin':'public')+'" data-mode="'+(admin?'dark':'light')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="'+(admin?'dark light':'light dark')+'"><title>'+e(title)+' · '+e(site)+'</title>'+'<script src="/appearance.js?v=2"></script>'+'<link rel="alternate" type="application/rss+xml" title="RSS" href="/rss"><link rel="stylesheet" href="/style.css?v=console-11">'+(admin?'<link rel="stylesheet" href="/admin.css?v=4">':'')+(crowd?'<script src="/crowd.js?v=9" defer></script>':'')+'</head><body><a class="skip-link" href="#main-content">본문으로 이동</a>'+background+'<header><div class="header-inner">'+logo+topNav+account+(menuGroups?'<div class="menu-branches" aria-label="하위 메뉴">'+menuGroups+'</div>':'')+'</div></header><div class="shell '+(admin?'admin':auth?'narrow':'public-shell')+'">'+sidebar+'<main id="main-content"><div class="crumb">'+link(admin?'/admin':'/',admin?'관리자':'홈')+' '+sectionTrail+'<span aria-hidden="true">/</span> '+e(title)+'</div><h1>'+e(title)+'</h1>'+body+'</main></div><footer>'+e(site)+' · Powered by CloudBoard '+ENGINE_VERSION+(crowd?'<button type="button" class="crowd-toggle" data-crowd-toggle hidden>배경 움직임 끄기</button>':'')+'</footer></body></html>';
+ return '<!doctype html><html lang="ko" data-ui="'+(admin?'admin':'public')+'" data-mode="'+(admin?'dark':'light')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="'+(admin?'dark light':'light dark')+'"><title>'+e(title)+' · '+e(site)+'</title>'+'<script src="/appearance.js?v=2"></script>'+'<link rel="alternate" type="application/rss+xml" title="RSS" href="/rss"><link rel="stylesheet" href="/style.css?v=console-12">'+(admin?'<link rel="stylesheet" href="/admin.css?v=4">':'')+(crowd?'<script src="/crowd.js?v=9" defer></script>':'')+'</head><body><a class="skip-link" href="#main-content">본문으로 이동</a>'+background+'<header><div class="header-inner">'+logo+(admin?topNav+account:quickSearch+account+topNav)+(menuGroups?'<div class="menu-branches" aria-label="하위 메뉴">'+menuGroups+'</div>':'')+'</div></header><div class="shell '+(admin?'admin':auth?'narrow':'public-shell')+'">'+sidebar+'<main id="main-content"'+(!admin?' data-page-kind="'+kind+'"':'')+'>'+(admin?pageTitle:'<div class="page-heading">'+pageTitle+'</div>')+mainBody+'</main></div><footer>'+e(site)+' · Powered by CloudBoard '+ENGINE_VERSION+(crowd?'<button type="button" class="crowd-toggle" data-crowd-toggle hidden>배경 움직임 끄기</button>':'')+'</footer></body></html>';
 }

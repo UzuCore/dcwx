@@ -62,6 +62,8 @@ try{
  check('pale directional ground shadows are visible beside both crowds',shadowCount.every(n=>n>15));
  await nav('/board/free');await wait(ready3d);const persisted=await frames();await delay(300);check('pause persists across public pages',persisted===await frames()&&await ev("localStorage.getItem('cb-crowd-paused')==='1'"));
  check('board list matches menu edges',aligned(await info()));
+ check('desktop quick search and list-first board structure',await ev("(()=>{const h=document.querySelector('.header-search'),list=document.querySelector('.community-table'),filters=document.querySelector('.board-search-panel');return h.getBoundingClientRect().width>180&&h.action.endsWith('/search')&&list.getBoundingClientRect().bottom<filters.getBoundingClientRect().top&&list.querySelectorAll('.pinned-row').length===3&&!!document.querySelector('.board-sort a[aria-current=page]')})()"));
+ await capture('board-list-desktop');
  const captureState=async()=>ev("(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));return JSON.parse(sessionStorage.getItem('cb-crowd-state-v1'))})()");
  const sameRoster=(a,b)=>a.length===b.length&&a.every((rows,side)=>rows.length===b[side].length&&rows.every((p,i)=>Object.keys(p).every(k=>p[k]===null?p[k]===b[side][i][k]:typeof p[k]==='number'&&Math.abs(p[k]-b[side][i][k])<.00001)));
  check('same walkers, position, direction and pose after page navigation',sameRoster(saved,await captureState()));
@@ -75,6 +77,8 @@ try{
  assert.match(postPath,/^\/board\/free\/post\/\d+$/);
  await nav(postPath);await wait(ready3d);
  check('post view matches menu edges and keeps crowd state',aligned(await info())&&sameRoster(saved,await captureState()));
+ check('post metadata, board breadcrumb, article and discussion',await ev("!!document.querySelector('.crumb a[href=\"/board/free\"]')&&!!document.querySelector('.post-article .post-meta')&&!!document.querySelector('.post-discussion #comments')&&!!document.querySelector('.post-bottom a[href=\"/board/free\"]')"));
+ await capture('post-detail-desktop');
  await ev("document.querySelector('[data-crowd-toggle]').click()");await delay(450);check('resume restarts walking',persisted!==await frames());
  await width(1366);await delay(350);const narrowDesktop=await info();check('1366 centered and clipped to gutters',narrowDesktop.shell.width===1180&&narrowDesktop.gl.width===narrowDesktop.viewport&&narrowDesktop.scissors.some(([x,y,w])=>x===0&&w<=narrowDesktop.shell.left+1&&w>0)&&narrowDesktop.scissors.some(([x,y,w])=>x>=narrowDesktop.shell.right-1&&w>0)&&narrowDesktop.scroll===narrowDesktop.viewport);await capture('desktop-1366');
  for(const n of [1280,1024,768,390,320]){await width(n);await wait(released);const m=await info();check('responsive '+n+'px: aligned menu and view, no crowd or page overflow',aligned(m)&&m.layer==='none'&&m.toggle&&!m.gl&&m.canvas.every(c=>c.pixels===1)&&m.scroll<=m.viewport+1&&m.shell.width<=m.viewport+1&&Math.abs(m.shell.left-(m.viewport-m.shell.width)/2)<1)}
@@ -147,6 +151,10 @@ try{
     const valid=await ev("(()=>{const d=document.documentElement,m=document.querySelector('main').getBoundingClientRect(),h=document.querySelector('header').getBoundingClientRect(),b=document.querySelector('#cb-appearance').getBoundingClientRect(),auth=document.querySelector('.shell.narrow');return ("+palette(wanted)+")&&d.scrollWidth<=d.clientWidth+1&&m.left>=-1&&m.right<=d.clientWidth+1&&b.left>=0&&b.right<=d.clientWidth+1&&b.width>=30&&(auth||Math.abs(h.left-m.left)<1&&Math.abs(h.right-m.right)<1)&&[...document.querySelectorAll('.card,.home-feed-panel')].every(c=>getComputedStyle(c).backgroundColor!=="+JSON.stringify(wanted==='dark'?'rgb(255, 255, 255)':'rgb(28, 34, 44)')+")})()");
     check(wanted+' '+size+'px '+path,valid);
     if(size===390&&path==='/')await capture('public-'+wanted+'-390');
+    if(path==='/board/free'&&size===390){
+     check('mobile board row keeps title, number, author and date '+wanted,await ev("(()=>{const t=document.querySelector('.community-table'),r=t.querySelector('tbody tr'),cells=[...r.querySelectorAll('td')];return cells.length===4&&getComputedStyle(r).display==='grid'&&cells[1].getBoundingClientRect().top<cells[2].getBoundingClientRect().top&&cells.every(c=>c.getBoundingClientRect().right<=t.getBoundingClientRect().right+1)})()"));
+     await capture('board-'+wanted+'-390');
+    }
    }
   }
  }

@@ -6,6 +6,23 @@ import {homeConfig,validHomeConfig,homeQueries,loadHomeRows,homeFeed,boardCandid
 import {searchQuery} from '../src/search.ts';
 import {loadHomeContent} from '../src/home-page-data.ts';
 import {published,publishedMenu} from '../src/site-content.ts';
+import {layout,table} from '../src/views.ts';
+
+test('public layout scopes navigation, board breadcrumbs and compact tables to community pages',()=>{
+ const board={slug:'free',name:'Free <board>'},viewer={id:2,username:'reader',display_name:'Reader',role:'member' as const,level:2,active:1};
+ const body=layout('Post','<p>Fixture</p>',null,'csrf','Fixture',[board],false,'/board/free/post/1');
+ assert.match(body,/data-page-kind="post"/);
+ assert.match(body,/<div class="crumb"><a class="" href="\/">홈<\/a> <span aria-hidden="true">\/<\/span> <a class="" href="\/board\/free">Free &lt;board&gt;<\/a> <span aria-hidden="true">\/<\/span> Post<\/div>/);
+ assert.ok(!layout('Denied','',null,'csrf','Fixture',[],false,'/board/free/post/1').includes('href="/board/free"'));
+ const member=layout('포인트 내역','Fixture',viewer,'csrf','Fixture',[board],false,'/account/points');
+ assert.match(member,/class="member-navigation"/);assert.match(member,/href="\/account\/points" class="active" aria-current="page"/);
+ assert.ok(member.includes('/account/mail-preferences'));
+ const admin=layout('관리자','Fixture',{...viewer,role:'admin'},'csrf','Fixture',[],true,'/admin');
+ assert.ok(!admin.includes('class="header-search"')&&!admin.includes('class="member-navigation"')&&!admin.includes('data-page-kind='));
+ const compact=table(['번호','제목','작성자','날짜'],[['1','Title','Reader','Date']],'board',[true]);
+ assert.match(compact,/data-table="board"/);assert.match(compact,/class="pinned-row"/);assert.equal((compact.match(/role="cell"/g)||[]).length,4);
+ assert.ok(!table(['제목'],[['Title']]).includes('community-table'));
+});
 
 function fixture(){
  const db=new DatabaseSync(':memory:');

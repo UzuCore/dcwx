@@ -40,7 +40,7 @@ export function homeFeed(config:HomeConfig,rows:readonly HomeRow[]){
  if(!sections.length)return '';
  return '<div class="home-feed">'+sections.map(k=>{
   const entries=rows.filter(r=>r.section===k);
-  return '<section class="home-feed-panel"><div class="feed-heading"><h2>'+labels[k]+'</h2><span class="muted">'+(k==='popular'?'추천 · 댓글 순':k==='notice'?'최근 공지':'최근 등록')+'</span></div>'+
+  return '<section class="home-feed-panel" data-feed-section="'+k+'"><div class="feed-heading"><h2>'+labels[k]+'</h2><span class="muted">'+(k==='popular'?'추천 · 댓글 순':k==='notice'?'최근 공지':'최근 등록')+'</span></div>'+
   (entries.length?'<ul class="feed-rows">'+entries.map(r=>'<li><span class="feed-board">'+e(r.board_name)+'</span><a class="feed-title" href="/board/'+e(encodeURIComponent(r.slug))+'/post/'+r.id+'">'+e(r.title)+'</a><span class="feed-meta">'+(k==='popular'?'추천 '+r.good_count+' · 댓글 '+r.comment_count:e(date.format(new Date(r.created_at*1000))))+'</span></li>').join('')+'</ul>':'<p class="empty">표시할 게시글이 없습니다.</p>')+'</section>';
  }).join('')+'</div><p class="muted feed-note">최신·인기: 최근 '+DISCOVERY_WINDOW+'개 게시 기록 기준 · 공지: 최근 '+NOTICE_WINDOW+'개 공지 후보 · 비밀글과 현재 열람 제한 글은 제외합니다.</p>';
 }

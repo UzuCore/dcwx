@@ -2,7 +2,7 @@
 // Intercept provider navigations before sending any network request.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {existsSync,readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {existsSync,readFileSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -35,7 +35,7 @@ try{
  call=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}))});
  const ev=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('Browser script failed');return r.result.value};
  const wait=async(expression,ms=10000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await ev(expression))return}catch{}await delay(80)}throw Error('Browser condition failed: '+expression)};
- const nav=async path=>{await ev('window.__cbNavigating=true');await call('Page.navigate',{url:base+path});await wait('!window.__cbNavigating&&location.pathname==='+JSON.stringify(path)+"&&document.readyState==='complete'")};
+ const nav=async path=>{await ev('window.__cbNavigating=true');await call('Page.navigate',{url:base+path});await wait('!window.__cbNavigating&&location.pathname+location.search==='+JSON.stringify(path)+"&&document.readyState==='complete'")};
  const submit=async expression=>{await ev('window.__cbNavigating=true;'+expression);await wait("!window.__cbNavigating&&document.readyState==='complete'")};
  const check=(label,ok)=>{assert.ok(ok,label);console.log('PASS '+label);count++};
  await call('Page.enable');await call('Network.enable');await call('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
@@ -45,6 +45,29 @@ try{
  assert.equal(await ev('location.pathname'),'/',JSON.stringify(responses.slice(-4)));
  await nav('/account');
  check('ordinary member login',await ev("document.body.innerText.includes('Point QA')"));
+ // All member-facing sections share the same layout and theme. Use the
+ // ordinary-member fixture, not an administrator with broader visibility.
+ const uiPaths=['/account','/account/photo','/account/password','/account/email','/account/social','/account/scraps','/account/points','/account/messages','/account/messages/new','/account/notifications','/account/reports','/account/inquiries','/account/communications','/account/mail-preferences','/account/withdraw','/board/free','/search?q=pagination','/latest-comments','/polls','/faq','/content'];
+ await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+ for(const wanted of ['light','dark']){
+  if(await ev("document.documentElement.dataset.mode")!==wanted)await ev("document.querySelector('#cb-appearance').click()");
+  for(const width of [320,390,1366]){
+   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+   await wait('innerWidth==='+width);
+   for(const path of uiPaths){
+    await nav(path);
+    const result=await ev("(()=>{const d=document.documentElement,m=document.querySelector('main'),r=m.getBoundingClientRect(),nav=m.querySelector('.member-navigation'),member=location.pathname.startsWith('/account'),v=d.clientWidth;return {mode:d.dataset.mode,ui:d.dataset.ui,kind:m.dataset.pageKind,heading:m.querySelector('h1').textContent,ok:d.scrollWidth<=v+1&&r.left>=0&&r.right<=v+1&&(!member||nav&&!!nav.querySelector('[aria-current=page]'))&&[...m.querySelectorAll('.table-wrap,.member-content,.member-navigation,.choice-field')].every(e=>{const b=e.getBoundingClientRect();return b.left>=-1&&b.right<=v+1})}})()");
+    check('public member UI '+wanted+' '+width+' '+path,result.ui==='public'&&result.mode===wanted&&result.ok&&(!path.startsWith('/account')||result.kind==='account'));
+    if(process.env.CB_CROWD_CAPTURE&&['/account','/account/messages','/account/points'].includes(path)&&width!==320){
+     const shot=await call('Page.captureScreenshot',{format:'jpeg',quality:75,captureBeyondViewport:false});
+     writeFileSync(join(process.env.CB_CROWD_CAPTURE,path.slice(1).replaceAll('/','-')+'-'+wanted+'-'+width+'.jpg'),Buffer.from(shot.data,'base64'));
+    }
+   }
+  }
+ }
+ await ev("document.querySelector('#cb-appearance').click()");
+ await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+ await call('Emulation.clearDeviceMetricsOverride');
  await nav('/board/free/write');
  const ready="!!window.tinymce?.get('cb-post-body')?.initialized";
  await wait(ready);

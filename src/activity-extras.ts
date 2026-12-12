@@ -17,7 +17,7 @@ export const latestCommentsSql="WITH recent AS MATERIALIZED (SELECT id FROM comm
 export const memberPostsSql="WITH recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_author_idx WHERE author_id=? AND id<? ORDER BY id DESC LIMIT 500) SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at FROM recent r CROSS JOIN posts p ON p.id=r.id CROSS JOIN boards b ON b.id=p.board_id WHERE "+publicGate+" ORDER BY p.id DESC LIMIT 21";
 export type ActivityItem={id:number;post_id?:number;title:string;slug:string;board_name:string;created_at:number};
 export function activityTable(rows:ActivityItem[]){
- return table(['게시판','게시글','날짜'],rows.map(r=>[e(r.board_name),link('/board/'+r.slug+'/post/'+(r.post_id??r.id)+(r.post_id?'?comments_after='+Math.max(0,r.id-1)+'#comment-'+r.id:''),r.title),fmtDate(r.created_at)]));
+ return table(['게시판','게시글','날짜'],rows.map(r=>[e(r.board_name),link('/board/'+r.slug+'/post/'+(r.post_id??r.id)+(r.post_id?'?comments_after='+Math.max(0,r.id-1)+'#comment-'+r.id:''),r.title),fmtDate(r.created_at)]),'activity');
 }
 // Export only non-secret administrative metadata, one bounded page, no emails or hashes.
 export function csvCell(value:unknown){
