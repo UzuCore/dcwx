@@ -159,7 +159,7 @@ td button:hover{background:var(--cb-table-button-hover)}
 .rich-body a{text-decoration:underline;color:var(--cb-cyan)}
 .rich-body h2,.rich-body h3,.rich-body h4{margin:.9em 0 .4em}
 .rich-body ul,.rich-body ol{padding-inline-start:1.6em}
-.rich-body img{display:block;max-width:100%;height:auto;margin:.75em 0}
+.post-body img{display:block;max-width:100%;height:auto;margin:.75em 0}
 .tox.tox-tinymce{max-width:100%!important;margin-top:6px;border:1px solid var(--cb-line-strong)!important;border-radius:9px!important}
 .tox.tox-tinymce .tox-editor-header,.tox.tox-tinymce .tox-toolbar-overlord,.tox.tox-tinymce .tox-toolbar__primary,.tox.tox-tinymce .tox-toolbar,.tox.tox-tinymce .tox-statusbar{background:var(--cb-raised)!important;border-color:var(--cb-line-strong)!important}
 .tox.tox-tinymce .tox-tbtn--select{background:var(--cb-input)}

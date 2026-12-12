@@ -15,7 +15,7 @@ import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehear
 import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
 import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
 import {runBundleR2} from '../scripts/legacy-bundle-r2.mjs';
-import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListSql,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql} from '../src/legacy-archive.ts';
+import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListSql,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchiveBody} from '../src/legacy-archive.ts';
 import {navSql} from '../src/page-data.ts';
 import {prepareRemoteReplay} from '../scripts/legacy-remote-plan.mjs';
 import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
@@ -193,6 +193,16 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.equal(secret.secret,1);assert.equal(secret.enabled,0);assert.equal(secret.read_level,10);assert.ok(!secret.body.includes('<img'));
  const adminFiles=target.prepare(archiveMediaListSql).all(1,secret.id);
  assert.equal(adminFiles.length,4);assert.equal(adminFiles.filter(r=>r.available).length,2);
+ assert.equal(archiveFilesOnly(adminFiles).length,1);
+ const image=adminFiles.find(r=>r.kind==='image'&&r.available),actualFile=archiveFilesOnly(adminFiles)[0];
+ assert.equal(target.prepare(archiveAdminBodyImageSql).get(1,secret.id,image.id)?.image_mime,'image/png');
+ assert.equal(target.prepare(archiveAdminBodyImageSql).get(2,secret.id,image.id),undefined);
+ assert.equal(target.prepare(archiveAdminBodyImageSql).get(1,secret.id,actualFile.id),undefined);
+ assert.equal(target.prepare(archiveAdminBodyImageSql).get(1,secret.id+1,image.id),undefined);
+ assert.equal(target.prepare(archivePublicBodyImageSql).get(10,secret.id,image.id),undefined);
+ const presented=renderArchiveBody(secret,adminFiles);
+ assert.ok(presented.includes('/archive-image/'+secret.id+'/'+image.id));
+ assert.ok(!presented.includes(actualFile.name));
  assert.equal(target.prepare(archiveMediaListSql).all(2,secret.id).length,0);
  const available=adminFiles.find(r=>r.available),missing=adminFiles.find(r=>!r.available);
  assert.ok(target.prepare(archiveMediaGetSql).get(1,secret.id,available.id)?.object_key.startsWith('legacy-complete/'));
@@ -223,6 +233,8 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.ok(target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
  const publicPosts=target.prepare(archivePostListSql).all(1,board.id,'','%',20,0);assert.equal(publicPosts.length,1);
  assert.ok(target.prepare(archivePostReadSql).get(1,'patch',publicPosts[0].id));
+ assert.equal(target.prepare(archivePublicPresentationSql).all(1,'patch',secret.id).length,0);
+ assert.equal(target.prepare(archivePublicBodyImageSql).get(10,secret.id,image.id),undefined);
  assert.equal(target.prepare(archivePostReadSql).get(10,'patch',secret.id),undefined);
  assert.equal(target.prepare(archivePublicMediaSql).get(10,'patch',secret.id,available.id),undefined);
  assert.equal(target.prepare(archivePublicImageSql).get(10,secret.id,1),undefined);
@@ -232,6 +244,21 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.ok(!target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
  assert.throws(()=>target.prepare('UPDATE legacy_archive_publications SET active=1').run(),/legacy_review_immutable/);
  verifyDatabase(target);
+});
+test('original inline images render once in the body and ordinary image files remain downloadable files',()=>{
+ const file={id:9,kind:'file',ordinal:0,name:'uploaded.png',status:'verified_local',bytes:40,available:1,alt:null,image_mime:null,inline_id:null};
+ const image={id:10,kind:'image',ordinal:1,name:'legacy-image-1',status:'copied_hash_verified',bytes:40,available:1,alt:'<unsafe>"',image_mime:'image/png',inline_id:4};
+ const missing={...image,id:11,ordinal:2,available:0,inline_id:null,image_mime:null,status:'missing'};
+ assert.deepEqual(archiveFilesOnly([file,image,missing]),[file]);
+ const html=renderArchiveBody({id:1,body:'text',body_html:'<p>Before<img src="/media/1/4" alt="test">After</p>'},[image,file]);
+ assert.equal((html.match(/<img /g)||[]).length,1);assert.ok(html.includes('/media/1/4'));assert.ok(!html.includes('/archive-image/'));
+ const restored=renderArchiveBody({id:1,body:'before[Image]middle[Image]after'},[missing,file,{...image,inline_id:null}]);
+ assert.ok(restored.includes('before<img src="/archive-image/1/10"'));
+ assert.ok(restored.includes('alt="&lt;unsafe&gt;&quot;"'));
+ assert.ok(restored.includes('middle<span class="muted">'));
+ assert.ok(restored.endsWith('after'));assert.ok(!restored.includes('uploaded.png'));
+ const mismatch=renderArchiveBody({id:1,body:'<script>literal</script>'},[{...image,inline_id:null}]);
+ assert.ok(mismatch.includes('&lt;script&gt;'));assert.ok(mismatch.includes('/archive-image/1/10'));assert.ok(!mismatch.includes('<script>'));
 });
 test('offline identity and materialization commands require approved hashes and explicit subset confirmation',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'legacy-activate-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
