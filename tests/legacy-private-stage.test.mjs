@@ -142,6 +142,36 @@ test('reviewed compatible thread materializes into normal held service rows with
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM legacy_review_posts').get().n,2);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM posts').get().n,1);
  verifyDatabase(target);verifyDatabase(db);
 });
+test('reviewed member-only board preserves the source policy and remains private without relaxing secret or ordinary attachment rules',t=>{
+ const raw=fixture(true),db=dbFixture(),target=dbFixture();t.after(()=>{db.close();target.close()});
+ const policy=raw.content.boards[0].row;policy.bo_list_level=2;policy.bo_read_level=2;
+ raw.reviewSha=hash(bytes(reviewContent(raw.content)));
+ const im=JSON.parse(raw.imageManifest);im.review_sha256=raw.reviewSha;raw.imageManifest=bytes(im);raw.imageSha=hash(raw.imageManifest);
+ const ic=JSON.parse(raw.imageComplete);ic.manifest_sha256=raw.imageSha;raw.imageComplete=bytes(ic);
+ const staged=normalizePrivateStage(raw);applyPrivateStage(db,staged,1);
+ assert.equal(buildMaterialization(db,source,staged.digest,540,undefined,{archiveMembers:true}).summary.ready_posts,0);
+ const ready=buildMaterialization(db,source,staged.digest,540,undefined,{archiveMembers:true,memberBoards:true});
+ assert.equal(ready.summary.member_only_posts,1);assert.equal(ready.summary.member_only_comments,1);
+ assert.equal(ready.summary.ready_posts,1);assert.equal(ready.summary.complete,false);
+ assert.equal(ready.plan.boards[0].visibility,'member-only');assert.equal(ready.plan.posts[0].visibility,'member-only');
+ assert.equal(ready.plan.comments[0].visibility,'member-only');assert.match(ready.summary.board_policy_sha256,/^[a-f0-9]{64}$/);
+ assert.throws(()=>applyImport(target,ready.plan,1),/reviewed_member_board_context/);
+ assert.throws(()=>applyImport(target,ready.plan,1,db,{archiveMembers:true}),/reviewed_member_board_context/);
+ const forged={...ready.plan,boards:ready.plan.boards.map(b=>({...b,visibility:'public'}))};
+ assert.throws(()=>applyImport(target,forged,1,db,{archiveMembers:true,memberBoards:true}),/reviewed_board_policy/);
+ const opts={archiveMembers:true,memberBoards:true};
+ assert.equal(applyImport(target,ready.plan,1,db,opts).posts,1);
+ assert.equal(applyImport(target,ready.plan,1,db,opts).status,'already_imported');
+ const stored=target.prepare('SELECT p.*,b.enabled,b.read_level,b.list_level,b.group_id FROM legacy_service_board_policies p JOIN boards b ON b.id=p.board_id').get();
+ assert.equal(stored.visibility,'member-only');assert.equal(JSON.parse(stored.policy_json).bo_read_level,2);
+ assert.deepEqual(JSON.parse(stored.notice_json),['free-1','free-5']);
+ assert.equal(stored.enabled,0);assert.equal(stored.read_level,10);assert.equal(stored.list_level,10);
+ assert.throws(()=>target.prepare("UPDATE legacy_service_board_policies SET visibility='public'").run(),/legacy_review_immutable/);
+ assert.throws(()=>target.prepare('DELETE FROM legacy_service_board_policies').run(),/legacy_review_private_hold/);
+ assert.throws(()=>target.prepare('UPDATE boards SET enabled=1 WHERE id=?').run(stored.board_id),/legacy_review_private_hold/);
+ assert.throws(()=>target.prepare('INSERT INTO group_members(group_id,user_id) VALUES(?,2)').run(stored.group_id),/legacy_review_private_hold/);
+ verifyDatabase(target);
+});
 test('offline identity and materialization commands require approved hashes and explicit subset confirmation',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'legacy-activate-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const p=normalizePrivateStage(fixture(true)),input=join(dir,'review.sqlite'),mapping=join(dir,'mapping.json'),linked=join(dir,'linked.sqlite'),snapshot=join(dir,'target.sql'),output=join(dir,'service.sqlite');

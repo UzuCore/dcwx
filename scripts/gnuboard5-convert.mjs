@@ -104,7 +104,10 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
    }
   }
   summary.posts=posts.length;summary.comments=comments.length;
-  const deny=boardReason(info,groups.get(info.gr_id));
+  const group=groups.get(info.gr_id);
+  const memberOnly=reviewed?.memberBoards===true&&info.bo_list_level==='2'&&info.bo_read_level==='2'&&boardReason({...info,bo_list_level:'1',bo_read_level:'1'},group)===null;
+  const visibility=memberOnly?'member-only':'public';
+  const deny=memberOnly?null:boardReason(info,group);
   check(integer(info.bo_count_write)===posts.length&&integer(info.bo_count_comment)===comments.length,'source_board_count_mismatch');
   for(const r of comments)check(indexed.get(r.wr_parent)?.wr_is_comment==='0','orphan_comment');
   for(const id of fileReferences.get(b.table)||[])check(indexed.has(id),'orphan_file');
@@ -119,7 +122,7 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
   const external=id=>b.table+'-'+id;
   for(const post of posts){
    const children=byPost.get(post.wr_id)||[];
-   const reviewedAttachment=!!reviewed?.attachmentPosts.has(external(post.wr_id))&&attached.has(post.wr_id)&&post.wr_file!=='0';
+   const reviewedAttachment=!memberOnly&&!!reviewed?.attachmentPosts.has(external(post.wr_id))&&attached.has(post.wr_id)&&post.wr_file!=='0';
    let hold=rowReason(post,true,attached,notices,c.timezone_offset_minutes,now,c.html_mode==='safe',c.notice_mode==='preserve',reviewedAttachment),rich=null;
    const html=c.html_mode==='safe'&&htmlOption(post.wr_option);
    if(!hold&&html){rich=legacyRich(post.wr_content,{autoBreak:html==='html2'});if(!rich&&reviewed?.inlineRich)rich=reviewed.inlineRich(external(post.wr_id),post.wr_content,{autoBreak:html==='html2',presentation:reviewed.presentation});if(!rich&&reviewed?.presentation)rich=legacyRichPresentation(post.wr_content,{autoBreak:html==='html2'});if(!rich)hold='unsupported_html';}
@@ -147,23 +150,24 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
    if(reviewedAttachment)report.reviewed_attachment_posts.push(external(post.wr_id));
    if(rich?.requirements?.length)report.reviewed_inline_posts.push({post_id:external(post.wr_id),count:rich.requirements.length,bytes:rich.requirements.reduce((n,r)=>n+r.bytes,0)});
    if(rich?.changes?.length)report.presentation_normalizations.push({post_id:external(post.wr_id),changes:rich.changes});
-   legacy.posts.push({id:external(post.wr_id),board_id:b.table,author:post.mb_id,title:post.wr_subject,body:rich?rich.text:post.wr_content,created_at:created,updated_at:created,visibility:'public',format:rich?'html':'text',attachment_count:0,pinned,...(rich?{body_html:rich.html}:{})});
+   legacy.posts.push({id:external(post.wr_id),board_id:b.table,author:post.mb_id,title:post.wr_subject,body:rich?rich.text:post.wr_content,created_at:created,updated_at:created,visibility,format:rich?'html':'text',attachment_count:0,pinned,...(rich?{body_html:rich.html}:{})});
    if(rich)richPosts++;
    if(pinned)pinnedPosts++;
    authors.add(post.mb_id);summary.included_posts++;
    for(const r of children){
-    legacy.comments.push({id:external(r.wr_id),post_id:external(post.wr_id),author:r.mb_id,body:r.wr_content,created_at:sourceTime(r.wr_datetime,c.timezone_offset_minutes,now),parent_id:r.wr_comment_reply?external(positions.get(r.wr_comment+':'+r.wr_comment_reply.slice(0,-1)).wr_id):null,visibility:'public',format:'text'});
+    legacy.comments.push({id:external(r.wr_id),post_id:external(post.wr_id),author:r.mb_id,body:r.wr_content,created_at:sourceTime(r.wr_datetime,c.timezone_offset_minutes,now),parent_id:r.wr_comment_reply?external(positions.get(r.wr_comment+':'+r.wr_comment_reply.slice(0,-1)).wr_id):null,visibility,format:'text'});
     authors.add(r.mb_id);summary.included_comments++;
    }
   }
-  if(summary.included_posts)legacy.boards.push({id:b.table,slug:b.slug,name:b.name??info.bo_subject,visibility:'public'});
+  if(summary.included_posts)legacy.boards.push({id:b.table,slug:b.slug,name:b.name??info.bo_subject,visibility});
   else {report.held.boards++;if(!posts.length)reason('empty_board',null,0)}
   report.boards.push(summary);
  }
  const ordered=[...authors].sort();
  const mapping={format:'cloudboard-author-map-v1',source:c.source,authors:ordered.map(source_id=>({source_id,user_id:null}))};
  report.included={boards:legacy.boards.length,posts:legacy.posts.length,comments:legacy.comments.length,authors:ordered.length};
- if(pinnedPosts)legacy.format='cloudboard-public-notices-v1';
+ if(legacy.boards.some(b=>b.visibility==='member-only'))legacy.format='cloudboard-private-reviewed-v1';
+ else if(pinnedPosts)legacy.format='cloudboard-public-notices-v1';
  else if(richPosts)legacy.format='cloudboard-public-rich-v1';
  if(c.html_mode==='safe')report.rich_posts=richPosts;
  if(c.notice_mode==='preserve')report.pinned_posts=pinnedPosts;
@@ -171,7 +175,7 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
  report.exportable=legacy.posts.length>0&&legacy.posts.length<=5000&&legacy.comments.length<=15000&&ordered.length<=5000&&Buffer.byteLength(JSON.stringify(legacy))<MAX_JSON;
  if(report.exportable){
   // Synthetic IDs validate only the format. Never output an invented author mapping.
-  normalizeImport(legacy,{...mapping,authors:ordered.map((source_id,i)=>({source_id,user_id:i+1}))},now,{deepComments:reviewed?.deepComments===true});
+  normalizeImport(legacy,{...mapping,authors:ordered.map((source_id,i)=>({source_id,user_id:i+1}))},now,{deepComments:reviewed?.deepComments===true,memberBoards:reviewed?.memberBoards===true});
  }
  return {legacy,mapping,report};
 }

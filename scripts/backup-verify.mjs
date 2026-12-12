@@ -6,6 +6,7 @@ import {fileRequirementDigest} from './legacy-review-files.mjs';
 import {imageRequirementDigest,renderImageRehearsal,imageObjectIdentity} from './legacy-review-images.mjs';
 import {legacyRich} from './legacy-rich.mjs';
 import {archiveMemberIdentity,archiveMemberDigest} from './legacy-archived-members.mjs';
+import {boardPolicyDigest,validateBoardPolicyRow} from './legacy-board-policy.mjs';
 export const MAX_DUMP_BYTES=64*1024*1024;
 export function restoreTrustedDump(file){
  const bytes=statSync(file).size;
@@ -144,6 +145,17 @@ export function verifyDatabase(db){
     if(badMember||badAdmin||collision)throw Error('Private legacy identity invariant failed');
     const badService=db.prepare("SELECT 1 FROM legacy_review_service_stages s JOIN legacy_import_batches x ON x.source=s.source LEFT JOIN board_groups g ON g.id=x.group_id WHERE g.id IS NULL OR g.members_only<>1 OR x.board_count>s.source_boards OR x.post_count>s.source_posts OR x.comment_count>s.source_comments OR x.board_count<>(SELECT COUNT(*) FROM boards WHERE group_id=g.id) OR EXISTS(SELECT 1 FROM group_members WHERE group_id=g.id) OR EXISTS(SELECT 1 FROM boards b WHERE b.group_id=g.id AND (b.enabled<>0 OR b.list_level<>10 OR b.read_level<>10 OR b.write_level<>10 OR b.comment_level<>10 OR b.download_level<>10 OR b.upload_count<>0 OR b.search_enabled<>0)) LIMIT 1").get();
     if(badService)throw Error('Reviewed service stage invariant failed');
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_board_policies'").get()){
+     for(const s of db.prepare('SELECT s.source,s.board_policy_sha256,x.board_count FROM legacy_review_service_stages s JOIN legacy_import_batches x ON x.source=s.source').iterate()){
+      const rows=db.prepare('SELECT p.*,b.slug,b.name FROM legacy_service_board_policies p JOIN boards b ON b.id=p.board_id WHERE p.source=? ORDER BY p.source_board LIMIT 21').all(s.source);
+      if(s.board_policy_sha256===null?rows.length!==0:rows.length!==s.board_count||boardPolicyDigest(rows)!==s.board_policy_sha256)throw Error('Reviewed service board policy receipt mismatch');
+      for(const row of rows){
+       validateBoardPolicyRow(row);
+       if(!db.prepare("SELECT 1 FROM legacy_import_items WHERE source=? AND kind='board' AND external_id=? AND target_id=?").get(s.source,row.source_board,row.board_id))throw Error('Reviewed service board policy target mismatch');
+       if(row.visibility==='member-only'&&db.prepare('SELECT 1 FROM legacy_service_file_requirements f JOIN posts p ON p.id=f.post_id WHERE p.board_id=? LIMIT 1').get(row.board_id))throw Error('Restricted board ordinary file requires separate review');
+      }
+     }
+    }
     if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_file_requirements'").get()){
      for(const s of db.prepare('SELECT s.source,s.expected_files,s.expected_bytes,s.file_manifest_sha256,s.file_requirements_sha256,s.normalized_posts,s.presentation_approval_sha256,x.post_count FROM legacy_review_service_stages s JOIN legacy_import_batches x ON x.source=s.source').iterate()){
       if(s.normalized_posts>s.post_count||(s.normalized_posts===0)!==(s.presentation_approval_sha256===null))throw Error('Reviewed service presentation receipt mismatch');
