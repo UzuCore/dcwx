@@ -1,11 +1,11 @@
 import {WebGLRenderer,Scene,OrthographicCamera,AmbientLight,DirectionalLight} from 'three';
-import {createModelResources,createPerson,posePerson} from './crowd-model.js';
+import {createModelResources,createPerson,posePerson,walkerShirt} from './crowd-model.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),random=(a,b)=>a+Math.random()*(b-a);
 const turn=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
 const tilt=Math.PI/5.4,vertical=Math.sin(tilt),pixelsPerUnit=18;
 const chooseColor=()=>{const r=Math.random();return r<.70?0:r<.82?1:r<.90?2:r<.96?3:4};
-export function createCrowd3d(layer,onLost){
+export function createCrowd3d(layer,onLost,saved=[]){
  const canvas=document.createElement('canvas');canvas.setAttribute('data-crowd-webgl','');canvas.setAttribute('aria-hidden','true');
  let renderer,resources,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
  const lost=event=>{event.preventDefault();if(!disposed)onLost()};
@@ -21,19 +21,19 @@ export function createCrowd3d(layer,onLost){
   disposed=true;canvas.removeEventListener('webglcontextlost',lost);resources?.dispose();renderer?.dispose();renderer?.forceContextLoss();canvas.remove();
   throw error;
  }
- const makeWorld=()=>{
+ const makeWorld=side=>{
   const scene=new Scene(),camera=new OrthographicCamera(-1,1,1,-1,.1,400);
   camera.position.set(0,200*vertical,200*Math.cos(tilt));camera.lookAt(0,0,0);
   scene.add(new AmbientLight(0xffffff,1.25));
   const sun=new DirectionalLight(0xfff7e8,1.45);sun.position.set(-3,8,5);scene.add(sun);
-  return {scene,camera,people:[],x:0,w:0,h:0};
+  return {scene,camera,people:[],side,x:0,w:0,h:0};
  };
- worlds=[makeWorld(),makeWorld()];
+ worlds=[makeWorld(0),makeWorld(1)];
  function makeWalker(world,index,count){
-  const color=chooseColor(),person=createPerson(resources,color),scale=random(.90,1.13);
+  const prior=saved[world.side]?.[index],shirt=prior?prior.shirt:walkerShirt(index,world.side),color=prior?.color??(shirt===null?chooseColor():Math.random()<.25?1:0),person=createPerson(resources,color,shirt),scale=prior?.scale??random(.90,1.13);
   person.group.scale.setScalar(scale);
   const margin=26*scale+6,angle=random(0,Math.PI*2);
-  const p={...person,scale,x:random(margin,Math.max(margin,world.w-margin)),y:clamp((index+.5)*world.h/count+random(-22,22),margin,world.h-margin),angle,heading:angle,speed:random(12,24),phase:Math.random(),amount:1,rest:0,until:random(3,8)};
+  const p={...person,color,scale,x:clamp(prior?prior.x*world.w:random(margin,Math.max(margin,world.w-margin)),margin,world.w-margin),y:clamp(prior?prior.y*world.h:(index+.5)*world.h/count+random(-22,22),margin,world.h-margin),angle:prior?.angle??angle,heading:prior?.heading??angle,speed:prior?.speed??random(12,24),phase:prior?.phase??Math.random(),amount:prior?.amount??1,rest:prior?.rest??0,until:prior?.until??random(3,8)};
   world.scene.add(person.group);return p;
  }
  function place(world,p){
@@ -54,6 +54,7 @@ export function createCrowd3d(layer,onLost){
  }
  function resize(){
   const bounds=layer.getBoundingClientRect(),shell=document.querySelector('.public-shell')?.getBoundingClientRect();
+  if(worlds.some(w=>w.people.length))snapshot();
   width=Math.floor(bounds.width);height=Math.floor(bounds.height);
   if(!width||!height||!shell)return;
   // One shared WebGL2 context. Only the two exterior scissor rectangles
@@ -95,10 +96,15 @@ export function createCrowd3d(layer,onLost){
   }
   renderer.setScissorTest(false);
  }
+ function snapshot(){
+  const rows=worlds.map(w=>w.people.map(p=>({color:p.color,shirt:p.shirt,scale:p.scale,x:p.x/w.w,y:p.y/w.h,angle:p.angle,heading:p.heading,speed:p.speed,phase:p.phase,amount:p.amount,rest:p.rest,until:p.until})));
+  saved=rows.map((r,i)=>[...r,...(saved[i]??[]).slice(r.length)]);
+  return saved;
+ }
  function dispose(){
   if(disposed)return;disposed=true;canvas.removeEventListener('webglcontextlost',lost);
   for(const w of worlds){for(const p of w.people)p.dispose();w.scene.clear();w.people.length=0}
   resources.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();worlds=[];
  }
- return {resize,render,dispose};
+ return {resize,render,snapshot,dispose};
 }

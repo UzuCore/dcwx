@@ -1,4 +1,4 @@
-import {BufferGeometry,Float32BufferAttribute,Uint16BufferAttribute,Bone,Skeleton,SkinnedMesh,Group,Mesh,MeshBasicMaterial,MeshToonMaterial,SphereGeometry,DataTexture,RedFormat,NearestFilter,BackSide,DoubleSide,PlaneGeometry} from 'three';
+import {BufferGeometry,Float32BufferAttribute,Uint16BufferAttribute,Bone,Skeleton,SkinnedMesh,Group,Mesh,MeshBasicMaterial,MeshToonMaterial,SphereGeometry,DataTexture,RedFormat,NearestFilter,BackSide,DoubleSide,PlaneGeometry,Color} from 'three';
 
 // Original, smoothly blended humanoid. The SDF and joint rig are authored
 // here; no external geometry, weights, animation, or textures are included.
@@ -76,12 +76,63 @@ export function makeBodyGeometry(){
 }
 
 const palette=[0xf5f3eb,0xf5f3eb,0xf4c96e,0x85a6b8,0xc65d4e];
-export function createModelResources(){
- const body=makeBodyGeometry(),outline=body.clone(),pos=outline.attributes.position,n=outline.attributes.normal;
+export const shirtPalette=[0x343c46,0x427f9f,0x66866e,0xbc5144];
+// The garment is evaluated in bind-pose coordinates. Its collar, sleeves
+// and hem remain in the same place on the body as the bones animate.
+export function shirtField(x,y,z){
+ const ax=Math.abs(x);
+ const hem=.81+.025*ease(.27,.4,ax);
+ const cuff=hem+(1.20-hem)*ease(.30,.46,ax);
+ const collar=1.46+.115*ease(.10,.32,ax)-.035*ease(.05,.25,z);
+ return Math.min(y-cuff,collar-y);
+}
+// A slightly raised fabric silhouette uses the exact same skin weights and
+// triangle connectivity. This avoids a second clothing mesh clipping into
+// a swinging arm and does not add per-character draw calls.
+function clothedGeometry(body){
+ const g=body.clone(),pos=g.attributes.position,n=g.attributes.normal;
+ g.setAttribute('shirtRest',body.attributes.position.clone());
+ for(let i=0;i<pos.count;i++){
+  const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i),d=.032*ease(-.015,.075,shirtField(x,y,z));
+  pos.setXYZ(i,x+n.getX(i)*d,y+n.getY(i)*d,z+n.getZ(i)*d);
+ }
+ g.computeBoundingSphere();return g;
+}
+function outlineGeometry(body){
+ const outline=body.clone(),pos=outline.attributes.position,n=outline.attributes.normal;
  for(let i=0;i<pos.count;i++)pos.setXYZ(i,pos.getX(i)+.022*n.getX(i),pos.getY(i)+.022*n.getY(i),pos.getZ(i)+.022*n.getZ(i));
- outline.computeBoundingSphere();
+ outline.computeBoundingSphere();return outline;
+}
+function shirtMaterial(color,gradientMap){
+ const material=new MeshToonMaterial({color:palette[0],gradientMap});
+ material.onBeforeCompile=shader=>{
+  shader.uniforms.cbShirtColor={value:new Color(color)};
+  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 shirtRest;\nvarying vec3 cbShirtRest;').replace('#include <begin_vertex>','#include <begin_vertex>\ncbShirtRest=shirtRest;');
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 cbShirtRest;\nuniform vec3 cbShirtColor;').replace('#include <color_fragment>',`#include <color_fragment>
+    float cbAx=abs(cbShirtRest.x);
+    float cbHem=.81+.025*smoothstep(.27,.4,cbAx);
+    float cbCuff=mix(cbHem,1.20,smoothstep(.30,.46,cbAx));
+    float cbCollar=1.46+.115*smoothstep(.10,.32,cbAx)-.035*smoothstep(.05,.25,cbShirtRest.z);
+    float cbField=min(cbShirtRest.y-cbCuff,cbCollar-cbShirtRest.y);
+    float cbAA=max(fwidth(cbField)*.45,.004);
+    float cbCover=smoothstep(-cbAA,cbAA,cbField);
+    float cbEdge=1.0-smoothstep(.014-cbAA,.035+cbAA,cbField);
+    diffuseColor.rgb=mix(diffuseColor.rgb,cbShirtColor*(1.0-.28*cbEdge),cbCover);
+   `);
+ };
+ material.customProgramCacheKey=()=> 'cb-shirt-v1';
+ return material;
+}
+export function walkerShirt(index,side=0){
+ // Every visible gutter has at least one shirt, including two-walker
+ // narrow desktop gutters. Alternate shirts with the original figures.
+ return index%2===0?((Math.floor(index/2)+side)%shirtPalette.length):null;
+}
+export function createModelResources(){
+ const body=makeBodyGeometry(),outline=outlineGeometry(body),shirtBody=clothedGeometry(body),shirtOutline=outlineGeometry(shirtBody);
  const gradient=new DataTexture(new Uint8Array([175,211,244,255]),4,1,RedFormat);gradient.minFilter=gradient.magFilter=NearestFilter;gradient.generateMipmaps=false;gradient.needsUpdate=true;
  const materials=palette.map(color=>new MeshToonMaterial({color,gradientMap:gradient}));
+ const shirts=shirtPalette.map(color=>shirtMaterial(color,gradient));
  const ink=new MeshBasicMaterial({color:0x282923,side:BackSide}),eyeMaterial=new MeshBasicMaterial({color:0x20211d}),hairMaterial=new MeshToonMaterial({color:0x3a3a35,gradientMap:gradient});
  const eyeGeometry=new SphereGeometry(.035,8,6);
  // Rounded hair cap is a distinct accessory on a minority of walkers.
@@ -93,17 +144,17 @@ export function createModelResources(){
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 cbUv;').replace('#include <begin_vertex>','#include <begin_vertex>\ncbUv=uv;');
   shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 cbUv;').replace('#include <opaque_fragment>','diffuseColor.a *= 1.0-smoothstep(0.05,1.0,length((cbUv-0.5)*2.0));\n#include <opaque_fragment>');
  };
- return {body,outline,gradient,materials,ink,eyeMaterial,hairMaterial,eyeGeometry,hairGeometry,shadowGeometry,shadowMaterial,dispose(){
-  for(const g of [body,outline,eyeGeometry,hairGeometry,shadowGeometry])g.dispose();
-  for(const m of [...materials,ink,eyeMaterial,hairMaterial,shadowMaterial])m.dispose();
+ return {body,outline,shirtBody,shirtOutline,gradient,materials,shirts,ink,eyeMaterial,hairMaterial,eyeGeometry,hairGeometry,shadowGeometry,shadowMaterial,dispose(){
+  for(const g of [body,outline,shirtBody,shirtOutline,eyeGeometry,hairGeometry,shadowGeometry])g.dispose();
+  for(const m of [...materials,...shirts,ink,eyeMaterial,hairMaterial,shadowMaterial])m.dispose();
   gradient.dispose();
  }};
 }
 function bone(name,x,y,z,parent){
  const b=new Bone();b.name=name;b.position.set(x,y,z);if(parent)parent.add(b);return b;
 }
-export function createPerson(resources,color){
- const root=new Group(),body=new SkinnedMesh(resources.body,resources.materials[color]),outline=new SkinnedMesh(resources.outline,resources.ink);
+export function createPerson(resources,color,shirt=null){
+ const root=new Group(),dressed=shirt!==null,body=new SkinnedMesh(dressed?resources.shirtBody:resources.body,dressed?resources.shirts[shirt]:resources.materials[color]),outline=new SkinnedMesh(dressed?resources.shirtOutline:resources.outline,resources.ink);
  body.frustumCulled=false;outline.frustumCulled=false;
  const pelvis=bone('body',0,0,0,body),head=bone('head',0,1.53,0,pelvis),leftArm=bone('left-arm',-.32,1.42,0,pelvis),rightArm=bone('right-arm',.32,1.42,0,pelvis),leftLeg=bone('left-leg',-.175,.69,0,pelvis),rightLeg=bone('right-leg',.175,.69,0,pelvis);
  const skeleton=new Skeleton([pelvis,head,leftArm,rightArm,leftLeg,rightLeg]);
@@ -116,7 +167,7 @@ export function createPerson(resources,color){
  const shadow=new Mesh(resources.shadowGeometry,resources.shadowMaterial);
  shadow.rotation.x=-Math.PI/2;shadow.position.y=.008;shadow.renderOrder=-1;
  const group=new Group();group.add(shadow,root);
- return {group,root,head,leftArm,rightArm,leftLeg,rightLeg,pelvis,skeleton,dispose(){skeleton.dispose()}};
+ return {group,root,head,leftArm,rightArm,leftLeg,rightLeg,pelvis,skeleton,shirt,dispose(){skeleton.dispose()}};
 }
 export function posePerson(p,phase,amount){
  const t=phase*Math.PI*2,s=Math.sin(t),c=Math.cos(t);

@@ -8,13 +8,42 @@
  const layer=sides[0].parentElement;
  let paused=false,alive=true,frame=0,last=0,worlds=[],threeWorld=null,threeModule=null,loading=false,failed=false;
  try{paused=localStorage.getItem(key)==='1'}catch{}
+ const stateKey='cb-crowd-state-v1';
+ function validWalker(p){
+  if(!p||!Number.isInteger(p.color)||p.color<0||p.color>4||!(p.shirt===null||Number.isInteger(p.shirt)&&p.shirt>=0&&p.shirt<4))return null;
+  const range={scale:[.85,1.2],x:[0,1],y:[0,1],speed:[10,24],phase:[0,1],amount:[0,1],rest:[0,3],until:[-3,10],angle:[-1e6,1e6],heading:[-1e6,1e6]},out={color:p.color,shirt:p.shirt};
+  for(const [k,[lo,hi]] of Object.entries(range)){if(!Number.isFinite(p[k])||p[k]<lo||p[k]>hi)return null;out[k]=p[k]}
+  for(const k of ['angle','heading'])if(Math.abs(out[k])>Math.PI*8)out[k]=Math.atan2(Math.sin(out[k]),Math.cos(out[k]));
+  return out;
+ }
+ function readState(){
+  try{
+   const raw=sessionStorage.getItem(stateKey);if(!raw||raw.length>16000)return [];
+   const v=JSON.parse(raw);
+   if(!Array.isArray(v)||v.length!==2)return [];
+   return v.map(a=>Array.isArray(a)&&a.length<=12&&a.every(p=>validWalker(p))?a.map(validWalker):[]);
+  }catch{return []}
+ }
+ let roster=readState();
+ function remember(){
+  if(threeWorld)roster=threeWorld.snapshot();
+  else if(worlds.length){
+   for(const w of worlds){
+    const side=w.canvas.dataset.crowdSide==='right'?1:0;
+    const active=w.people.map(p=>({color:p.color,shirt:p.shirt,scale:p.size/37,x:p.x/w.w,y:p.y/w.h,angle:p.angle,heading:p.angle,speed:p.speed,phase:p.phase/PHASES,amount:p.rest>0?0:1,rest:p.rest,until:p.until}));
+    roster[side]=[...active,...(roster[side]??[]).slice(active.length)];
+   }
+  }
+  if(roster.length===2)try{sessionStorage.setItem(stateKey,JSON.stringify(roster))}catch{}
+ }
  const random=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const colors=[
   {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce'},
   {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',hair:'#383a39'},
   {face:'#f5d78a',body:'#f7d88c',shade:'#d8b86a'},
   {face:'#a3bec9',body:'#a9c4ce',shade:'#829fac'},
-  {face:'#cf7869',body:'#d18070',shade:'#a95d52'}
+  {face:'#cf7869',body:'#d18070',shade:'#a95d52'},
+  ...['#343c46','#427f9f','#66866e','#bc5144'].map(shirt=>({face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',shirt}))
  ];
  const sprites=new Map(),PHASES=8;
  // Eight directions are derived from an original rounded figure, not a
@@ -44,6 +73,7 @@
   // Far limbs first, with opposite swings and subtle occlusion.
   limb(24+legGap,hipY,24+legGap-stepX,44-stepY,3.0,c.shade);
   limb(shoulder+armGap,25-lift,shoulder+armGap+side*1.4+stepX*.45,35+stepY*.45-lift,2.35,c.shade);
+  if(c.shirt)limb(shoulder+armGap,25-lift,shoulder+armGap+(side*1.4+stepX*.45)*.48,30+stepY*.22-lift,2.55,c.shirt);
   limb(24-legGap,hipY,24-legGap+stepX,44+stepY,3.15,c.body);
   shape(c.body,()=>{
    g.moveTo(shoulder-3.8,20-lift);g.bezierCurveTo(shoulder-bodyW-1,22-lift,shoulder-bodyW-1,30-lift,24-bodyW,36-lift);
@@ -52,7 +82,14 @@
   });
   // Fine shading rather than clothing detail.
   shape(c.shade,()=>{g.moveTo(shoulder+bodyW-2,24-lift);g.quadraticCurveTo(shoulder+bodyW+1,30-lift,24+bodyW-.65,36-lift);g.quadraticCurveTo(24+bodyW-3.6,39-lift,24+bodyW-4.5,37-lift);g.quadraticCurveTo(shoulder+bodyW-.8,31-lift,shoulder+bodyW-2,24-lift);g.closePath()},0);
+  if(c.shirt)shape(c.shirt,()=>{
+   g.moveTo(shoulder-4,20-lift);g.quadraticCurveTo(shoulder,24-lift,shoulder+4,20-lift);
+   g.quadraticCurveTo(shoulder+bodyW+1,22-lift,24+bodyW+.5,33-lift);
+   g.quadraticCurveTo(24,35-lift,24-bodyW-.5,33-lift);
+   g.quadraticCurveTo(shoulder-bodyW-1,22-lift,shoulder-4,20-lift);g.closePath();
+  },.65);
   limb(shoulder-armGap,25-lift,shoulder-armGap+side*1.4-stepX*.5,35-stepY*.5-lift,2.65,c.body);
+  if(c.shirt)limb(shoulder-armGap,25-lift,shoulder-armGap+(side*1.4-stepX*.5)*.48,30-stepY*.25-lift,2.9,c.shirt);
   oval(headX,headY,8.7,9.15,c.face,1);
   if(c.hair)shape(c.hair,()=>{g.moveTo(headX-8.1,headY+1);g.bezierCurveTo(headX-10,headY-11,headX+7,headY-13,headX+8.7,headY-1);g.quadraticCurveTo(headX+2,headY-3,headX-8.1,headY+1);g.closePath()},.65);
   if(front>-.38){
@@ -62,11 +99,11 @@
   }
   sprites.set(id,canvas);return canvas;
  }
- function makePerson(w,h,index,count){
-  const size=random(33,42),margin=size*.55+5;
-  const y=clamp((index+.5)*h/count+random(-28,28),margin,h-margin);
-  const roll=Math.random(),palette=roll<.68?0:roll<.81?1:roll<.89?2:roll<.96?3:4;
-  return {x:random(margin,Math.max(margin,w-margin)),y,size,palette,angle:random(0,Math.PI*2),speed:random(10,21),phase:random(0,8),until:random(2,7),rest:0};
+ function makePerson(w,h,index,count,side){
+  const prior=roster[side]?.[index],size=prior?prior.scale*37:random(33,42),margin=size*.55+5;
+  const y=clamp(prior?prior.y*h:(index+.5)*h/count+random(-28,28),margin,h-margin);
+  const roll=Math.random(),shirt=prior?prior.shirt:index%2===0?(Math.floor(index/2)+side)%4:null,color=prior?.color??(shirt!==null?0:roll<.68?0:roll<.81?1:roll<.89?2:roll<.96?3:4);
+  return {x:clamp(prior?prior.x*w:random(margin,Math.max(margin,w-margin)),margin,w-margin),y,size,palette:shirt!==null?5+shirt:color,color,shirt,angle:prior?.heading??random(0,Math.PI*2),speed:prior?.speed??random(10,21),phase:prior?prior.phase*PHASES:random(0,8),until:prior?.until??random(2,7),rest:prior?.rest??0};
  }
  function createWorld(canvas){
   const {width:w,height:h}=canvas.getBoundingClientRect();
@@ -75,8 +112,8 @@
   canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
   const g=canvas.getContext('2d',{alpha:true});if(!g)return null;
   g.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
-  const count=clamp(Math.round(w*h/39000),2,12);
-  return {canvas,g,w,h,people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count))};
+  const count=clamp(Math.round(w*h/30000),2,12);
+  return {canvas,g,w,h,people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count,canvas.dataset.crowdSide==='right'?1:0))};
  }
  function advance(world,dt){
   const {people,w,h,g}=world;
@@ -93,8 +130,7 @@
   }
   g.clearRect(0,0,w,h);
   // Nearer walkers overlap farther ones naturally.
-  people.sort((a,b)=>a.y-b.y);
-  for(const p of people){
+  for(const p of [...people].sort((a,b)=>a.y-b.y)){
    const dir=(Math.round(p.angle/(Math.PI/4))%8+8)%8,pose=p.rest>0?PHASES:Math.floor(p.phase);
    const img=sprite(p.palette,dir,pose);
    g.drawImage(img,p.x-p.size*24/56,p.y-p.size*47/56,p.size*48/56,p.size);
@@ -110,38 +146,38 @@
  function start(){if(!frame&&running())frame=requestAnimationFrame(tick)}
  function release3d(){const previous=threeWorld;threeWorld=null;previous?.dispose();delete layer.dataset.crowdRenderer}
  function clear2d(){worlds=[];sprites.clear();for(const c of sides){c.width=1;c.height=1}}
- function fallback(){failed=true;release3d();refresh()}
+ function fallback(){remember();failed=true;release3d();refresh()}
  function load3d(){
   if(loading)return;loading=true;
-  import('/crowd-3d.js?v=1').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
+  import('/crowd-3d.js?v=2').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
  }
  function refresh(){
   stop();toggle.hidden=!eligible.matches;
   toggle.setAttribute('aria-pressed',String(paused));toggle.textContent=paused?'배경 움직임 켜기':'배경 움직임 끄기';
-  if(!eligible.matches||!alive){release3d();clear2d();return}
+  if(!eligible.matches||!alive){remember();release3d();clear2d();return}
   if(document.hidden)return;
   if(!failed){
    if(!threeModule){load3d();return}
    try{
-    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback);clear2d();layer.dataset.crowdRenderer='three'}
+    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster);clear2d();layer.dataset.crowdRenderer='three'}
     threeWorld.resize();start();return;
    }catch{failed=true;release3d()}
   }
   layer.dataset.crowdRenderer='2d';
-  worlds=sides.map(createWorld).filter(Boolean);
+  remember();worlds=sides.map(createWorld).filter(Boolean);
   for(const w of worlds)advance(w,0);
   start();
  }
  toggle.addEventListener('click',()=>{
   paused=!paused;try{localStorage.setItem(key,paused?'1':'0')}catch{}
   toggle.setAttribute('aria-pressed',String(paused));toggle.textContent=paused?'배경 움직임 켜기':'배경 움직임 끄기';
-  if(paused)stop();else start();
+  if(paused){stop();remember()}else start();
  });
  let resize=0;
  addEventListener('resize',()=>{if(resize)cancelAnimationFrame(resize);resize=requestAnimationFrame(()=>{resize=0;refresh()})});
  eligible.addEventListener('change',refresh);
- document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else if(!threeWorld&&!worlds.length)refresh();else start()});
- addEventListener('pagehide',()=>{alive=false;stop();if(resize)cancelAnimationFrame(resize);resize=0;release3d();clear2d()});
- addEventListener('pageshow',event=>{if(event.persisted){alive=true;refresh()}});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){stop();remember()}else if(!threeWorld&&!worlds.length)refresh();else start()});
+ addEventListener('pagehide',()=>{remember();alive=false;stop();if(resize)cancelAnimationFrame(resize);resize=0;release3d();clear2d()});
+ addEventListener('pageshow',event=>{if(event.persisted){roster=readState();alive=true;refresh()}});
  refresh();
 })();

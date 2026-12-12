@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Vector3} from 'three';
-import {createModelResources,createPerson,posePerson} from '../src/client/crowd-model.js';
+import {createModelResources,createPerson,posePerson,shirtField,shirtPalette,walkerShirt} from '../src/client/crowd-model.js';
 
 test('original crowd mesh is closed, connected, bounded and smoothly weighted',()=>{
  const resources=createModelResources(),g=resources.body;
@@ -36,5 +36,41 @@ test('walkers have independent rigs, opposing arms and legs, idle and outline bi
   assert.equal(a.root.children[0].skeleton,a.root.children[1].skeleton);
   assert.notEqual(a.skeleton,b.skeleton);
   posePerson(a,0,0);assert.equal(a.root.position.y,0);assert.equal(a.leftLeg.rotation.x,0);
+ }finally{a.dispose();b.dispose();resources.dispose()}
+});
+test('short-sleeved shirts have distinct collars, sleeves and hems with the original skinning',()=>{
+ const resources=createModelResources(),a=createPerson(resources,0,0),b=createPerson(resources,1,1);
+ try{
+  assert.ok(shirtField(0,1.12,.29)>0,'torso fabric');
+  assert.ok(shirtField(0,1.52,.25)<0,'collar remains bare');
+  assert.ok(shirtField(0,.72,.28)<0,'hem leaves legs bare');
+  assert.ok(shirtField(.48,1.32,.05)>0&&shirtField(.48,1.04,.05)<0,'upper sleeve and exposed forearm');
+  const g=resources.shirtBody,base=resources.body;
+  assert.deepEqual(g.index.array,base.index.array);
+  assert.deepEqual(g.attributes.skinWeight.array,base.attributes.skinWeight.array);
+  assert.deepEqual(g.attributes.skinIndex.array,base.attributes.skinIndex.array);
+  assert.deepEqual(g.attributes.shirtRest.array,base.attributes.position.array);
+  let raised=0;
+  for(let i=0;i<g.attributes.position.count;i++){
+   const p=new Vector3().fromBufferAttribute(g.attributes.position,i),q=new Vector3().fromBufferAttribute(base.attributes.position,i);
+   const offset=p.distanceTo(q);assert.ok(offset<=.03201);
+   if(offset>.02)raised++;
+  }
+  assert.ok(raised>100);
+  assert.equal(a.root.children[0].geometry,g);
+  assert.equal(a.root.children[1].geometry,resources.shirtOutline);
+  assert.equal(a.root.children[0].skeleton,a.root.children[1].skeleton);
+  assert.notEqual(a.root.children[0].material,b.root.children[0].material);
+  for(let i=0;i<shirtPalette.length;i++){
+   const shader={uniforms:{},vertexShader:'#include <common>\n#include <begin_vertex>',fragmentShader:'#include <common>\n#include <color_fragment>'};
+   resources.shirts[i].onBeforeCompile(shader);
+   assert.equal(shader.uniforms.cbShirtColor.value.getHex(),shirtPalette[i]);
+   assert.match(shader.fragmentShader,/cbCuff/);
+  }
+  for(const side of [0,1])for(const count of [2,3,8,12]){
+   const choices=Array.from({length:count},(_,i)=>walkerShirt(i,side));
+   assert.equal(choices.filter(x=>x!==null).length,Math.ceil(count/2));
+   assert.ok(choices.every(x=>x===null||x>=0&&x<shirtPalette.length));
+  }
  }finally{a.dispose();b.dispose();resources.dispose()}
 });
