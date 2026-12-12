@@ -34,5 +34,5 @@ check('cross-origin form denied',(await req(member,accountPath+'/link',{confirm:
 check('CSRF protection remains active',(await req(member,accountPath+'/link',{confirm:'1'},{noCsrf:true})).status===403);
 check('guest cannot disconnect an account',(await req(guest,accountPath+'/unlink',{confirm:'1'})).status===403);
 check('no automatic account creation endpoint',(await req(guest,auth+'/register')).status===404);
-check('no pending attempts or links created',(await req(admin,adminPath)).body.includes('0 / 5000')&&(await req(admin,adminPath)).body.includes('0 / 1000'));
+check('no pending attempts or links created',(await req(admin,adminPath)).body.includes('연결 계정 0 · 진행 중 요청 0'));
 console.log('Social disabled E2E '+count+' passed');

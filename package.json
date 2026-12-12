@@ -1,6 +1,6 @@
 {
   "name": "cloudboard",
-  "version": "0.35.0-dev.39",
+  "version": "0.35.0-dev.40",
   "private": true,
   "type": "module",
   "scripts": {

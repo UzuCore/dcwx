@@ -264,6 +264,33 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.equal(target.prepare(archivePublicMediaSql).get(10,'patch',secret.id,available.id),undefined);
  assert.equal(target.prepare(archivePublicImageSql).get(10,secret.id,1),undefined);
  assert.throws(()=>target.prepare("UPDATE boards SET enabled=1 WHERE id=?").run(board.id),/legacy_review_private_hold/);
+ // Explicit release of a fully published batch, not a blanket unlock of private
+ // imports. Keep the old publication/revocation tests on the original fixture.
+ {
+ target.exec('SAVEPOINT live_release_fixture');
+ assert.throws(()=>target.prepare("INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,2)").run(source),/legacy_live_release_denied/);
+ target.prepare("INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,1)").run(source);
+ const live=target.prepare('SELECT enabled,write_level,comments_enabled,upload_count FROM boards WHERE id=?').get(board.id);
+ assert.equal(live.enabled,1);assert.equal(live.comments_enabled,1);assert.equal(live.upload_count,10);
+ const writer=target.prepare("INSERT INTO users(username,email,display_name,password_hash,role,level) VALUES('release_fixture','release-fixture@invalid.test','Release Fixture','!fixture','member',9) RETURNING id").get().id;
+ const written=target.prepare("INSERT INTO posts(board_id,author_id,title,body) VALUES(?,?,'Live fixture','Live body') RETURNING id").get(board.id,writer).id;
+ target.prepare("UPDATE posts SET title='Edited fixture' WHERE id=?").run(written);
+ const f=target.prepare("INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes) VALUES(?,?,'files/release-fixture','fixture.txt',10) RETURNING id").get(written,writer).id;
+ target.prepare("UPDATE attachments SET state='active' WHERE id=?").run(f);
+ const reply=target.prepare("INSERT INTO comments(post_id,author_id,body) VALUES(?,?,'New fixture comment') RETURNING id").get(pub.id,writer).id;
+ target.prepare("UPDATE comments SET body='Edited fixture comment' WHERE id=?").run(reply);
+ target.prepare("UPDATE comments SET deleted=1 WHERE id=?").run(reply);
+ verifyDatabase(target);
+ target.prepare("UPDATE attachments SET state='deleting' WHERE id=?").run(f);
+ target.prepare("DELETE FROM attachments WHERE id=?").run(f);
+ target.prepare("UPDATE posts SET deleted=1 WHERE id=?").run(written);
+ assert.throws(()=>target.prepare("UPDATE posts SET body='Changed source' WHERE id=?").run(pub.id),/legacy_review_private_hold/);
+ assert.equal(target.prepare(archiveBoardReadSql).get(1,'patch'),undefined);
+ assert.ok(target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
+ assert.ok(!search('Source').some(x=>x.id===secret.id));
+ verifyDatabase(target);
+ target.exec('ROLLBACK TO live_release_fixture; RELEASE live_release_fixture');
+ }
  target.prepare('UPDATE legacy_archive_publications SET active=0').run();
  assert.equal(target.prepare(archiveBoardReadSql).get(10,'patch'),undefined);
  assert.ok(!target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
