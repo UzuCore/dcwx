@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {checkCurrentSchema} from './legacy-import.mjs';
 import {verifyDatabase} from './backup-verify.mjs';
 import {safeFileName,MAX_FILE_BYTES} from '../src/storage.ts';
+import {fileRequirementDigest} from './legacy-review-files.mjs';
 
 const MAX_FILE=256*1024*1024,MAX_TOTAL=3*1024**3,MAX_MANIFEST=32*1024**2,MAX_DB=64*1024**2,MAX_FILES=100;
 const SHA=/^[0-9a-f]{64}$/,SOURCE=/^[a-z][a-z0-9-]{1,29}$/,BOARD=/^[A-Za-z0-9_]{1,20}$/,SLUG=/^[a-z][a-z0-9-]{1,39}$/;
@@ -102,8 +103,26 @@ export function loadPackage(path,source,expected){
 }
 const admin=(db,actor)=>int(actor,1,Number.MAX_SAFE_INTEGER)&&!!db.prepare("SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin' AND withdrawn_at IS NULL").get(actor);
 const archiveTarget="SELECT p.id,b.id AS board_id,b.slug FROM legacy_import_batches x JOIN legacy_import_items pi ON pi.source=x.source AND pi.kind='post' AND pi.external_id=? JOIN posts p ON p.id=pi.target_id JOIN boards b ON b.id=p.board_id JOIN legacy_import_items bi ON bi.source=x.source AND bi.kind='board' AND bi.external_id=? AND bi.target_id=b.id JOIN board_groups g ON g.id=b.group_id WHERE x.source=? AND x.group_id=g.id AND p.deleted=0 AND p.secret=0 AND b.enabled=0 AND b.list_level=10 AND b.read_level=10 AND b.download_level=10 AND b.upload_count=0 AND g.members_only=1 AND NOT EXISTS(SELECT 1 FROM group_members WHERE group_id=g.id) AND NOT EXISTS(SELECT 1 FROM attachments WHERE post_id=p.id)";
+export function scopeIntakePlan(db,plan){
+ if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_file_requirements'").get())return plan;
+ const receipt=db.prepare('SELECT expected_files,expected_bytes,file_manifest_sha256,file_requirements_sha256 FROM legacy_review_service_stages WHERE source=?').get(plan.source);
+ if(!receipt)return plan;
+ check(receipt.expected_files>0&&receipt.file_manifest_sha256===plan.manifest_sha256,'reviewed_service_file_manifest');
+ const required=db.prepare('SELECT * FROM legacy_service_file_requirements WHERE source=? ORDER BY source_post,source_slot LIMIT 101').all(plan.source);
+ check(required.length===receipt.expected_files&&fileRequirementDigest(required)===receipt.file_requirements_sha256,'reviewed_service_file_requirements');
+ const byKey=new Map(plan.files.map(f=>[JSON.stringify([f.source_post,f.source_slot]),f]));
+ const files=required.map(r=>{
+  const f=byKey.get(JSON.stringify([r.source_post,r.source_slot]));
+  check(f&&f.source_kind==='post'&&f.public_policy&&!f.restricted_thread&&['source_board','source_post','source_slot','sha256','object_key','name','bytes'].every(k=>f[k]===r[k]),'reviewed_service_file_missing_or_changed');
+  return f;
+ });
+ const logical_bytes=files.reduce((n,f)=>n+f.bytes,0),objects=new Map(files.map(f=>[f.sha256,f.bytes]));
+ check(logical_bytes===receipt.expected_bytes,'reviewed_service_file_bytes');
+ return {...plan,files,objects,logical_bytes,unique_bytes:[...objects.values()].reduce((n,v)=>n+v,0),reviewed_service_scope:true,package_files:plan.package_files??plan.files.length};
+}
 export function planIntake(db,plan,actor,batchDigest){
  check(admin(db,actor),'active_admin_required');
+ plan=scopeIntakePlan(db,plan);
  const batch=db.prepare('SELECT digest FROM legacy_import_batches WHERE source=?').get(plan.source);
  check(batch&&typeof batchDigest==='string'&&SHA.test(batchDigest)&&batch.digest===batchDigest,'reviewed_batch_mismatch');
  const eligible=[],held={},byPost=new Map();
@@ -194,18 +213,20 @@ function dbHash(path){const size=lstatSync(path).size;check(int(size,1,MAX_DB),'
 function openDb(path,readOnly=false){const db=new DatabaseSync(path,{readOnly,allowExtension:false});try{db.exec('PRAGMA foreign_keys=ON');checkCurrentSchema(db);verifyDatabase(db);return db}catch(e){db.close();throw e}}
 export async function runIntake({snapshot,packagePath,source,manifestSha,batchSha,actor,output,confirm,resume=false,cancel=false}){
  const input=localPath(snapshot);privateDir(dirname(input));const snapshotSha=dbHash(input);
- const plan=loadPackage(packagePath,source,manifestSha);
+ const fullPlan=loadPackage(packagePath,source,manifestSha);
  const base=openDb(input,true);
  let initial;
  try{
+  const plan=scopeIntakePlan(base,fullPlan);
   initial=planIntake(base,plan,actor,batchSha);
   check(!base.prepare('SELECT 1 FROM legacy_attachment_intake WHERE source=?').get(source),'use_original_pre_intake_snapshot');
-  if(!output){check(!resume&&!cancel&&!confirm,'preview_arguments');return {...initial.summary,reasons:initial.held,mode:'preview',remote_uploaded:false}}
-  check(confirm==='stage-private'&&initial.summary.complete,'incomplete_or_unconfirmed_intake');
+  const scope=plan.reviewed_service_scope?{reviewed_service_scope:true,package_files:plan.package_files,excluded_package_files:plan.package_files-plan.files.length}:{};
+  if(!output){check(!resume&&!cancel&&!confirm,'preview_arguments');return {...initial.summary,...scope,reasons:initial.held,mode:'preview',remote_uploaded:false}}
+  check(confirm===(plan.reviewed_service_scope?'stage-reviewed-files':'stage-private')&&initial.summary.complete,'incomplete_or_unconfirmed_intake');
   const target=resolve(output),parent=privateDir(dirname(target));
   const relation=relative(plan.root,target);
   check(isAbsolute(output)&&!/^[/\\]{2}/.test(output)&&!same(target,dirname(input))&&relation!==''&&(isAbsolute(relation)||relation==='..'||relation.startsWith('..'+sep)),'output_path');
-  const identity=JSON.stringify({format:'cloudboard-local-attachment-intake-v1',source,manifestSha,batchSha,snapshotSha,actor});
+  const identity=JSON.stringify({format:'cloudboard-local-attachment-intake-v1',source,manifestSha,batchSha,snapshotSha,actor,...scope});
   if(!resume&&!cancel){
    const free=statfsSync(parent);check(free.bavail*free.bsize>=plan.logical_bytes+MAX_DB,'insufficient_space');
    mkdirSync(target,{mode:0o700});
@@ -250,7 +271,7 @@ export async function runIntake({snapshot,packagePath,source,manifestSha,batchSh
     check(state.n===plan.files.length&&state.bytes===plan.logical_bytes,'intake_incomplete');
     writeNew(complete,marker);
     syncDir(target);
-    return {mode:'staged-local',reserved:reserved.added,written,verified,files:state.n,bytes:state.bytes,ordinary_upload_limit:MAX_FILE_BYTES,remote_uploaded:false,public:false,output:target};
+    return {mode:'staged-local',reserved:reserved.added,written,verified,files:state.n,bytes:state.bytes,...scope,ordinary_upload_limit:MAX_FILE_BYTES,remote_uploaded:false,public:false,output:target};
    }finally{db.close()}
   }finally{unlinkSync(lock);syncDir(target)}
  }finally{base.close()}

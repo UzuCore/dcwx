@@ -6,7 +6,8 @@ import {existsSync,statSync,readFileSync,readdirSync,mkdtempSync,rmSync,linkSync
 import {dirname,join,resolve,extname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {restoreTrustedDump,verifyDatabase} from './backup-verify.mjs';
-import {legacyRich} from './legacy-rich.mjs';
+import {legacyRich,legacyRichPresentation} from './legacy-rich.mjs';
+import {requiredReviewFiles} from './legacy-review-files.mjs';
 
 const MAX_INPUT=16*1024*1024,MAX_SNAPSHOT=64*1024*1024;
 const limits={boards:20,posts:5000,comments:15000,authors:5000};
@@ -96,14 +97,55 @@ export function reviewedAuthorRoles(db,reviewDb,plan,actor){
  const approved=plan.authors.map(a=>bySource.get(a.source_id)).sort((a,b)=>a.source_id.localeCompare(b.source_id,'en'));
  return {roles,receipt:{review_digest:batch.digest,identity_digest:createHash('sha256').update(JSON.stringify(approved)).digest('hex'),source_boards:batch.board_count,source_posts:batch.post_count,source_comments:batch.comment_count}};
 }
-export function applyImport(db,plan,actor,reviewDb=null){
+// Independent proof of source identity and body conversion, before writing any
+// service rows. Formatting changes require approval of the exact ready set.
+export function reviewedContentProof(db,plan,allowPresentation=false){
+ const batch=db.prepare('SELECT digest FROM legacy_review_batches WHERE source=?').get(plan.source);
+ check(batch,'review_batch_required');
+ const find=db.prepare('SELECT p.*,b.source_id AS source_board,b.policy_json FROM legacy_review_posts p JOIN legacy_review_boards b ON b.source=p.source AND b.board_id=p.board_id WHERE p.source=? AND p.external_id=?');
+ const findComments=db.prepare('SELECT c.*,parent.external_id AS parent_external_id FROM legacy_review_comments c LEFT JOIN legacy_review_comments parent ON parent.source=c.source AND parent.id=c.parent_id WHERE c.source=? AND c.post_id=? ORDER BY c.id');
+ const children=new Map(),changed=[];
+ for(const c of plan.comments){if(!children.has(c.post_id))children.set(c.post_id,new Map());children.get(c.post_id).set(c.id,c)}
+ for(const p of plan.posts){
+  const r=find.get(plan.source,p.id);check(r&&r.source_author===p.author&&r.source_board===p.board_id&&r.secret===0,'reviewed_content_identity');
+  const meta=JSON.parse(r.preview_json),policy=JSON.parse(r.policy_json);
+  check([0,1].includes(policy.bo_list_level)&&[0,1].includes(policy.bo_read_level)&&policy.bo_read_point===0&&[0,1].includes(policy.bo_use_secret)&&policy.bo_device==='both'&&policy.bo_use_cert===''&&policy.gr_use_access===0&&policy.gr_device==='both','reviewed_content_policy');
+  check(meta.title===p.title&&meta.created_at===p.created_at&&meta.updated_at===p.updated_at&&meta.pinned===p.pinned,'reviewed_content_metadata');
+  if(meta.source_format==='text')check(p.format==='text'&&p.body===r.source_body,'reviewed_content_body');
+  else{
+   check(['html1','html2'].includes(meta.source_format)&&p.format==='html','reviewed_content_format');
+   const autoBreak=meta.source_format==='html2';
+   let rich=legacyRich(r.source_body,{autoBreak});
+   if(!rich&&allowPresentation)rich=legacyRichPresentation(r.source_body,{autoBreak});
+   check(rich&&rich.html===p.body_html&&rich.text===p.body,'reviewed_content_body');
+   if(rich.changes?.length)changed.push({post_id:p.id,source_sha256:r.source_body_sha256,converted_sha256:createHash('sha256').update(JSON.stringify([rich.html,rich.text])).digest('hex'),changes:rich.changes});
+  }
+  const expected=findComments.all(plan.source,r.id),actual=children.get(p.id)||new Map();
+  check(expected.length===actual.size,'reviewed_comment_count');
+  for(const c of expected){
+   const a=actual.get(c.external_id),m=JSON.parse(c.review_json);
+   check(a&&c.secret===0&&c.depth<=1&&a.author===c.source_author&&a.body===c.source_body&&a.created_at===m.created_at&&a.parent_id===c.parent_external_id&&a.format==='text','reviewed_comment_identity');
+  }
+ }
+ changed.sort((a,b)=>a.post_id.localeCompare(b.post_id,'en'));
+ const approval=changed.length?createHash('sha256').update(JSON.stringify([plan.source,batch.digest,changed])).digest('hex'):null;
+ return {changed,receipt:{normalized_posts:changed.length,presentation_approval_sha256:approval}};
+}
+export function applyImport(db,plan,actor,reviewDb=null,options={}){
  check(id(actor)&&!!db.prepare("SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin' AND withdrawn_at IS NULL").get(actor),'active_admin_required');
+ check((!options.reviewedAttachments&&!options.reviewedPresentation)||reviewDb,'reviewed_attachment_context');
  const reviewed=reviewDb?reviewedAuthorRoles(db,reviewDb,plan,actor):null,roles=reviewed?.roles;
+ const dependencies=reviewed?requiredReviewFiles(reviewDb,plan.source,plan.posts,options.reviewedAttachments===true):null;
+ const presentation=reviewed?reviewedContentProof(reviewDb,plan,options.reviewedPresentation===true):null;
+ if(reviewed){
+  check((options.presentationApproval??null)===presentation.receipt.presentation_approval_sha256,'presentation_approval_required');
+  Object.assign(reviewed.receipt,dependencies.receipt,presentation.receipt);
+ }
  const old=db.prepare('SELECT digest,group_id,board_count,post_count,comment_count FROM legacy_import_batches WHERE source=?').get(plan.source);
  if(old){
   check(old.digest===plan.digest,'source_already_imported_different_input');
   if(reviewed){
-   const saved=db.prepare('SELECT review_digest,identity_digest,source_boards,source_posts,source_comments FROM legacy_review_service_stages WHERE source=?').get(plan.source);
+   const saved=db.prepare('SELECT review_digest,identity_digest,source_boards,source_posts,source_comments,expected_files,expected_bytes,file_manifest_sha256,file_requirements_sha256,normalized_posts,presentation_approval_sha256 FROM legacy_review_service_stages WHERE source=?').get(plan.source);
    check(saved&&JSON.stringify(saved)===JSON.stringify(reviewed.receipt),'reviewed_service_receipt_conflict');
   }else if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_review_service_stages'").get())check(!db.prepare('SELECT 1 FROM legacy_review_service_stages WHERE source=?').get(plan.source),'reviewed_service_receipt_required');
   return {status:'already_imported',source:plan.source,boards:old.board_count,posts:old.post_count,comments:old.comment_count,group_id:old.group_id};
@@ -144,7 +186,11 @@ export function applyImport(db,plan,actor,reviewDb=null){
   db.prepare("UPDATE settings SET value=? WHERE key='notifications_enabled'").run(notify);
   db.prepare('UPDATE boards SET enabled=0,list_level=10,read_level=10,write_level=10,comment_level=10,download_level=10,comments_enabled=0,good_enabled=0,bad_enabled=0,scrap_enabled=0,search_enabled=0 WHERE group_id=?').run(gid);
   db.prepare('UPDATE board_groups SET members_only=1 WHERE id=?').run(gid);
-  if(reviewed){const r=reviewed.receipt;db.prepare('INSERT INTO legacy_review_service_stages(source,review_digest,identity_digest,source_boards,source_posts,source_comments) VALUES(?,?,?,?,?,?)').run(plan.source,r.review_digest,r.identity_digest,r.source_boards,r.source_posts,r.source_comments);}
+  if(reviewed){
+   const r=reviewed.receipt;db.prepare('INSERT INTO legacy_review_service_stages(source,review_digest,identity_digest,source_boards,source_posts,source_comments,expected_files,expected_bytes,file_manifest_sha256,file_requirements_sha256,normalized_posts,presentation_approval_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(plan.source,r.review_digest,r.identity_digest,r.source_boards,r.source_posts,r.source_comments,r.expected_files,r.expected_bytes,r.file_manifest_sha256,r.file_requirements_sha256,r.normalized_posts,r.presentation_approval_sha256);
+   const put=db.prepare('INSERT INTO legacy_service_file_requirements(source,source_board,source_post,source_slot,post_id,manifest_sha256,sha256,object_key,name,bytes) VALUES(?,?,?,?,?,?,?,?,?,?)');
+   for(const f of dependencies.rows)put.run(plan.source,f.source_board,f.source_post,f.source_slot,posts.get(f.source_post),f.manifest_sha256,f.sha256,f.object_key,f.name,f.bytes);
+  }
   db.prepare("INSERT INTO audit_log(actor_id,action,target) VALUES(?,'legacy.import',?)").run(actor,plan.source);
   const after=stateCounts(db),expected={...before,boards:before.boards+plan.boards.length,board_groups:before.board_groups+1,posts:before.posts+plan.posts.length,comments:before.comments+plan.comments.length,audit_log:before.audit_log+1};
   check(JSON.stringify(after)===JSON.stringify(expected),'unexpected_side_effect');

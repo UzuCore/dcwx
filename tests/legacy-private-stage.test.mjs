@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {readFileSync,readdirSync,mkdtempSync,writeFileSync,rmSync,existsSync} from 'node:fs';
+import {readFileSync,readdirSync,mkdtempSync,writeFileSync,rmSync,existsSync,mkdirSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {reviewContent} from '../scripts/gnuboard5-content-review.mjs';
@@ -10,6 +10,7 @@ import {normalizePrivateStage,applyPrivateStage,bindReviewedMember,revokeReviewe
 import {verifyDatabase} from '../scripts/backup-verify.mjs';
 import {applyImport} from '../scripts/legacy-import.mjs';
 import {reconcileIdentities,buildMaterialization,runMaterialize,runReconcile,upgradeReview} from '../scripts/legacy-review-activate.mjs';
+import {loadPackage,scopeIntakePlan,runIntake} from '../scripts/legacy-attachment-intake.mjs';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
 const schema=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort().map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
@@ -157,6 +158,86 @@ test('offline identity and materialization commands require approved hashes and 
  if(process.platform!=='win32'){const {chmodSync}=await import('node:fs');chmodSync(previous,0o600)}
  const oldHash=hash(readFileSync(previous));assert.equal((await upgradeReview({review:previous,reviewSha:oldHash,output:upgraded,confirm:'stage-private'})).output_written,true);
  assert.equal(hash(readFileSync(previous)),oldHash);
+});
+
+test('explicit reviewed attachment and presentation conversion produces exact private file requirements and a scoped local mirror',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'legacy-service-files-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const raw=fixture(true),content=raw.content,secretPayload=Buffer.from('held private fixture'),payload=Buffer.alloc(20000001,37);
+ const secretHash=hash(secretPayload),fileHash=hash(payload),sourceRow=structuredClone(content.writes.find(w=>w.row.wr_id===5).row);
+ Object.assign(sourceRow,{wr_id:7,wr_num:-7,wr_parent:7,wr_comment:0,wr_file:1,mb_id:'writer',wr_subject:'Patch with attachment',wr_content:'<p dir="ltr"><span style="font-family:Arial;font-size:12px;color:#123456">Patch details</span> <a href="https://example.invalid/info" rel="noopener" target="_blank">Information</a></p>'});
+ content.writes.push({source_board:'free',row:sourceRow});
+ content.boards[0].row.bo_count_write++;content.boards[0].row.bo_download_level=1;
+ content.attachments[0].bytes=secretPayload.length;content.attachments[0].sha256=secretHash;
+ content.attachments.push({source_board:'free',source_id:7,slot:0,status:'verified_local',sha256:fileHash,bytes:payload.length});
+ const roster=JSON.parse(raw.roster);roster.authorship.find(a=>a.source_id==='writer').posts++;raw.roster=bytes(roster);raw.rosterSha=hash(raw.roster);
+ const manifest=JSON.parse(raw.attachmentManifest);
+ manifest.boards.free.policy.bo_download_level=1;manifest.boards.free.posts=3;manifest.boards.free.comments=4;
+ const first=manifest.files[0];
+ Object.assign(first,{bytes:secretPayload.length,sha256:secretHash,blob:'objects/'+secretHash+'.blob',above_ordinary_limit:false});
+ manifest.files.push({...first,source_id:7,source_post_id:7,source_path:'free/patch.bin',original_name:'Patch.bin',restricted_thread:false,bytes:payload.length,sha256:fileHash,blob:'objects/'+fileHash+'.blob',above_ordinary_limit:true});
+ Object.assign(manifest.summary,{files:2,unique_objects:2,logical_bytes:secretPayload.length+payload.length,unique_bytes:secretPayload.length+payload.length});
+ raw.attachmentManifest=bytes(manifest);raw.attachmentSha=hash(raw.attachmentManifest);
+ raw.attachmentComplete=bytes({format:'cloudboard-private-attachment-complete-v1',manifest_sha256:raw.attachmentSha,files:2,unique_objects:2,unique_bytes:manifest.summary.unique_bytes,remote_uploaded:false});
+ raw.reviewSha=hash(bytes(reviewContent(content)));
+ const im=JSON.parse(raw.imageManifest);im.review_sha256=raw.reviewSha;raw.imageManifest=bytes(im);raw.imageSha=hash(raw.imageManifest);
+ const ic=JSON.parse(raw.imageComplete);ic.manifest_sha256=raw.imageSha;raw.imageComplete=bytes(ic);
+ const p=normalizePrivateStage(raw),input=join(dir,'review.sqlite'),mapping=join(dir,'mapping.json'),linked=join(dir,'linked.sqlite'),snapshot=join(dir,'target.sql'),output=join(dir,'service.sqlite'),pkg=join(dir,'package'),objects=join(pkg,'objects'),mirror=join(dir,'intake');
+ const db=new DatabaseSync(input);db.exec(schema+'\n'+seed);applyPrivateStage(db,p,1);db.close();
+ if(process.platform!=='win32')chmodSync(input,0o600);
+ const m=bytes({format:'cloudboard-reviewed-identities-v1',source,review_digest:p.digest,operations:[{action:'link',source_id:'writer',user_id:2,kind:'member',evidence_sha256:'a'.repeat(64)},{action:'link',source_id:'old_admin',user_id:1,kind:'admin',evidence_sha256:'b'.repeat(64)}]});
+ writeFileSync(mapping,m,{mode:0o600});writeFileSync(snapshot,schema+'\n'+seed,{mode:0o600});
+ const originalHash=hash(readFileSync(input));
+ await runReconcile({review:input,reviewSha:originalHash,mapping,mappingSha:hash(m),actor:1,output:linked,confirm:'stage-private'});
+ const review=new DatabaseSync(linked,{readOnly:true});
+ try{
+  const base=buildMaterialization(review,source,p.digest,540),attached=buildMaterialization(review,source,p.digest,540,undefined,{attachments:true}),full=buildMaterialization(review,source,p.digest,540,undefined,{attachments:true,presentation:true});
+  assert.equal(base.summary.ready_posts,1);assert.equal(attached.summary.ready_posts,1);
+  assert.equal(full.summary.ready_posts,2);assert.equal(full.summary.ready_comments,1);assert.equal(full.summary.compatible_attachment_posts,1);assert.equal(full.summary.required_files,1);assert.equal(full.summary.required_file_bytes,payload.length);assert.equal(full.summary.presentation_normalized_posts,1);
+  assert.equal(full.dependencies.rows[0].source_post,'free-7');assert.equal(full.dependencies.rows[0].sha256,fileHash);
+  const denied=dbFixture();try{assert.throws(()=>applyImport(denied,full.plan,1,review),/reviewed_attachment_required/)}finally{denied.close()}
+ }finally{review.close()}
+ const activate={review:linked,reviewSha:hash(readFileSync(linked)),source,batchSha:p.digest,offset:540,actor:1,snapshot,media:'reviewed-attachments',presentation:'reviewed-normalization'};
+ const previewApproval=await runMaterialize({...activate,snapshot:undefined});
+ assert.equal(previewApproval.presentation_normalizations.length,1);
+ await assert.rejects(runMaterialize({...activate,output,confirm:'stage-private-subset'}),/presentation_approval_required/);
+ assert.ok(!existsSync(output));
+ const result=await runMaterialize({...activate,presentationSha:previewApproval.presentation_approval_sha256,output,confirm:'stage-private-subset'});
+ assert.equal(result.applied_posts,2);assert.equal(result.required_files,1);assert.equal(result.files_uploaded,0);
+ const service=new DatabaseSync(output,{readOnly:true});
+ let batchSha,requirement;
+ try{
+  verifyDatabase(service);
+  batchSha=service.prepare('SELECT digest FROM legacy_import_batches WHERE source=?').get(source).digest;
+  requirement=service.prepare('SELECT * FROM legacy_service_file_requirements WHERE source=?').get(source);
+  assert.equal(requirement.bytes,payload.length);assert.equal(requirement.sha256,fileHash);
+  assert.equal(service.prepare('SELECT COUNT(*) AS n FROM attachments').get().n,0);
+  assert.equal(service.prepare('SELECT COUNT(*) AS n FROM legacy_attachment_intake').get().n,0);
+  assert.equal(service.prepare('SELECT body_html FROM posts WHERE id=?').get(requirement.post_id).body_html,'<p><span>Patch details</span> <a href="https://example.invalid/info" rel="nofollow ugc noopener noreferrer">Information</a></p>');
+ }finally{service.close()}
+ mkdirSync(pkg,{mode:0o700});mkdirSync(objects,{mode:0o700});
+ writeFileSync(join(pkg,'manifest.json'),raw.attachmentManifest,{mode:0o600});writeFileSync(join(pkg,'complete.json'),raw.attachmentComplete,{mode:0o600});
+ writeFileSync(join(objects,secretHash+'.blob'),secretPayload,{mode:0o600});writeFileSync(join(objects,fileHash+'.blob'),payload,{mode:0o600});
+ const originalPlan=loadPackage(pkg,source,raw.attachmentSha),serviceCheck=new DatabaseSync(output);
+ try{
+  const selected=scopeIntakePlan(serviceCheck,originalPlan);assert.equal(selected.files.length,1);assert.equal(selected.package_files,2);
+  assert.throws(()=>scopeIntakePlan(serviceCheck,{...originalPlan,files:[originalPlan.files[0]]}),/reviewed_service_file_missing_or_changed/);
+  assert.throws(()=>scopeIntakePlan(serviceCheck,{...originalPlan,files:originalPlan.files.map(f=>f.sha256===fileHash?{...f,bytes:f.bytes-1}:f)}),/reviewed_service_file_missing_or_changed/);
+  assert.throws(()=>serviceCheck.prepare('DELETE FROM legacy_service_file_requirements').run(),/legacy_review_private_hold/);
+  assert.throws(()=>serviceCheck.prepare('INSERT INTO legacy_attachment_intake(source,source_board,source_post,source_slot,post_id,actor_id,manifest_sha256,sha256,object_key,name,bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(source,requirement.source_board,requirement.source_post,requirement.source_slot,requirement.post_id,1,requirement.manifest_sha256,requirement.sha256,requirement.object_key,'Wrong.bin',requirement.bytes),/legacy_service_file_requirement_missing/);
+ }finally{serviceCheck.close()}
+ const args={snapshot:output,packagePath:pkg,source,manifestSha:raw.attachmentSha,batchSha,actor:1};
+ const preview=await runIntake(args);assert.equal(preview.eligible,1);assert.equal(preview.excluded_package_files,1);
+ await assert.rejects(runIntake({...args,output:mirror,confirm:'stage-private'}),/incomplete_or_unconfirmed_intake/);assert.ok(!existsSync(mirror));
+ const staged=await runIntake({...args,output:mirror,confirm:'stage-reviewed-files'});
+ assert.equal(staged.files,1);assert.equal(staged.bytes,payload.length);assert.equal(staged.excluded_package_files,1);
+ assert.equal(hash(readFileSync(join(mirror,'objects',requirement.object_key.slice(7)+'.blob'))),fileHash);
+ const saved=new DatabaseSync(join(mirror,'review.sqlite'),{readOnly:true});
+ try{verifyDatabase(saved);assert.equal(saved.prepare("SELECT state FROM legacy_attachment_intake").get().state,'verified');assert.equal(saved.prepare('SELECT used_bytes FROM storage_quota').get().used_bytes,payload.length);assert.equal(saved.prepare('SELECT COUNT(*) AS n FROM attachments').get().n,0)}finally{saved.close()}
+ assert.equal((await runIntake({...args,output:mirror,confirm:'stage-reviewed-files',resume:true})).reserved,0);
+ assert.equal((await runIntake({...args,output:mirror,confirm:'stage-reviewed-files',cancel:true})).removed,1);
+ const cancelled=new DatabaseSync(join(mirror,'review.sqlite'),{readOnly:true});
+ try{verifyDatabase(cancelled);assert.equal(cancelled.prepare('SELECT used_bytes FROM storage_quota').get().used_bytes,0);assert.equal(cancelled.prepare('SELECT COUNT(*) AS n FROM legacy_service_file_requirements').get().n,1)}finally{cancelled.close()}
+ assert.equal(hash(readFileSync(input)),originalHash);
 });
 test('offline snapshot preview and new SQLite output are verified and never overwrite',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'private-stage-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));

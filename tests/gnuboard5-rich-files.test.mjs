@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {fixtureDump,fixtureConfig,post,comment} from './fixtures/gnuboard5.mjs';
-import {legacyRich} from '../scripts/legacy-rich.mjs';
+import {legacyRich,legacyRichPresentation} from '../scripts/legacy-rich.mjs';
 import {convertGnuboard5} from '../scripts/gnuboard5-convert.mjs';
 import {normalizeImport,applyImport,checkCurrentSchema,runImport} from '../scripts/legacy-import.mjs';
 import {inventoryGnuboard5,runInventory,safeSegment} from '../scripts/gnuboard5-files.mjs';
@@ -20,6 +20,22 @@ const makeDump=(rows,files=[],extra={})=>fixtureDump({boards:[{table:'free',rows
 const file=(id,fields={})=>({bo_table:'free',wr_id:id,bf_file:'stored-'+id+'.bin',bf_source:'original-'+id+'.bin',bf_filesize:4,...fields});
 const schema=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort().map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
 const seed="INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'admin','a@invalid.test','Admin','fixture','admin',10),(2,'writer','w@invalid.test','Writer','fixture','member',2),(3,'commenter','c@invalid.test','Commenter','fixture','member',2); INSERT INTO posts(id,board_id,author_id,title,body) VALUES(1,2,2,'Existing','Keep me');";
+test('reviewed presentation normalization is explicit, bounded and rejects unsafe markup',()=>{
+ const raw='<p dir="ltr" class="editor-text"><span style="font-family:Arial;font-size:12px;color:#123456">Text</span> <a href="https://example.invalid/" rel="noopener" target="_blank">Link</a></p>';
+ assert.equal(legacyRich(raw),null);
+ const r=legacyRichPresentation(raw);
+ assert.ok(r&&r.changes.includes('style:font-family')&&r.changes.includes('link-target'));
+ assert.deepEqual(legacyRich(r.html),{html:r.html,text:r.text});
+ for(const html of [
+  '<p style="display:none">Hidden</p>','<p style="visibility:hidden">Hidden</p>',
+  '<span class="spoiler">Hidden</span>','<p style="font-family:url(https://example.invalid)">Text</p>',
+  '<p style="color:transparent">Hidden</p>','<p style="position:absolute">Text</p>',
+  '<p onclick="alert(1)" dir="ltr">Text</p>','<p dir="rtl">Text</p>',
+  '<p dir="ltr"><img src="https://example.invalid/x.png"></p>',
+  '<p dir="ltr"><a href="javascript:alert(1)">Link</a></p>',
+  '<p dir="ltr"><script>bad()</script>Text</p>','<p style="font-size:0px">Hidden</p>'
+ ])assert.equal(legacyRichPresentation(html),null,html);
+});
 test('selected source board can have a distinct target name and slug without changing its provenance',()=>{
  const dump=fixtureDump({boards:[{table:'free',rows:[post(1)]},{table:'roms',rows:[post(1)]},{table:'trans',rows:[post(1)]}]});
  const c=fixtureConfig();c.boards=[{table:'free',slug:'patch',name:'게임패치'}];

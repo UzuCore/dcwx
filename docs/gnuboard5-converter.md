@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (8차)
+# 그누보드5 전용 오프라인 컨버터 (9차)
 
 ## 범위
 
@@ -270,6 +270,28 @@ pnpm reconcile:legacy materialize --review=D:/private/linked-review.sqlite --rev
 
 새 대상 파일이 필요하면 `--output=D:/private/service-review.sqlite --confirm=stage-private-complete`를 사용합니다. 전체 선택 자료가 지원되지 않으면 거부합니다. 명시적으로 부분 검증을 원하는 경우에만 stage-private-subset을 사용합니다. 원본 대상 백업은 비공개 검토 게시판 생성 이전의 정확한 대상 계정이 있는 신뢰 백업이어야 하며 최신 스키마가 필요합니다. 검토본과 다른 계정 상태의 백업은 거부합니다. 새 출력에는 일반 posts/comments와 별도 legacy_review_service_stages 검토 및 대응 증거 집계 해시가 기록되며, 비활성 등급10/빈 비공개 그룹을 유지합니다. 공개·일반 작성·이동·본문 수정·삭제 및 대응표 삭제를 보호 규칙으로 차단합니다. 공개 해제 기능은 제공하지 않습니다. 부분 출력은 원본 전체 이관본이 아니므로 운영 DB를 교체하지 마세요. 누락·제한 자료 및 파일 적용, 최종 공개 승인은 후속 작업입니다.
 
+### 검토된 첨부 및 서식 적용 (0034)
+
+0032/0033 검토 SQLite를 새 경로로 업그레이드한 후 materialize에 `--media=reviewed-attachments`를 추가하면 공개 가능한 원본 정책과 스레드, 정확한 첨부 개수·해시·슬롯·파일명을 확인한 글에 한해 정식 테이블의 비공개 검토 행과 첨부 요구 행을 생성합니다. 일반 업로드 정책을 바꾸지 않으며, 이 단계에서 파일 본체를 쓰지 않습니다.
+
+`--presentation=reviewed-normalization`은 명시적으로 선택해야 합니다. 안전한 범위의 글꼴·크기·색상과 일부 클래스, LTR 방향, 링크 표시 속성 등을 제거 또는 정규화할 수 있으므로 원본과 시각적으로 동일하다고 보장하지 않습니다. 이미지, 실행성 속성, 숨김/위치 변경 CSS 및 미지원 태그·속성을 포함한 본문은 보류합니다. 원본 데이터는 변경하지 않습니다.
+
+출력 경로 없이 미리보기하면 현재 작성자 연결까지 끝난 대상의 `presentation_normalizations`에 변경 종류와 원본/변환 해시가, `presentation_approval_sha256`에 전체 변경 목록의 승인 값이 반환됩니다. 실제 적용 전 목록과 원본 표현을 검토하고 해당 값을 `--presentation-sha=APPROVED_SHA256`으로 전달합니다. 서식 변경이 없다면 이 인수를 지정하지 않습니다. 승인 불일치, 원문/작성자/날짜/공지/전체 댓글 및 부모 관계 불일치는 거부합니다. 부분 적용은 `--confirm=stage-private-subset`으로 별도 승인해야 합니다.
+
+```powershell
+pnpm reconcile:legacy materialize --review=D:/private/linked-review.sqlite --review-sha=REVIEWED_FILE_SHA256 --source=g5-old-site --batch-sha=REVIEWED_BATCH_SHA256 --offset=540 --actor=1 --media=reviewed-attachments --presentation=reviewed-normalization
+# 위 결과와 원본을 확인한 뒤 동일한 인수에 추가:
+# --snapshot=D:/private/original-target.sql --output=D:/private/service-review.sqlite --confirm=stage-private-subset --presentation-sha=APPROVED_SHA256
+```
+
+파일 본체는 기존 첨부 intake 도구로 별도 적용합니다. 원본 패키지 전체를 검증한 뒤 서비스 검토본의 변경 불가능한 첨부 요구 행만 정확히 선택합니다. 전체 패키지에서 제외되는 파일 개수도 출력합니다. 다른 게시글이나 제한 자료의 파일을 임의로 연결할 수 없습니다. 기존 일반 첨부 테이블과 업로드 제한은 그대로 유지하며 관리자 전용 로컬 미러/예약 행을 사용합니다.
+
+```powershell
+node scripts/legacy-attachment-intake.mjs --snapshot=D:/private/service-review.sqlite --package=D:/private/attachments-package --source=g5-old-site --manifest-sha=ORIGINAL_ATTACHMENT_MANIFEST_SHA256 --batch-sha=TARGET_LEGACY_IMPORT_DIGEST --actor=1 --output=D:/private/service-intake --confirm=stage-reviewed-files
+```
+
+출력 및 확인 인수를 생략하면 미리보기합니다. 대상 배치 해시는 검토 원본 배치 해시가 아니라 새 대상의 `legacy_import_batches.digest`입니다. 같은 인수에 `--resume=yes` 또는 `--cancel=yes`를 붙여 재개/취소합니다. 취소는 새 로컬 미러와 예약만 정리하고 서비스 게시글의 요구 행은 남겨 누락 상태를 확인할 수 있도록 합니다. 운영 R2/D1에 실제 전송하지 않으며 기존 사이트에는 공개하지 않습니다.
+
 ### 검증 및 남은 범위
 
-`node --experimental-strip-types --test tests/gnuboard5-converter.test.mjs tests/gnuboard5-rich-files.test.mjs`, `node scripts/bench-gnuboard5-converter.mjs`, `node scripts/bench-gnuboard5-rich-files.mjs`. 합성 G5 SQL 덤프와 실제 Wrangler 로컬 SQL 백업을 연결하고 HTML 서식 및 로컬 첨부 검사를 검증합니다. 실제 그누보드 사이트 백업은 아직 제공되지 않았습니다. 미지원 HTML, 첨부/R2 적용, 신규 회원 이전 및 재인증, 포인트, 제한 글, 모든 정책/메타데이터, 대형 배치 분할 및 원격 적용은 후속 개발·검증이 필요합니다.
+`node --experimental-strip-types --test tests/gnuboard5-converter.test.mjs tests/gnuboard5-rich-files.test.mjs tests/legacy-private-stage.test.mjs`, `node scripts/bench-gnuboard5-converter.mjs`, `node scripts/bench-gnuboard5-rich-files.mjs`. 합성 G5 SQL 덤프와 실제 Wrangler 로컬 SQL 백업을 연결하고 HTML 서식 및 로컬 첨부 검사를 검증합니다. 실제 사이트 자료는 비공개 검토본에서 호환 여부를 확인하며, 작성자 연결 및 공개 승인 전에는 운영에 적용하지 않습니다. 미지원 HTML/인라인 이미지, 신규 회원 이전 및 재인증, 포인트, 제한 글, 모든 정책/메타데이터, 대형 배치 분할 및 원격 적용은 후속 개발·검증이 필요합니다.

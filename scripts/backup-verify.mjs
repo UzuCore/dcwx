@@ -2,6 +2,7 @@
 import {DatabaseSync,constants} from 'node:sqlite';
 import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {fileRequirementDigest} from './legacy-review-files.mjs';
 export const MAX_DUMP_BYTES=64*1024*1024;
 export function restoreTrustedDump(file){
  const bytes=statSync(file).size;
@@ -103,6 +104,16 @@ export function verifyDatabase(db){
     if(badMember||badAdmin||collision)throw Error('Private legacy identity invariant failed');
     const badService=db.prepare("SELECT 1 FROM legacy_review_service_stages s JOIN legacy_import_batches x ON x.source=s.source LEFT JOIN board_groups g ON g.id=x.group_id WHERE g.id IS NULL OR g.members_only<>1 OR x.board_count>s.source_boards OR x.post_count>s.source_posts OR x.comment_count>s.source_comments OR x.board_count<>(SELECT COUNT(*) FROM boards WHERE group_id=g.id) OR EXISTS(SELECT 1 FROM group_members WHERE group_id=g.id) OR EXISTS(SELECT 1 FROM boards b WHERE b.group_id=g.id AND (b.enabled<>0 OR b.list_level<>10 OR b.read_level<>10 OR b.write_level<>10 OR b.comment_level<>10 OR b.download_level<>10 OR b.upload_count<>0 OR b.search_enabled<>0)) LIMIT 1").get();
     if(badService)throw Error('Reviewed service stage invariant failed');
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_file_requirements'").get()){
+     for(const s of db.prepare('SELECT s.source,s.expected_files,s.expected_bytes,s.file_manifest_sha256,s.file_requirements_sha256,s.normalized_posts,s.presentation_approval_sha256,x.post_count FROM legacy_review_service_stages s JOIN legacy_import_batches x ON x.source=s.source').iterate()){
+      if(s.normalized_posts>s.post_count||(s.normalized_posts===0)!==(s.presentation_approval_sha256===null))throw Error('Reviewed service presentation receipt mismatch');
+      const files=db.prepare('SELECT * FROM legacy_service_file_requirements WHERE source=? ORDER BY source_post,source_slot LIMIT 101').all(s.source);
+      if(files.length!==s.expected_files||files.reduce((n,r)=>n+r.bytes,0)!==s.expected_bytes||files.some(f=>f.manifest_sha256!==s.file_manifest_sha256)||(files.length?fileRequirementDigest(files)!==s.file_requirements_sha256:s.file_manifest_sha256!==null||s.file_requirements_sha256!==null))throw Error('Reviewed service file requirement mismatch');
+     }
+     const badRequirement=db.prepare("SELECT 1 FROM legacy_service_file_requirements f JOIN posts p ON p.id=f.post_id JOIN boards b ON b.id=p.board_id JOIN legacy_import_batches x ON x.source=f.source WHERE x.group_id IS NOT b.group_id OR p.deleted<>0 OR p.secret<>0 OR NOT EXISTS(SELECT 1 FROM legacy_import_items i WHERE i.source=f.source AND i.kind='post' AND i.external_id=f.source_post AND i.target_id=f.post_id) OR NOT EXISTS(SELECT 1 FROM legacy_import_items i WHERE i.source=f.source AND i.kind='board' AND i.external_id=f.source_board AND i.target_id=b.id) LIMIT 1").get();
+     const badIntake=db.prepare("SELECT 1 FROM legacy_attachment_intake a JOIN legacy_review_service_stages s ON s.source=a.source WHERE NOT EXISTS(SELECT 1 FROM legacy_service_file_requirements f WHERE f.source=a.source AND f.source_board=a.source_board AND f.source_post=a.source_post AND f.source_slot=a.source_slot AND f.post_id=a.post_id AND f.manifest_sha256=a.manifest_sha256 AND f.sha256=a.sha256 AND f.object_key=a.object_key AND f.name=a.name AND f.bytes=a.bytes) LIMIT 1").get();
+     if(badRequirement||badIntake||db.prepare('SELECT 1 FROM legacy_service_file_requirements GROUP BY post_id HAVING COUNT(*)>10 LIMIT 1').get())throw Error('Reviewed service attachment invariant failed');
+    }
    }
   }
   return counts;
