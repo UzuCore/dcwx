@@ -18,8 +18,9 @@ function href(value:string){
  return '';
 }
 export type RichBody={html:string;text:string};
-export type ImageScope={postId:number;ids:ReadonlySet<number>};
-export type EditorImages={postId:number;uploadUrl?:string;items:{id:number;name:string}[]};
+export type ImageScope={postId:number;ids:ReadonlySet<number>;archiveIds?:ReadonlySet<number>;legacy?:boolean};
+export type EditorImages={postId:number;uploadUrl?:string;items:{id:number;name:string}[];archiveIds?:number[];legacy?:boolean};
+const legacyClass=/^(?:legacy-size-(?:8|11|14|16|18)|legacy-color-(?:yellow|white|blue|red)|legacy-bg-black|legacy-underline|legacy-font-sans|legacy-align-(?:left|center|right|justify))$/;
 export function sanitizeRich(raw:string,scope?:ImageScope):RichBody|null{
  if(raw.length>MAX_RICH_LENGTH)return null;
  const root=parseFragment(raw,{scriptingEnabled:true});
@@ -31,17 +32,24 @@ export function sanitizeRich(raw:string,scope?:ImageScope):RichBody|null{
   if(!('tagName' in node))return;
   if(node.namespaceURI!==htmlNamespace)return;
   if(node.tagName==='img'){
-   const src=node.attrs.find(a=>a.name==='src'&&!a.namespace)?.value||'',match=/^\/media\/([1-9]\d{0,15})\/([1-9]\d{0,15})$/.exec(src);
-   if(!scope||!match||Number(match[1])!==scope.postId||!Number.isSafeInteger(Number(match[2]))||!scope.ids.has(Number(match[2])))return;
-   if(++imageCount>10){failed=true;return;}
+   const src=node.attrs.find(a=>a.name==='src'&&!a.namespace)?.value||'',match=/^\/(media|archive-image)\/([1-9]\d{0,15})\/([1-9]\d{0,15})$/.exec(src);
+   if(!scope||!match||Number(match[2])!==scope.postId||!Number.isSafeInteger(Number(match[3]))||!(match[1]==='media'?scope.ids:scope.archiveIds)?.has(Number(match[3])))return;
+   if(++imageCount>(scope.legacy?100:10)){failed=true;return;}
    const alt=(node.attrs.find(a=>a.name==='alt'&&!a.namespace)?.value||'').slice(0,160);
-   out.push('<img src="'+mediaPath(scope.postId,Number(match[2]))+'" alt="'+e(alt)+'" loading="lazy" decoding="async">');
+   const width=scope.legacy?node.attrs.find(a=>a.name==='width'&&!a.namespace)?.value||'':'';
+   const height=scope.legacy?node.attrs.find(a=>a.name==='height'&&!a.namespace)?.value||'':'';
+   const dim=(name:string,v:string)=>/^[1-9]\d{0,3}$/.test(v)&&Number(v)<=4096?' '+name+'="'+v+'"':'';
+   out.push('<img src="'+(match[1]==='media'?mediaPath(scope.postId,Number(match[3])):'/archive-image/'+scope.postId+'/'+Number(match[3]))+'" alt="'+e(alt)+'" loading="lazy" decoding="async"'+dim('width',width)+dim('height',height)+'>');
    text.push('\n[이미지'+(alt?': '+alt:'')+']\n');return;
   }
   if(dropped.has(node.tagName))return;
   const tag=node.tagName==='b'?'strong':node.tagName==='i'?'em':node.tagName==='del'?'s':node.tagName;
   if(allowed.has(tag)){
    let attrs='';
+   if(scope?.legacy){
+    const classes=(node.attrs.find(a=>a.name==='class'&&!a.namespace)?.value||'').split(/\s+/).filter(v=>legacyClass.test(v));
+    if(classes.length)attrs+=' class="'+[...new Set(classes)].join(' ')+'"';
+   }
    if(tag==='a'){
     const value=href(node.attrs.find(a=>a.name==='href'&&!a.namespace)?.value||'');
     if(value)attrs=' href="'+e(value)+'" rel="nofollow ugc noopener noreferrer"';
@@ -70,8 +78,9 @@ export function renderBody(post:{body:string;body_html?:string|null},scope?:Imag
 }
 export function editorEnabled(env:{EDITOR_GPL?:string;EDITOR_PRIVATE?:string},admin=false){return env.EDITOR_GPL==='1'&&(env.EDITOR_PRIVATE!=='1'||admin);}
 export function editorField(post:{body:string;body_html?:string|null}|undefined,enabled:boolean,images?:EditorImages){
- const scope=images?{postId:images.postId,ids:new Set(images.items.map(x=>x.id))}:undefined;
+ const scope=images?editorImageScope(images):undefined;
  const html=post?.body_html?sanitizeRich(post.body_html,scope)?.html??null:null;
  const value=html??post?.body??'';
  return '<label>내용<textarea name="body" id="cb-post-body"'+(images?' data-images="'+e(JSON.stringify(images))+'"':'')+' required maxlength="'+(html?MAX_RICH_LENGTH:MAX_TEXT_LENGTH)+'">'+e(value)+'</textarea></label><input type="hidden" name="body_format" id="cb-body-format" value="'+(html?'html':'text')+'">'+(enabled?'<p class="muted" id="cb-editor-status">에디터를 불러오는 중입니다. 실패하면 텍스트 입력을 사용할 수 있습니다.</p><script src="/vendor/tinymce-8.11.1/tinymce.min.js" defer></script><script src="/raster-variant.js" defer></script><script src="/editor.js?v=console-3" defer></script>':html?'<p class="muted">현재 서식 편집기가 비활성화되어 HTML 원문을 표시합니다. 저장 시 서버 검증이 적용됩니다.</p>':'');
 }
+export const editorImageScope=(images:EditorImages):ImageScope=>({postId:images.postId,ids:new Set(images.items.map(x=>x.id)),archiveIds:images.archiveIds?new Set(images.archiveIds):undefined,legacy:images.legacy});

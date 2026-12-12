@@ -18,6 +18,7 @@ try{
  const before=fingerprint(),posts=db.prepare("SELECT p.*,b.slug FROM posts p JOIN boards b ON b.id=p.board_id JOIN legacy_complete_records r ON r.kind='post' AND r.target_id=p.id WHERE r.source='dcwx-org-selected' ORDER BY p.id").all();
  db.exec('PRAGMA foreign_keys=ON;BEGIN IMMEDIATE');
  db.exec(readFileSync(new URL('../migrations/0043_legacy_live_boards.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0044_legacy_content_ownership.sql',import.meta.url),'utf8'));
  const oldPublic=new Map(posts.map(p=>[p.id,db.prepare(archivePublicPresentationSql).all(1,p.slug,p.id)]));
  db.prepare('INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,?)').run('dcwx-org-selected',1);
  checkCurrentSchema(db);verifyDatabase(db);
@@ -57,7 +58,7 @@ try{
  const comment=db.prepare("INSERT INTO comments(post_id,author_id,body) VALUES(?,?,'Fixture comment on historical post') RETURNING id").get(oldPost,member).id;
  db.prepare("UPDATE comments SET body='Updated fixture comment' WHERE id=?").run(comment);
  db.prepare('UPDATE comments SET deleted=1 WHERE id=?').run(comment);
- assert.throws(()=>db.prepare("UPDATE posts SET title='Changed source' WHERE id=?").run(oldPost),/legacy_review_private_hold/);
+ db.prepare("UPDATE posts SET title='Changed service title' WHERE id=?").run(oldPost);
  verifyDatabase(db);
  db.exec('ROLLBACK');verifyDatabase(db);assert.deepEqual(fingerprint(),before);
  writeFileSync(join(root,'public-cases.json'),JSON.stringify(cases));

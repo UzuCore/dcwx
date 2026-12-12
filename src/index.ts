@@ -8,7 +8,7 @@ import { boardOptions, defaultBoardOptions, optionKeys, newSecret, profileBio } 
 import { TRASH_SECONDS, signedPoints, pointMessage, writeFailure } from './operations';
 import { mailBox, mailCondition, messageFailure, type MailBox } from './communications';
 import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mailReady, issueEmailChallenge, confirmEmailChallenge, memberState, type ChallengeConfig, type ChallengeAction, type MailConfig } from './identity';
-import { editorEnabled, editorField, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
+import { editorEnabled, editorField, editorImageScope, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
 import {privateEditorAsset} from './editor-assets';
 import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImages, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
@@ -57,8 +57,8 @@ export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;se
 export type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
 type Group={id:number;name:string;sort_order:number};
-type Post=PostExtras & {legacy_original?:number;id:number;board_id:number;author_id:number;title:string;body:string;body_html:string|null;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;view_count:number;parent_post_id:number|null;trashed_at:number|null;read_unlocked:number;download_unlocked:number;read_cost:number;download_cost:number};
-type Comment={legacy_original?:number;id:number;author_id:number;body:string;created_at:number;display_name:string;profile_public:number;parent_id:number|null;edited_at:number};
+type Post=PostExtras & {legacy_original?:number;legacy_live?:number;id:number;board_id:number;author_id:number;title:string;body:string;body_html:string|null;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;view_count:number;parent_post_id:number|null;trashed_at:number|null;read_unlocked:number;download_unlocked:number;read_cost:number;download_cost:number};
+type Comment={legacy_original?:number;legacy_live?:number;id:number;author_id:number;body:string;created_at:number;display_name:string;profile_public:number;parent_id:number|null;edited_at:number};
 const app=new Hono<{Bindings:Bindings;Variables:Vars}>();
 const now=()=>Math.floor(Date.now()/1000);
 const SESSION_TTL=60*60*24*7;
@@ -117,14 +117,14 @@ async function startSession(c:C,uid:number,passwordHash:string,admin=false){
 }
 async function findBoard(c:C,slug:string){return one<Board>(c,boardSql,slug,isAdmin(c)?1:0,isAdmin(c)?1:0,viewer(c)?.id??0);}
 async function findPost(c:C,b:Board,id:number,allowLocked=false){
- return one<Post>(c,"WITH actor AS (SELECT ? AS uid,? AS admin) SELECT p.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_original,u.display_name,u.profile_public*u.active AS profile_public,b.read_cost,b.download_cost,CASE WHEN "+accessGate('read')+" THEN 1 ELSE 0 END AS read_unlocked,CASE WHEN "+accessGate('download')+" THEN 1 ELSE 0 END AS download_unlocked FROM posts p JOIN users u ON u.id=p.author_id JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE p.id=? AND p.board_id=? AND p.deleted=0 AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (p.secret=0 OR p.author_id=actor.uid))) AND "+groupGate()+(allowLocked?'':' AND '+accessGate('read')),viewer(c)?.id??0,isAdmin(c)?1:0,id,b.id,level(c),level(c));
+ return one<Post>(c,"WITH actor AS (SELECT ? AS uid,? AS admin) SELECT p.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_original,EXISTS(SELECT 1 FROM legacy_complete_records lr JOIN legacy_live_releases live ON live.source=lr.source WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_live,u.display_name,u.profile_public*u.active AS profile_public,b.read_cost,b.download_cost,CASE WHEN "+accessGate('read')+" THEN 1 ELSE 0 END AS read_unlocked,CASE WHEN "+accessGate('download')+" THEN 1 ELSE 0 END AS download_unlocked FROM posts p JOIN users u ON u.id=p.author_id JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE p.id=? AND p.board_id=? AND p.deleted=0 AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (p.secret=0 OR p.author_id=actor.uid))) AND "+groupGate()+(allowLocked?'':' AND '+accessGate('read')),viewer(c)?.id??0,isAdmin(c)?1:0,id,b.id,level(c),level(c));
 }
 function purchaseForm(c:C,url:string,kind:AccessKind,price:number){
  const label=kind==='read'?'게시글 열람':'첨부파일 이용';
  return '<p class="notice">'+e(label)+' 포인트 '+e(price)+' P · 회원별 게시글당 한 번만 차감됩니다.</p>'+(viewer(c)?form(url+'/access/'+kind,token(c),'<input type="hidden" name="price" value="'+price+'">'+button(label+' 승인 ('+price+' P)')):link('/login','로그인 후 이용','btn secondary'));
 }
 function authorLink(x:{author_id:number;display_name:string;profile_public:number}){return x.profile_public?link('/member/'+x.author_id,x.display_name):e(x.display_name);}
-const canManage=(c:C,p:{author_id:number;legacy_original?:number})=>!p.legacy_original&&!!viewer(c)&&(isAdmin(c)||viewer(c)!.id===p.author_id);
+const canManage=(c:C,p:{author_id:number;legacy_original?:number;legacy_live?:number})=>(!p.legacy_original||!!p.legacy_live)&&!!viewer(c)&&(isAdmin(c)||viewer(c)!.id===p.author_id);
 
 app.use('*',async(c,next)=>{
  c.header('X-Content-Type-Options','nosniff'); c.header('Referrer-Policy','same-origin');
@@ -421,11 +421,12 @@ app.get('/board/:slug/post/:id',async c=>{
  const children=replyOn&&!p.parent_post_id?await all<ReplyLink>(c,replyChildrenSql,b.id,p.id,level(c),level(c),isAdmin(c)?1:0,viewer(c)?.id??0):[];
  const replies=replyOn?replyMarkup(b.slug,p,root,children,!!viewer(c)&&allow(c,b.write_level)):'';
  const after=idOf(c.req.query('comments_after')),before=after?0:idOf(c.req.query('comments_before'));
- const commentQuery='SELECT c.id,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id) AS legacy_original,c.author_id,c.body,c.created_at,c.parent_id,c.edited_at,u.display_name,u.profile_public*u.active AS profile_public FROM comments c JOIN users u ON u.id=c.author_id WHERE c.post_id=? AND c.deleted=0'+(after?' AND c.id>?':before?' AND c.id<?':'')+' ORDER BY c.id '+(before?'DESC':'ASC')+' LIMIT 31';
+ const commentQuery='SELECT c.id,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases live WHERE live.source=lr.source)) AS legacy_original,c.author_id,c.body,c.created_at,c.parent_id,c.edited_at,u.display_name,u.profile_public*u.active AS profile_public FROM comments c JOIN users u ON u.id=c.author_id WHERE c.post_id=? AND c.deleted=0'+(after?' AND c.id>?':before?' AND c.id<?':'')+' ORDER BY c.id '+(before?'DESC':'ASC')+' LIMIT 31';
  const [commentRows,files,interaction,archiveMedia,archiveSource]=await Promise.all([all<Comment>(c,commentQuery,p.id,...(after||before?[after||before]:[])),attachmentList(c.env.DB,p.id),viewer(c)?one<{reaction:number|null;saved:number}>(c,'SELECT (SELECT kind FROM post_reactions WHERE post_id=? AND user_id=?) AS reaction,EXISTS(SELECT 1 FROM scraps WHERE post_id=? AND user_id=?) AS saved',p.id,viewer(c)!.id,p.id,viewer(c)!.id):Promise.resolve(null),p.legacy_original?(b.enabled===0&&isAdmin(c)?all<ArchiveMediaRow>(c,archiveMediaListSql,viewer(c)!.id,p.id):all<ArchiveMediaRow>(c,liveArchivePresentationSql,...liveArchiveArgs(c),b.slug,p.id)):Promise.resolve([]),p.legacy_original?(b.enabled===0&&isAdmin(c)?one<LegacySourceBody>(c,archiveAdminSourceSql,viewer(c)!.id,p.id):one<LegacySourceBody>(c,liveArchiveSourceSql,...liveArchiveArgs(c),b.slug,p.id)):Promise.resolve(null)]);
  const originalFiles=archiveFilesOnly(archiveMedia);
  const archiveFiles=originalFiles.length?'<h2>첨부파일</h2><ul>'+originalFiles.map(f=>'<li>'+(f.available?link(b.enabled===0&&isAdmin(c)?'/admin/legacy-archive/'+p.id+'/'+f.id:url+'/archive/'+f.id,f.name):e(f.name)+' · 원본 미확보')+(f.bytes?' · '+e(f.bytes.toLocaleString('ko-KR'))+' B':'')+'</li>').join('')+'</ul>':'';
- const imageScope=p.body_html&&p.body_html.includes('<img ')&&allow(c,b.download_level)&&p.download_unlocked?{postId:p.id,ids:new Set(files.filter(f=>rasterMime(f.image_mime)).map(f=>f.id))}:undefined;
+ const archiveImages=archiveMedia.filter(f=>f.kind==='image'&&f.available&&rasterMime(f.image_mime));
+ const imageScope:ImageScope|undefined=p.legacy_original?{postId:p.id,ids:new Set([...archiveImages.flatMap(f=>f.inline_id?[f.inline_id]:[]),...(allow(c,b.download_level)&&p.download_unlocked?files.filter(f=>rasterMime(f.image_mime)).map(f=>f.id):[])]),archiveIds:new Set(archiveImages.map(f=>f.id)),legacy:true}:p.body_html&&p.body_html.includes('<img ')&&allow(c,b.download_level)&&p.download_unlocked?{postId:p.id,ids:new Set(files.filter(f=>rasterMime(f.image_mime)).map(f=>f.id))}:undefined;
  const comments=commentRows.slice(0,30);if(before)comments.reverse();
  const hasPrev=comments.length>0&&(before?commentRows.length>30:!!after),hasNext=comments.length>0&&(before?true:commentRows.length>30);
  const commentNav='<div class="pagination">'+(hasPrev?link(url+'?comments_before='+comments[0].id+'#comments','이전 댓글'):'')+(hasNext?link(url+'?comments_after='+comments[comments.length-1].id+'#comments','다음 댓글'):'')+'</div>';
@@ -435,18 +436,30 @@ app.get('/board/:slug/post/:id',async c=>{
  if(showViews&&c.req.method==='GET'){const event=viewEvent(p.id,now(),getCookie(c,'cb_post_view')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''));if(event){cookie(c,'cb_post_view',event,300);c.executionCtx.waitUntil(recordView(c.env.DB,p.id,b.id).catch(()=>console.warn('CloudBoard view aggregation failed')));}}
  return page(c,p.title,'<div class="muted">'+authorLink(p)+' · '+fmtDate(p.created_at)+(showViews?' · 조회 '+e(p.view_count):'')+'</div>'+extraMarkup(p)+'<div class="post-body'+(p.body_html||archiveSource&&archiveSource.source_format!=='text'?' rich-body':'')+'">'+(archiveSource?await renderArchivePresentation(p,archiveMedia,archiveSource):renderBody(p,imageScope))+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+actions+replies+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c))+interactionSection(c,b,p,url,interaction)+(p.legacy_original?archiveFiles+(!p.download_unlocked?purchaseForm(c,url,'download',p.download_cost):''):fileSection(c,b,p,url,files))+'<h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+(canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+button('등록')):'')+link('/board/'+b.slug,'목록','btn secondary'));
 });
+async function historicalEdit(c:C,b:Board,p:Post){
+ const items=await postImages(c.env.DB,p.id);
+ const media=p.legacy_live?await all<ArchiveMediaRow>(c,liveArchivePresentationSql,...liveArchiveArgs(c),b.slug,p.id):[];
+ const images:EditorImages={postId:p.id,items:items.map(f=>({id:f.id,name:f.name})),...(p.legacy_live?{legacy:true,archiveIds:media.filter(f=>f.kind==='image'&&f.available&&rasterMime(f.image_mime)).map(f=>f.id)}:{})};
+ const source=p.legacy_live?await one<LegacySourceBody>(c,liveArchiveSourceSql,...liveArchiveArgs(c),b.slug,p.id):null;
+ const shown=source?{...p,body_html:await renderArchivePresentation(p,media,source)}:p;
+ const scope=editorImageScope(images);
+ const canonical=shown.body_html?sanitizeRich(shown.body_html,scope):null;
+ return {images,scope,shown,canonical};
+}
 app.get('/board/:slug/post/:id/edit',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
  const p=await findPost(c,b,idOf(c.req.param('id')));if(!p||!canManage(c,p))return error(c,'수정 권한이 없습니다.',403);
- const rich=editorEnabled(c.env,isAdmin(c)),items=await postImages(c.env.DB,p.id);
- const images:EditorImages={postId:p.id,items:items.map(f=>({id:f.id,name:f.name})),...(rich&&allow(c,b.upload_level)&&allow(c,b.download_level)&&b.upload_count>0?{uploadUrl:'/board/'+b.slug+'/post/'+p.id+'/attachments'}:{})};
- return page(c,'글 수정',editor(b,token(c),p,isAdmin(c),rich,images));
+ const rich=editorEnabled(c.env,isAdmin(c)),historical=await historicalEdit(c,b,p);
+ const images:EditorImages={...historical.images,...(!p.legacy_original&&rich&&allow(c,b.upload_level)&&allow(c,b.download_level)&&b.upload_count>0?{uploadUrl:'/board/'+b.slug+'/post/'+p.id+'/attachments'}:{})};
+ return page(c,'글 수정',editor(b,token(c),historical.shown,isAdmin(c),rich,images));
 });
 app.post('/board/:slug/post/:id/edit',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
  const p=await findPost(c,b,idOf(c.req.param('id')));if(!p||!canManage(c,p))return error(c,'수정 권한이 없습니다.',403);
- const images=field(c,'body_format')==='html'&&field(c,'body').includes('/media/')?await postImages(c.env.DB,p.id):[];
- const x=postFields(c,b,{postId:p.id,ids:new Set(images.map(f=>f.id))});if(!x.valid)return error(c,'내용을 확인하세요.');
+ const historical=await historicalEdit(c,b,p);
+ const x=postFields(c,b,historical.scope);if(!x.valid)return error(c,'내용을 확인하세요.');
+ // Saving the unchanged editor content must not replace the original historical representation.
+ if(p.legacy_live&&((historical.canonical&&x.bodyHtml===historical.canonical.html)||(!historical.canonical&&!x.bodyHtml&&x.body===p.body))){x.body=p.body;x.bodyHtml=p.body_html;}
  if(!await rate(c,'post-edit:'+viewer(c)!.id,60,3600))return error(c,'수정 요청이 너무 많습니다.',429);
  const extra=extraValues(p,c.get('fields'),p);if(!extra)return error(c,'추가 항목의 내용을 확인하세요.');
  const policy=await contentPolicy(c.env.DB,isAdmin(c),x.title,x.body,extra.extra_value_1,extra.extra_value_2);if(policy.blocked)return error(c,'제목 또는 본문에 금지어가 포함되어 있습니다.');
@@ -467,13 +480,13 @@ app.post('/board/:slug/post/:id/comment',async c=>{
  catch(err){const moderation=moderationFailure(err);if(moderation)return error(c,moderation,429);const msg=writeFailure(err);if(msg)return error(c,msg,409);throw err;}
  return redir(c,'/board/'+b.slug+'/post/'+p.id);
 });
-app.post('/board/:slug/post/:id/comment/:cid/delete',async c=>{const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.comment_level))return error(c,'삭제 권한이 없습니다.',403);const p=await findPost(c,b,idOf(c.req.param('id')));if(!p)return error(c,'게시글이 없습니다.',404);const x=await one<Comment>(c,'SELECT c.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id) AS legacy_original FROM comments c WHERE c.id=? AND c.post_id=? AND c.deleted=0',idOf(c.req.param('cid')),p.id);if(!x||!canManage(c,x))return error(c,'삭제 권한이 없습니다.',403);await run(c,'UPDATE comments SET deleted=1 WHERE id=? AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id WHERE p.id=comments.post_id AND '+groupGate('b.group_id','?','?=1')+')',x.id,isAdmin(c)?1:0,viewer(c)!.id);return redir(c,'/board/'+b.slug+'/post/'+p.id);});
+app.post('/board/:slug/post/:id/comment/:cid/delete',async c=>{const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.comment_level))return error(c,'삭제 권한이 없습니다.',403);const p=await findPost(c,b,idOf(c.req.param('id')));if(!p)return error(c,'게시글이 없습니다.',404);const x=await one<Comment>(c,'SELECT c.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases live WHERE live.source=lr.source)) AS legacy_original FROM comments c WHERE c.id=? AND c.post_id=? AND c.deleted=0',idOf(c.req.param('cid')),p.id);if(!x||!canManage(c,x))return error(c,'삭제 권한이 없습니다.',403);await run(c,'UPDATE comments SET deleted=1 WHERE id=? AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id WHERE p.id=comments.post_id AND '+groupGate('b.group_id','?','?=1')+')',x.id,isAdmin(c)?1:0,viewer(c)!.id);return redir(c,'/board/'+b.slug+'/post/'+p.id);});
 
 async function commentTarget(c:C){
  const b=await findBoard(c,c.req.param('slug')||'');
  if(!b||!viewer(c)||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.comment_level))return null;
  const p=await findPost(c,b,idOf(c.req.param('id')));if(!p)return null;
- const x=await one<Comment>(c,'SELECT c.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id) AS legacy_original FROM comments c WHERE c.id=? AND c.post_id=? AND c.deleted=0',idOf(c.req.param('cid')),p.id);
+ const x=await one<Comment>(c,'SELECT c.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases live WHERE live.source=lr.source)) AS legacy_original FROM comments c WHERE c.id=? AND c.post_id=? AND c.deleted=0',idOf(c.req.param('cid')),p.id);
  return x&&canManage(c,x)?{b,p,x}:null;
 }
 app.get('/board/:slug/post/:id/comment/:cid/edit',async c=>{

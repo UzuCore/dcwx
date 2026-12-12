@@ -98,6 +98,7 @@ export function sealCompleteArchive(db,review,full,postIds,commentIds,files,imag
 }
 export function verifyCompleteArchive(db){
  if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_complete_receipts'").get())return;
+ const hasClaims=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_content_claims'").get();
  const batches=db.prepare('SELECT * FROM legacy_import_batches WHERE complete_archive=1').all();
  check(batches.length===db.prepare('SELECT count(*) n FROM legacy_complete_receipts').get().n,'complete_receipt_count');
  for(const b of batches){
@@ -110,19 +111,22 @@ export function verifyCompleteArchive(db){
   const secret=new Set(rows.filter(r=>r.original_secret).map(r=>r.post_id));
   const byId=new Map(rows.map(r=>[r.external_id,r]));
   const authors=new Map(db.prepare('SELECT source_id,user_id FROM legacy_archived_members WHERE source=?').all(b.source).map(r=>[r.source_id,r.user_id]));
+  const released=hasClaims&&!!db.prepare('SELECT 1 FROM legacy_live_releases WHERE source=?').get(b.source);
+  if(released)for(const r of db.prepare('SELECT source_id,user_id FROM legacy_content_claims WHERE source=?').all(b.source))authors.set(r.source_id,r.user_id);
   const mapping=db.prepare('SELECT target_id FROM legacy_import_items WHERE source=? AND kind=? AND external_id=?');
   const p=db.prepare('SELECT id,author_id,board_id,secret,deleted,body,created_at,updated_at,title FROM posts WHERE id=?');
   const c=db.prepare('SELECT id,author_id,post_id,parent_id,deleted,body,created_at FROM comments WHERE id=?');
   for(const r of rows){
    check(hash(r.source_body)===r.source_body_sha256&&mapping.get(b.source,r.kind,r.external_id)?.target_id===r.target_id,'complete_record_identity');
    const x=r.kind==='post'?p.get(r.target_id):c.get(r.target_id),meta=JSON.parse(r.metadata_json);
-   check(x&&x.deleted===0&&x.author_id===authors.get(r.source_author)&&x.created_at===meta.created_at&&Number(!!meta.secret)===r.original_secret,'complete_record_target');
+   check(x&&(released||x.deleted===0)&&x.author_id===authors.get(r.source_author)&&x.created_at===meta.created_at&&Number(!!meta.secret)===r.original_secret,'complete_record_target');
    if(r.kind==='post'){
-    check(r.post_id===x.id&&x.secret===Number(secret.has(x.id))&&x.updated_at===meta.updated_at,'complete_post_target');
-    if(r.render_mode==='safe-text')check(x.body===completeText(r.source_body,meta.source_format)&&x.title===bounded(meta.title,150,'[Original title preserved]'),'complete_post_body');
+    check(r.post_id===x.id&&x.secret===Number(secret.has(x.id))&&(released||x.updated_at===meta.updated_at),'complete_post_target');
+    const edited=released&&db.prepare('SELECT body_changed FROM legacy_service_post_edits WHERE post_id=?').get(x.id);
+    if(r.render_mode==='safe-text')check((edited?.body_changed===1||x.body===completeText(r.source_body,meta.source_format))&&(edited||x.title===bounded(meta.title,150,'[Original title preserved]')),'complete_post_body');
    }else{
     check(x.post_id===r.post_id&&x.parent_id===(r.parent_external_id===null?null:byId.get(r.parent_external_id)?.target_id),'complete_comment_parent');
-    check(x.body===(r.render_mode==='reviewed'?r.source_body:completeText(r.source_body,'text',4000)),'complete_comment_body');
+    check((released&&db.prepare('SELECT 1 FROM legacy_service_comment_edits WHERE comment_id=?').get(x.id))||x.body===(r.render_mode==='reviewed'?r.source_body:completeText(r.source_body,'text',4000)),'complete_comment_body');
    }
   }
   const keys=new Map(objects.map(r=>[r.object_key,r]));
