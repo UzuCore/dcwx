@@ -18,7 +18,7 @@ const unicode=/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\u
 const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
 const markerPrefix='[Legacy image pending ';
 const loadedPackages=new WeakMap();
-const allowedTags=new Set('p br div strong b em i u s del sub sup blockquote pre code h2 h3 h4 ul ol li table thead tbody tfoot tr th td a hr span img'.split(' '));
+const allowedTags=new Set('p br div strong b em i u s del sub sup blockquote pre code h1 h2 h3 h4 ul ol li table thead tbody tfoot tr th td a hr span img'.split(' '));
 function privatePath(p,dir=false){
  check(isAbsolute(p)&&!/^[/\\]{2}/.test(p),'editor_package_path');
  const path=resolve(p),s=lstatSync(path);

@@ -125,21 +125,22 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
    if(!hold&&html){rich=legacyRich(post.wr_content,{autoBreak:html==='html2'});if(!rich&&reviewed?.inlineRich)rich=reviewed.inlineRich(external(post.wr_id),post.wr_content,{autoBreak:html==='html2',presentation:reviewed.presentation});if(!rich&&reviewed?.presentation)rich=legacyRichPresentation(post.wr_content,{autoBreak:html==='html2'});if(!rich)hold='unsupported_html';}
    if(!hold&&(families.get(post.wr_num).length!==1||post.wr_reply!==''))hold='post_reply_tree';
    if(!hold&&integer(post.wr_comment)!==children.length)hold='post_comment_count_mismatch';
-   const roots=new Map(),positions=new Set();
+   const roots=new Map(),positions=new Map();
    if(!hold){
     for(const r of children){
      const cr=rowReason(r,false,attached,notices,c.timezone_offset_minutes,now);
      if(cr){hold=cr;break}
-     if(r.wr_num!==post.wr_num||integer(r.wr_comment)===null||Number(r.wr_comment)<1||typeof r.wr_comment_reply!=='string'||!/^[A-Z]{0,1}$/.test(r.wr_comment_reply)){hold='unsupported_comment_tree';break}
+     if(r.wr_num!==post.wr_num||integer(r.wr_comment)===null||Number(r.wr_comment)<1||typeof r.wr_comment_reply!=='string'||!(reviewed?.deepComments?/^[A-Z]{0,10}$/:/^[A-Z]{0,1}$/).test(r.wr_comment_reply)){hold='unsupported_comment_tree';break}
      const k=r.wr_comment+':'+r.wr_comment_reply;
-     if(positions.has(k)){hold='duplicate_comment_position';break}positions.add(k);
+     if(positions.has(k)){hold='duplicate_comment_position';break}positions.set(k,r);
      if(!r.wr_comment_reply)roots.set(r.wr_comment,r);
     }
    }
    const created=sourceTime(post.wr_datetime,c.timezone_offset_minutes,now);
    if(!hold)for(const r of children){
     const ts=sourceTime(r.wr_datetime,c.timezone_offset_minutes,now),root=roots.get(r.wr_comment);
-    if(ts<created||!root||sourceTime(root.wr_datetime,c.timezone_offset_minutes,now)>ts){hold='invalid_comment_relation';break}
+    const parent=r.wr_comment_reply?positions.get(r.wr_comment+':'+r.wr_comment_reply.slice(0,-1)):root;
+    if(ts<created||!root||!parent||sourceTime(parent.wr_datetime,c.timezone_offset_minutes,now)>ts){hold='invalid_comment_relation';break}
    }
    if(hold){reason(hold,post.wr_id,children.length);report.held.posts++;report.held.comments+=children.length;continue}
    const pinned=c.notice_mode==='preserve'&&notices.has(post.wr_id);
@@ -151,7 +152,7 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
    if(pinned)pinnedPosts++;
    authors.add(post.mb_id);summary.included_posts++;
    for(const r of children){
-    legacy.comments.push({id:external(r.wr_id),post_id:external(post.wr_id),author:r.mb_id,body:r.wr_content,created_at:sourceTime(r.wr_datetime,c.timezone_offset_minutes,now),parent_id:r.wr_comment_reply?external(roots.get(r.wr_comment).wr_id):null,visibility:'public',format:'text'});
+    legacy.comments.push({id:external(r.wr_id),post_id:external(post.wr_id),author:r.mb_id,body:r.wr_content,created_at:sourceTime(r.wr_datetime,c.timezone_offset_minutes,now),parent_id:r.wr_comment_reply?external(positions.get(r.wr_comment+':'+r.wr_comment_reply.slice(0,-1)).wr_id):null,visibility:'public',format:'text'});
     authors.add(r.mb_id);summary.included_comments++;
    }
   }
@@ -170,7 +171,7 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
  report.exportable=legacy.posts.length>0&&legacy.posts.length<=5000&&legacy.comments.length<=15000&&ordered.length<=5000&&Buffer.byteLength(JSON.stringify(legacy))<MAX_JSON;
  if(report.exportable){
   // Synthetic IDs validate only the format. Never output an invented author mapping.
-  normalizeImport(legacy,{...mapping,authors:ordered.map((source_id,i)=>({source_id,user_id:i+1}))},now);
+  normalizeImport(legacy,{...mapping,authors:ordered.map((source_id,i)=>({source_id,user_id:i+1}))},now,{deepComments:reviewed?.deepComments===true});
  }
  return {legacy,mapping,report};
 }

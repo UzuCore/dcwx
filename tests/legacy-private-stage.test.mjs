@@ -13,6 +13,7 @@ import {reconcileIdentities,buildMaterialization,runMaterialize,runReconcile,upg
 import {loadPackage,scopeIntakePlan,runIntake} from '../scripts/legacy-attachment-intake.mjs';
 import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehearsal} from '../scripts/legacy-review-images.mjs';
 import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
+import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
 const schema=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort().map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
@@ -344,6 +345,20 @@ test('verified editor image package binds each original image occurrence to held
  const combined=new DatabaseSync(join(ordinaryOutput,'review.sqlite'),{readOnly:true});
  try{verifyDatabase(combined);assert.equal(combined.prepare('SELECT COUNT(*) AS n FROM attachments').get().n,2);assert.equal(combined.prepare('SELECT used_bytes FROM storage_quota').get().used_bytes,stage.quota_after+normal.length)}finally{combined.close()}
  assert.equal((await runIntake({...ordinaryArgs,output:ordinaryOutput,confirm:'stage-reviewed-files',cancel:true})).removed,1);
+ const snapshot=join(dir,'original-target.sql'),bundle=join(dir,'complete-bundle');
+ writeFileSync(snapshot,schema+'\n'+seed,{mode:0o600});
+ const bundleArgs={review:sourceFile,reviewSha:args.reviewSha,source,batchSha:plan.digest,offset:540,actor:1,snapshot,snapshotSha:hash(readFileSync(snapshot)),filePackage:ordinaryPackage,fileManifestSha:raw.attachmentSha,imagePackage:pkg,imageManifestSha:raw.imageSha};
+ const bundlePreview=await runMigrationBundle(bundleArgs);
+ assert.equal(bundlePreview.ready_posts,1);assert.equal(bundlePreview.required_images,2);assert.equal(bundlePreview.required_files,1);
+ assert.equal(bundlePreview.permanent_intermediates,0);assert.ok(!existsSync(bundle));
+ await assert.rejects(runMigrationBundle({...bundleArgs,output:bundle,confirm:'stage-private-complete',presentationSha:bundlePreview.presentation_approval_sha256}),/migration_incomplete/);
+ assert.ok(!existsSync(bundle));
+ const built=await runMigrationBundle({...bundleArgs,output:bundle,confirm:'stage-private-subset',presentationSha:bundlePreview.presentation_approval_sha256});
+ assert.equal(built.posts,1);assert.equal(built.images,2);assert.equal(built.files,1);assert.equal(built.source_complete,false);
+ assert.ok(existsSync(join(bundle,'image-r2'))&&existsSync(join(bundle,'attachment-objects'))&&existsSync(join(bundle,'complete.json')));
+ assert.equal(hash(readFileSync(join(bundle,'review.sqlite'))),built.database_sha256);
+ const bundledDb=new DatabaseSync(join(bundle,'review.sqlite'),{readOnly:true});
+ try{verifyDatabase(bundledDb);assert.equal(bundledDb.prepare('SELECT COUNT(*) AS n FROM legacy_service_image_bindings').get().n,2);assert.equal(bundledDb.prepare("SELECT COUNT(*) AS n FROM legacy_attachment_intake WHERE state='verified'").get().n,1)}finally{bundledDb.close()}
  await assert.rejects(runImageIntake({...args,output,confirm:'stage-local-images'}),/new_private_output_required/);
  const limited=join(dir,'limited.sqlite');await backup(target,limited);if(process.platform!=='win32')chmodSync(limited,0o600);
  const small=new DatabaseSync(limited);small.prepare('UPDATE storage_quota SET max_bytes=1 WHERE id=1').run();small.close();
@@ -351,6 +366,36 @@ test('verified editor image package binds each original image occurrence to held
  assert.ok(!existsSync(join(dir,'quota-refused')));
  assert.throws(()=>loadReviewedImages(review,source,pkg,'f'.repeat(64)),/editor_manifest_identity/);
  writeFileSync(blob,Buffer.alloc(data.length,0));assert.throws(()=>loadReviewedImages(review,source,pkg,raw.imageSha),/editor_object_hash/);
+});
+
+test('reviewed deep replies keep exact parent IDs without enabling ordinary deep comments',t=>{
+ const raw=fixture(true),base=raw.content.writes.find(w=>w.row.wr_id===6).row;
+ for(const [wr_id,wr_comment_reply] of [[7,'A'],[8,'AA'],[9,'AAA']])raw.content.writes.push({source_board:'free',row:{...base,wr_id,wr_comment_reply,wr_content:'Deep reply '+wr_id}});
+ raw.content.writes.find(w=>w.row.wr_id===5).row.wr_comment=4;
+ raw.content.boards[0].row.bo_count_comment=7;
+ const roster=JSON.parse(raw.roster);roster.authorship.find(a=>a.source_id==='writer').comments+=3;raw.roster=bytes(roster);raw.rosterSha=hash(raw.roster);
+ raw.reviewSha=hash(bytes(reviewContent(raw.content)));
+ const im=JSON.parse(raw.imageManifest);im.review_sha256=raw.reviewSha;raw.imageManifest=bytes(im);raw.imageSha=hash(raw.imageManifest);
+ const ic=JSON.parse(raw.imageComplete);ic.manifest_sha256=raw.imageSha;raw.imageComplete=bytes(ic);
+ const review=dbFixture(),target=dbFixture();t.after(()=>{review.close();target.close()});
+ const staged=normalizePrivateStage(raw);applyPrivateStage(review,staged,1);
+ reconcileIdentities(review,{format:'cloudboard-reviewed-identities-v1',source,review_digest:staged.digest,operations:[{action:'link',source_id:'writer',user_id:2,kind:'member',evidence_sha256:'a'.repeat(64)},{action:'link',source_id:'old_admin',user_id:1,kind:'admin',evidence_sha256:'b'.repeat(64)}]},1);
+ assert.equal(buildMaterialization(review,source,staged.digest,540).summary.ready_posts,0);
+ const result=buildMaterialization(review,source,staged.digest,540,undefined,{deepComments:true});
+ assert.equal(result.summary.ready_posts,1);assert.equal(result.summary.ready_comments,4);
+ assert.throws(()=>applyImport(target,result.plan,1,review),/unsupported_comment_tree/);
+ assert.throws(()=>applyImport(target,result.plan,1,null,{deepComments:true}),/reviewed_attachment_context/);
+ const bad={...result.plan,comments:result.plan.comments.map(c=>c.id==='free-9'?{...c,parent_id:'free-7'}:c)};
+ assert.throws(()=>applyImport(target,bad,1,review,{deepComments:true}),/reviewed_comment_identity/);
+ assert.equal(applyImport(target,result.plan,1,review,{deepComments:true}).comments,4);
+ const rows=target.prepare("SELECT i.external_id,c.id,c.parent_id FROM legacy_import_items i JOIN comments c ON c.id=i.target_id WHERE i.source=? AND i.kind='comment' ORDER BY i.external_id").all(source);
+ assert.deepEqual(rows.map(r=>r.parent_id),[null,rows[0].id,rows[1].id,rows[2].id]);
+ assert.equal(target.prepare('SELECT reviewed_deep_comments FROM legacy_import_batches WHERE source=?').get(source).reviewed_deep_comments,1);
+ assert.equal(applyImport(target,result.plan,1,review,{deepComments:true}).status,'already_imported');
+ const root=target.prepare("INSERT INTO comments(post_id,author_id,body) VALUES(1,2,'Ordinary root') RETURNING id").get().id;
+ const reply=target.prepare("INSERT INTO comments(post_id,author_id,body,parent_id) VALUES(1,2,'Ordinary reply',?) RETURNING id").get(root).id;
+ assert.throws(()=>target.prepare("INSERT INTO comments(post_id,author_id,body,parent_id) VALUES(1,2,'Forbidden depth',?)").run(reply),/comment_parent/);
+ verifyDatabase(target);
 });
 test('offline snapshot preview and new SQLite output are verified and never overwrite',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'private-stage-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));

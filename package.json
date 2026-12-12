@@ -1,6 +1,6 @@
 {
   "name": "cloudboard",
-  "version": "0.35.0-dev.22",
+  "version": "0.35.0-dev.23",
   "private": true,
   "type": "module",
   "scripts": {
@@ -39,6 +39,7 @@
     "stage:legacy-private": "node scripts/legacy-private-stage.mjs",
     "reconcile:legacy": "node scripts/legacy-review-activate.mjs",
     "intake:legacy-images": "node scripts/legacy-image-intake.mjs",
+    "migrate:legacy": "node scripts/legacy-migration-bundle.mjs",
     "backup:verify": "node scripts/backup.mjs verify"
   },
   "dependencies": {

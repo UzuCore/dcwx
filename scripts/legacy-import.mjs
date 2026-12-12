@@ -27,7 +27,21 @@ function readJSON(path,limit){
  const s=statSync(path);check(s.isFile()&&s.size>0&&s.size<=limit,'input_size');
  try{return JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));}catch{fail('invalid_json');}
 }
-export function normalizeImport(raw,mapping,now=Math.floor(Date.now()/1000)){
+export function commentDepths(comments,allowDeep=false){
+ const byId=unique(comments,'id','duplicate_comment'),depths=new Map();
+ for(const c of comments){
+  let node=c,depth=0;
+  const seen=new Set([c.id]);
+  while(node.parent_id!==null){
+   const parent=byId.get(node.parent_id);
+   check(parent&&!seen.has(parent.id)&&parent.post_id===c.post_id&&parent.created_at<=node.created_at&&++depth<=(allowDeep?10:1),'unsupported_comment_tree');
+   seen.add(parent.id);node=parent;
+  }
+  depths.set(c.id,depth);
+ }
+ return depths;
+}
+export function normalizeImport(raw,mapping,now=Math.floor(Date.now()/1000),options={}){
  check(own(raw,['format','source','boards','posts','comments'])&&['cloudboard-public-text-v1','cloudboard-public-rich-v1','cloudboard-public-notices-v1'].includes(raw.format)&&typeof raw.source==='string'&&/^[a-z][a-z0-9-]{1,29}$/.test(raw.source),'format_or_source');
  check(arr(raw.boards,1,limits.boards)&&arr(raw.posts,1,limits.posts)&&arr(raw.comments,0,limits.comments),'record_limit');
  check(own(mapping,['format','source','authors'])&&mapping.format==='cloudboard-author-map-v1'&&mapping.source===raw.source&&arr(mapping.authors,1,limits.authors),'mapping_format');
@@ -40,11 +54,7 @@ export function normalizeImport(raw,mapping,now=Math.floor(Date.now()/1000)){
  }
  const posts=unique(raw.posts,'id','duplicate_post');
  for(const c of raw.comments)check(own(c,['id','post_id','author','body','created_at','parent_id','visibility','format'])&&key(c.id)&&posts.has(c.post_id)&&key(c.author)&&str(c.body,4000)&&timestamp(c.created_at,now)&&c.created_at>=posts.get(c.post_id).created_at&&(c.parent_id===null||key(c.parent_id))&&c.visibility==='public'&&c.format==='text','comment_format_or_unsupported');
- const comments=unique(raw.comments,'id','duplicate_comment');
- for(const c of raw.comments)if(c.parent_id!==null){
-  const p=comments.get(c.parent_id);
-  check(p&&p.id!==c.id&&p.parent_id===null&&p.post_id===c.post_id&&p.created_at<=c.created_at,'unsupported_comment_tree');
- }
+ commentDepths(raw.comments,options.deepComments===true);
  for(const a of mapping.authors)check(own(a,['source_id','user_id'])&&key(a.source_id)&&id(a.user_id),'author_mapping');
  const authors=unique(mapping.authors,'source_id','duplicate_author_mapping');
  unique(mapping.authors,'user_id','author_target_collision');
@@ -100,7 +110,7 @@ export function reviewedAuthorRoles(db,reviewDb,plan,actor){
 }
 // Independent proof of source identity and body conversion, before writing any
 // service rows. Formatting changes require approval of the exact ready set.
-export function reviewedContentProof(db,plan,allowPresentation=false,imagePackage=null){
+export function reviewedContentProof(db,plan,allowPresentation=false,imagePackage=null,deepComments=false){
  const batch=db.prepare('SELECT digest FROM legacy_review_batches WHERE source=?').get(plan.source);
  check(batch,'review_batch_required');
  const find=db.prepare('SELECT p.*,b.source_id AS source_board,b.policy_json FROM legacy_review_posts p JOIN legacy_review_boards b ON b.source=p.source AND b.board_id=p.board_id WHERE p.source=? AND p.external_id=?');
@@ -127,7 +137,7 @@ export function reviewedContentProof(db,plan,allowPresentation=false,imagePackag
   check(expected.length===actual.size,'reviewed_comment_count');
   for(const c of expected){
    const a=actual.get(c.external_id),m=JSON.parse(c.review_json);
-   check(a&&c.secret===0&&c.depth<=1&&a.author===c.source_author&&a.body===c.source_body&&a.created_at===m.created_at&&a.parent_id===c.parent_external_id&&a.format==='text','reviewed_comment_identity');
+   check(a&&c.secret===0&&c.depth<=(deepComments?10:1)&&a.author===c.source_author&&a.body===c.source_body&&a.created_at===m.created_at&&a.parent_id===c.parent_external_id&&a.format==='text','reviewed_comment_identity');
   }
  }
  changed.sort((a,b)=>a.post_id.localeCompare(b.post_id,'en'));
@@ -138,10 +148,12 @@ export function reviewedContentProof(db,plan,allowPresentation=false,imagePackag
 }
 export function applyImport(db,plan,actor,reviewDb=null,options={}){
  check(id(actor)&&!!db.prepare("SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin' AND withdrawn_at IS NULL").get(actor),'active_admin_required');
- check((!options.reviewedAttachments&&!options.reviewedPresentation&&!options.imagePackage)||reviewDb,'reviewed_attachment_context');
+ check((!options.reviewedAttachments&&!options.reviewedPresentation&&!options.imagePackage&&!options.deepComments)||reviewDb,'reviewed_attachment_context');
+ const depths=commentDepths(plan.comments,!!reviewDb&&options.deepComments===true);
+ const deep=[...depths.values()].some(n=>n>1);
  const reviewed=reviewDb?reviewedAuthorRoles(db,reviewDb,plan,actor):null,roles=reviewed?.roles;
  const dependencies=reviewed?requiredReviewFiles(reviewDb,plan.source,plan.posts,options.reviewedAttachments===true):null;
- const presentation=reviewed?reviewedContentProof(reviewDb,plan,options.reviewedPresentation===true,options.imagePackage??null):null;
+ const presentation=reviewed?reviewedContentProof(reviewDb,plan,options.reviewedPresentation===true,options.imagePackage??null,options.deepComments===true):null;
  if(reviewed){
   check((options.presentationApproval??null)===presentation.receipt.presentation_approval_sha256,'presentation_approval_required');
   Object.assign(reviewed.receipt,dependencies.receipt,presentation.receipt);
@@ -170,7 +182,7 @@ export function applyImport(db,plan,actor,reviewDb=null,options={}){
  db.exec('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE');
  try{
   const gid=Number(db.prepare('INSERT INTO board_groups(name,members_only,sort_order) VALUES(?,0,9999) RETURNING id').get(groupName).id);
-  db.prepare('INSERT INTO legacy_import_batches(source,digest,group_id,actor_id,board_count,post_count,comment_count) VALUES(?,?,?,?,?,?,?)').run(plan.source,plan.digest,gid,actor,plan.boards.length,plan.posts.length,plan.comments.length);
+  db.prepare('INSERT INTO legacy_import_batches(source,digest,group_id,actor_id,board_count,post_count,comment_count,reviewed_deep_comments) VALUES(?,?,?,?,?,?,?,?)').run(plan.source,plan.digest,gid,actor,plan.boards.length,plan.posts.length,plan.comments.length,Number(deep));
   const item=db.prepare('INSERT INTO legacy_import_items(source,kind,external_id,target_id) VALUES(?,?,?,?)');
   const putBoard=db.prepare("INSERT INTO boards(group_id,slug,name,description,enabled,list_level,read_level,write_level,comment_level,download_level,write_points,comment_points,upload_count,secret_mode,sort_order,reply_enabled) VALUES(?,?,?,'이관 검토용 게시판',1,0,0,1,1,10,0,0,0,0,9999,0) RETURNING id");
   for(const b of plan.boards){const bid=Number(putBoard.get(gid,b.slug,b.name).id);boards.set(b.id,bid);item.run(plan.source,'board',b.id,bid);}
@@ -186,8 +198,7 @@ export function applyImport(db,plan,actor,reviewDb=null,options={}){
   db.prepare("UPDATE settings SET value='0' WHERE key='notifications_enabled'").run();
   const putComment=db.prepare("INSERT INTO comments(post_id,author_id,body,created_at,parent_id) VALUES(?,?,?,?,?) RETURNING id");
   const addComment=c=>{const target=Number(putComment.get(posts.get(c.post_id),authorIds.get(c.author),c.body,c.created_at,c.parent_id===null?null:comments.get(c.parent_id)).id);comments.set(c.id,target);item.run(plan.source,'comment',c.id,target);};
-  for(const c of plan.comments)if(c.parent_id===null)addComment(c);
-  for(const c of plan.comments)if(c.parent_id!==null)addComment(c);
+  for(const c of [...plan.comments].sort((a,b)=>depths.get(a.id)-depths.get(b.id)||order(a,b)))addComment(c);
   db.prepare("UPDATE settings SET value=? WHERE key='notifications_enabled'").run(notify);
   db.prepare('UPDATE boards SET enabled=0,list_level=10,read_level=10,write_level=10,comment_level=10,download_level=10,comments_enabled=0,good_enabled=0,bad_enabled=0,scrap_enabled=0,search_enabled=0 WHERE group_id=?').run(gid);
   db.prepare('UPDATE board_groups SET members_only=1 WHERE id=?').run(gid);

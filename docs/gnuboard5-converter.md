@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (11차)
+# 그누보드5 전용 오프라인 컨버터 (12차)
 
 ## 범위
 
@@ -319,6 +319,20 @@ pnpm intake:legacy-images --snapshot=D:/private/service-review.sqlite --snapshot
 기존 첨부 용량 예약/글당10개/20MB DB 제약을 유지합니다. 별도 관리자 전용 이미지 요구에 일치하는 pending 첨부만 비공개 보드의 upload_count=0 상태에서 허용합니다. 이미지는 기존5MB/4096px 상한 및 동일 글의 요구 목록을 검사합니다. R2 put/get SHA-256·MIME·크기를 확인하고 실제 ID 연결 후 활성화합니다. 정규화된 HTML을 기존 renderer에서 재검사하고 대기 표식만 실제 same-post media 경로로 대체합니다. 글 작성자·날짜·권한·원본은 보존합니다. 일반 파일은 기존 별도 intake/예약 방식이며 동일 글에도 공존할 수 있습니다. 이전 일반 파일 미러가 있으면 따로 보존하세요. 이미지 출력의 r2/에는 이번 이미지 객체만 저장됩니다. 일반 파일 미러와 이미지 R2를 통합한 운영 배포본은 아닙니다.
 
 새 출력 DB의 전체 이미지 요구는 모두 연결되거나 전혀 연결되지 않아야 합니다. 백업 검증기는 요구·첨부 ID·원문 템플릿·렌더링 결과·용량을 대조합니다. 로컬 R2는 writer 종료 후 새 Miniflare 인스턴스로 모든 파일을 읽어 해시를 다시 검증합니다. 완료 영수증은 검증 후에만 기록합니다. 정상 예외는 DB 롤백 및 새 출력 디렉터리 삭제로 처리합니다. 강제 종료 시 완료 영수증 없는 출력은 미완성으로 간주하고 검토 후 폐기하고 새 경로에서 재시도합니다. 기존 출력 덮어쓰기/미완성 출력 재개는 제공하지 않습니다. 기존 회원/게시판의 공개 승격 및 원격 업로드는 별도 작업입니다.
+
+### 통합 이전 실행 (0037)
+
+0037의 `--deep-comments=preserve` 옵션은 검토 DB 원본의 실제 부모 댓글 관계를 최대 10단계까지 보존합니다. 원본 답글 경로, 동일 게시글, 부모 존재, 시간 순서 및 순환 여부를 검증하고 부모부터 생성합니다. 명시적으로 승인한 로컬 이관 트랜잭션의 원본 대응 댓글만 예외이며, 일반 댓글의 한 단계 답글 제한은 변경하지 않습니다. 서식 정규화 옵션은 h1→h2, 기본 목록 시작 번호, 제한된 목록 글꼴·색상·배경색·밑줄 표현도 지원합니다. 외형 변화는 승인 해시에 포함되고 원문은 보존합니다.
+
+반복 중간 파일 생성 대신 `pnpm migrate:legacy` 한 번으로 업그레이드, 명시 승인 회원 대응, 다단계 댓글/HTML/첨부/인라인 이미지 변환을 통합 검토합니다.
+
+```powershell
+pnpm migrate:legacy --review=D:/private/source-review.sqlite --review-sha=APPROVED_SOURCE_FILE_SHA256 --source=g5-old-site --batch-sha=APPROVED_SOURCE_BATCH_SHA256 --offset=540 --actor=1 --file-package=D:/private/attachments-package --file-manifest-sha=APPROVED_FILE_MANIFEST_SHA256 --image-package=D:/private/editor-images-package --image-manifest-sha=APPROVED_IMAGE_MANIFEST_SHA256
+```
+
+필요할 때 검증된 대응 목록 `--mapping=D:/private/approved-identities.json --mapping-sha=APPROVED_MAPPING_SHA256`을 추가합니다. 기본 미리보기는 원본 호환 수량, 연결된 작성자 및 실제 준비 수량을 구분하고, 영구 중간 검토본을 만들지 않습니다. 미리보기는 대상 운영 계정 확인이나 일반 첨부 본체 전송을 의미하지 않습니다. 출력은 동일 승인 자료에 `--snapshot=D:/private/original-target.sql --snapshot-sha=APPROVED_TARGET_SHA256 --output=D:/private/final-review --confirm=stage-private-complete` 및 필요 시 `--presentation-sha=APPROVED_SHA256`을 추가합니다. 대상 SQL은 신뢰할 수 있는 최신 스키마의 로컬 백업이어야 합니다. 원본과 대상 계정 대응 검증은 기존 도구와 동일합니다. 전체 자료를 변환할 수 없으면 complete 모드는 실패하고, 명시 stage-private-subset은 로컬 일부 검증 전용입니다.
+
+새 출력에는 최종 review.sqlite, 검증된 이미지가 있으면 image-r2/, 일반 첨부가 있으면 attachment-objects/, 완료 complete.json만 남깁니다. 각각의 로컬 저장 형식은 기존 도구와 동일하며 두 저장소를 운영 R2에 병합한 배포본은 아닙니다. 실제 파일 요구·연결·예약 및 DB 무결성 검사 후에만 완료 영수증이 생성됩니다. 임시 작업은 비공개 상위 폴더에서 수행하고 정상 종료 및 일반 예외 시 삭제합니다. 기존 출력 덮어쓰기 및 운영 공개는 제공하지 않습니다. 강제 종료의 미완성 폴더는 완료 영수증이 없으면 검토 후 폐기합니다. 기존 사용자/관리자 및 비밀·제한 글을 임의로 공개하거나 회원을 생성하지 않습니다.
 
 ### 검증 및 남은 범위
 

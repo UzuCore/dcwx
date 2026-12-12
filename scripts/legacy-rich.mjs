@@ -59,7 +59,7 @@ export function legacyRich(raw,{autoBreak=false}={}){
 export function legacyRichPresentation(raw,{autoBreak=false}={}){
  const strict=legacyRich(raw,{autoBreak});if(strict)return {...strict,changes:[]};
  if(typeof raw!=='string'||raw.length>MAX_RICH_LENGTH||controls.test(raw)||badUnicode.test(raw)||/<!|<\?/.test(raw)||autoBreak&&/[\r\n]/.test(raw))return null;
- for(const m of raw.matchAll(/<\/?([A-Za-z][A-Za-z0-9:_-]*)\b/g))if(!tags.has(m[1].toLowerCase()))return null;
+ for(const m of raw.matchAll(/<\/?([A-Za-z][A-Za-z0-9:_-]*)\b/g))if(!tags.has(m[1].toLowerCase())&&m[1].toLowerCase()!=='h1')return null;
  let failed=false,nodes=0;
  const tree=parseFragment(raw,{onParseError:()=>{failed=true},scriptingEnabled:true}),changes=new Set();
  const classSafe=v=>v.length<=200&&/^[A-Za-z0-9_ -]+$/.test(v)&&!/(?:hidden|hide|spoiler|collapse|invisible|sr-only|visually-hidden|screen-reader|offscreen)/i.test(v);
@@ -74,9 +74,11 @@ export function legacyRichPresentation(raw,{autoBreak=false}={}){
    if(name==='font-family'){
     if(!/^[\p{L}\p{N} _,'"-]{1,160}$/u.test(v))return false;
    }else if(name==='font-size'){
-    if(!/^(?:[1-9]\d?(?:\.\d{1,2})?(?:px|pt)|(?:0\.[1-9]\d?|[1-3](?:\.\d{1,2})?)em|(?:[5-9]\d|1\d\d|200)%)$/i.test(v))return false;
-   }else if(name==='color'){
+    if(!/^(?:[1-9]\d?(?:\.\d{1,4})?(?:px|pt)|(?:0\.[1-9]\d?|[1-3](?:\.\d{1,2})?)em|(?:[5-9]\d|1\d\d|200)%)$/i.test(v))return false;
+   }else if(name==='color'||name==='background-color'){
     if(!/^(?:#[0-9a-f]{3}|#[0-9a-f]{6}|[a-z]{3,20}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$/i.test(v)||/transparent|inherit|initial|unset|revert/i.test(v))return false;
+   }else if(name==='text-decoration'){
+    if(v!=='underline')return false;
    }else return false;
   }
   if(!seen.size)return false;
@@ -86,7 +88,8 @@ export function legacyRichPresentation(raw,{autoBreak=false}={}){
  function walk(n,depth){
   if(failed||++nodes>4000||depth>48){failed=true;return}
   if(n.nodeName==='#text'){if(controls.test(n.value)||badUnicode.test(n.value))failed=true;return}
-  if(!n.tagName||n.namespaceURI!==namespace||!tags.has(n.tagName)){failed=true;return}
+  if(!n.tagName||n.namespaceURI!==namespace||!tags.has(n.tagName)&&n.tagName!=='h1'){failed=true;return}
+  if(n.tagName==='h1'){n.tagName=n.nodeName='h2';changes.add('heading-h1-to-h2')}
   const attrs=[];
   for(const a of n.attrs){
    if(a.namespace||controls.test(a.value)||badUnicode.test(a.value)){failed=true;return}
@@ -97,8 +100,9 @@ export function legacyRichPresentation(raw,{autoBreak=false}={}){
    }else if(n.tagName==='a'&&a.name==='target'&&a.value==='_blank'){changes.add('link-target')}
    else if(a.name==='dir'&&a.value==='ltr'){changes.add('direction-ltr')}
    else if(n.tagName==='th'&&a.name==='scope'&&['row','col'].includes(a.value)){changes.add('table-header-scope')}
-   else if(['p','span','div'].includes(n.tagName)&&a.name==='class'&&classSafe(a.value)){changes.add('presentation-class')}
-   else if(['p','span','a'].includes(n.tagName)&&a.name==='style'&&styleSafe(a.value)){}
+   else if(['p','span','div','h2','h3','h4','ul','ol','li'].includes(n.tagName)&&a.name==='class'&&classSafe(a.value)){changes.add('presentation-class')}
+   else if(n.tagName==='ol'&&a.name==='start'&&a.value==='1'){changes.add('default-list-start')}
+   else if(['p','span','a','li'].includes(n.tagName)&&a.name==='style'&&styleSafe(a.value)){}
    else attrs.push(a);
   }
   n.attrs=attrs;

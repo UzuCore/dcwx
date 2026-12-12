@@ -92,6 +92,27 @@ export function verifyDatabase(db){
   }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_import_batches'").get()){
    if(db.prepare("SELECT 1 FROM legacy_import_batches b WHERE b.board_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='board') OR b.post_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='post') OR b.comment_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='comment') LIMIT 1").get())throw Error('Legacy import provenance mismatch');
+   if(db.prepare("SELECT 1 FROM pragma_table_info('legacy_import_batches') WHERE name='reviewed_deep_comments'").get()){
+    const deepBatches=db.prepare('SELECT source FROM legacy_import_batches WHERE reviewed_deep_comments=1').all();
+    for(const {source} of deepBatches){
+     if(!db.prepare('SELECT 1 FROM legacy_review_service_stages WHERE source=?').get(source))throw Error('Unsealed legacy deep comment batch');
+     const rows=db.prepare("SELECT c.id,c.post_id,c.parent_id,c.created_at FROM legacy_import_items i JOIN comments c ON c.id=i.target_id WHERE i.source=? AND i.kind='comment' LIMIT 15001").all(source);
+     const byId=new Map(rows.map(r=>[r.id,r]));
+     const n=db.prepare('SELECT comment_count FROM legacy_import_batches WHERE source=?').get(source).comment_count;
+     if(rows.length!==n||rows.length>15000)throw Error('Legacy deep comment count mismatch');
+     let hasDeep=false;
+     for(const row of rows){
+      let node=row,depth=0;const visited=new Set([node.id]);
+      while(node.parent_id!==null){
+       const parent=byId.get(node.parent_id);
+       if(!parent||visited.has(parent.id)||parent.post_id!==row.post_id||parent.created_at>node.created_at||++depth>10)throw Error('Legacy deep comment relation mismatch');
+       visited.add(parent.id);node=parent;
+      }
+      if(depth>1)hasDeep=true;
+     }
+     if(!hasDeep)throw Error('Legacy deep comment flag mismatch');
+    }
+   }
   }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_review_batches'").get()){
    const badCounts=db.prepare("SELECT 1 FROM legacy_review_batches x WHERE x.board_count<>(SELECT COUNT(*) FROM legacy_review_boards WHERE source=x.source) OR x.member_count<>(SELECT COUNT(*) FROM legacy_review_members WHERE source=x.source) OR x.post_count<>(SELECT COUNT(*) FROM legacy_review_posts WHERE source=x.source) OR x.comment_count<>(SELECT COUNT(*) FROM legacy_review_comments WHERE source=x.source) OR x.attachment_count<>(SELECT COUNT(*) FROM legacy_review_files WHERE source=x.source) OR x.image_count<>(SELECT COUNT(*) FROM legacy_review_images WHERE source=x.source) LIMIT 1").get();

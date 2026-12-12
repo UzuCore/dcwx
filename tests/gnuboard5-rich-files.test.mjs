@@ -24,6 +24,10 @@ test('reviewed presentation normalization is explicit, bounded and rejects unsaf
  const raw='<p dir="ltr" class="editor-text"><span style="font-family:Arial;font-size:12px;color:#123456">Text</span> <a href="https://example.invalid/" rel="noopener" target="_blank">Link</a></p>';
  assert.equal(legacyRich(raw),null);
  const r=legacyRichPresentation(raw);
+ const broader=legacyRichPresentation('<h1>Heading</h1><ol start="1"><li style="font-size:14.6667px;color:#ffffff"><span style="background-color:#000000;text-decoration:underline">List</span></li></ol>');
+ assert.ok(broader&&broader.html==='<h2>Heading</h2><ol><li><span>List</span></li></ol>');
+ assert.ok(broader.changes.includes('heading-h1-to-h2')&&broader.changes.includes('style:background-color'));
+ assert.equal(legacyRichPresentation('<ol start="5"><li>Item</li></ol>'),null);
  assert.ok(r&&r.changes.includes('style:font-family')&&r.changes.includes('link-target'));
  assert.deepEqual(legacyRich(r.html),{html:r.html,text:r.text});
  for(const html of [
