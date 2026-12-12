@@ -109,8 +109,10 @@ function readPlan(db,r){
  check(files.length===r.files&&files.length<=100&&files.every(f=>f.state==='verified'&&/^legacy\/[a-f0-9]{64}$/.test(f.object_key)&&hex(f.sha256))&&files.reduce((n,f)=>n+f.bytes,0)===r.file_bytes&&r.file_bytes<=3*1024**3,'bundle_file_requirements');
  check(images.length===r.images&&images.length<=2000&&images.every(f=>f.state==='active'&&hex(f.sha256))&&images.reduce((n,f)=>n+f.bytes,0)===r.image_bytes&&r.image_bytes<=512*1024**2,'bundle_image_requirements');
  check(db.prepare('SELECT COUNT(*) AS n FROM attachments').get().n===images.length&&db.prepare('SELECT COUNT(*) AS n FROM legacy_attachment_intake').get().n===files.length,'bundle_unrelated_attachments');
- const all=[...images,...files];check(new Set(all.map(f=>f.object_key)).size===all.length,'bundle_r2_key_conflict');
- return {files,images,all};
+ const extras=db.prepare('SELECT object_key,sha256,bytes FROM legacy_complete_objects WHERE source=? ORDER BY object_key LIMIT 2101').all(r.source).map(f=>({...f,mime:'application/octet-stream'}));
+ check(extras.length===(r.archive_objects??0)&&extras.reduce((n,f)=>n+f.bytes,0)===(r.archive_bytes??0)&&(!extras.length||r.archive_content_complete===true),'bundle_archive_objects');
+ const all=[...images,...files,...extras];check(new Set(all.map(f=>f.object_key)).size===all.length,'bundle_r2_key_conflict');
+ return {files,images,extras,all};
 }
 export async function runBundleR2({bundle,bundleSha,output,confirm}){
  check(hex(bundleSha)&&!!output===!!confirm&&(!confirm||confirm==='stage-local-r2'),'bundle_confirmation');
@@ -118,16 +120,17 @@ export async function runBundleR2({bundle,bundleSha,output,confirm}){
  const receiptBytes=bounded(receiptPath,16384);check(hash(receiptBytes)===bundleSha,'bundle_receipt_hash');
  const r=JSON.parse(receiptBytes);
  check(r.format==='cloudboard-private-migration-bundle-v1'&&r.public===false&&r.remote_uploaded===false&&r.output_written===true&&typeof r.source==='string'&&hex(r.database_sha256)&&hex(r.target_batch_sha256)&&hex(r.source_batch_sha256),'bundle_receipt');
- check([r.posts,r.comments,r.archived_members,r.images,r.files,r.image_bytes,r.file_bytes].every(n=>Number.isSafeInteger(n)&&n>=0)&&r.images+r.files>0,'bundle_receipt_counts');
- const imageRoot=join(root,'image-r2'),mirror=join(root,'attachment-objects');
- exactNames(root,['complete.json','review.sqlite',...(r.images?['image-r2']:[]),...(r.files?['attachment-objects']:[])]);
+ check([r.posts,r.comments,r.archived_members,r.images,r.files,r.image_bytes,r.file_bytes].every(n=>Number.isSafeInteger(n)&&n>=0)&&r.images+r.files+(r.archive_objects??0)>0,'bundle_receipt_counts');
+ const imageRoot=join(root,'image-r2'),mirror=join(root,'attachment-objects'),archive=join(root,'archive-objects');
+ exactNames(root,['complete.json','review.sqlite',...(r.images?['image-r2']:[]),...(r.files?['attachment-objects']:[]),...(r.archive_objects?['archive-objects']:[])]);
  check(hash(bounded(database,MAX_DB))===r.database_sha256,'bundle_database_hash');
  const db=new DatabaseSync(database,{readOnly:true,allowExtension:false});let plan;
  try{plan=readPlan(db,r)}finally{db.close()}
  const names=plan.files.map(f=>f.object_key.slice(7)+'.blob');
  if(r.files){safe(mirror,true);exactNames(mirror,names);for(let i=0;i<names.length;i++){const f=openMirror(join(mirror,names[i]),plan.files[i]);closeSync(f.fd)}}
+ if(plan.extras.length){safe(archive,true);exactNames(archive,plan.extras.map(f=>f.sha256+'.blob'));for(const f of plan.extras){const handle=openMirror(join(archive,f.sha256+'.blob'),f);closeSync(handle.fd)}}
  const imageTree=r.images?persistenceTree(imageRoot):null;
- const summary={source:r.source,posts:r.posts,comments:r.comments,files:r.files,file_bytes:r.file_bytes,images:r.images,image_bytes:r.image_bytes,objects:plan.all.length,bytes:r.file_bytes+r.image_bytes,database_sha256:r.database_sha256,source_complete:r.source_complete,public:false,remote_uploaded:false,ordinary_files_downloadable:false};
+ const summary={source:r.source,posts:r.posts,comments:r.comments,files:r.files,file_bytes:r.file_bytes,images:r.images,image_bytes:r.image_bytes,objects:plan.all.length,archive_objects:plan.extras.length,archive_bytes:r.archive_bytes??0,archive_content_complete:r.archive_content_complete??false,bytes:r.file_bytes+r.image_bytes+(r.archive_bytes??0),database_sha256:r.database_sha256,source_complete:r.source_complete,public:false,remote_uploaded:false,ordinary_files_downloadable:false};
  if(!output)return {...summary,mode:'preview',output_written:false,local_r2_verified:false};
  const dest=resolve(output);check(isAbsolute(output)&&!/^[/\\]{2}/.test(output)&&!existsSync(dest)&&separated(root,dest)&&separated(dest,root),'bundle_new_output');
  const parent=safe(dirname(dest),true,true).p,free=statfsSync(parent);check(free.bavail*free.bsize>=summary.bytes+128*1024**2+(imageTree?.size??0),'bundle_insufficient_space');
@@ -139,6 +142,7 @@ export async function runBundleR2({bundle,bundleSha,output,confirm}){
   await verifyKeys(bucket,plan.images);
   for(const row of plan.images)await verifyObject(bucket,row);
   for(const row of plan.files)await putMirror(bucket,row,join(mirror,row.object_key.slice(7)+'.blob'));
+  for(const row of plan.extras)await putMirror(bucket,row,join(archive,row.sha256+'.blob'));
   await mf.dispose();mf=null;
   mf=localR2(persistence);bucket=await mf.getR2Bucket('FILES');await verifyKeys(bucket,plan.all);
   for(const row of plan.all)await verifyObject(bucket,row);

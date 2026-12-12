@@ -1,6 +1,7 @@
 // One offline migration rehearsal, using the existing reviewed converters.
 // Only the final private DB and verified object stores survive a successful run.
 import {DatabaseSync} from 'node:sqlite';
+import {createReadStream,copyFileSync,constants,chmodSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolve,dirname,join,isAbsolute,relative,sep} from 'node:path';
 import {lstatSync,realpathSync,readFileSync,mkdtempSync,mkdirSync,renameSync,rmSync,existsSync,openSync,writeFileSync,fsyncSync,closeSync} from 'node:fs';
@@ -30,7 +31,7 @@ function writeReceipt(path,receipt){
  const fd=openSync(path,'wx',0o600);try{writeFileSync(fd,JSON.stringify(receipt)+'\n');fsyncSync(fd)}finally{closeSync(fd)}
 }
 export async function runMigrationBundle(args){
- const {review,reviewSha,source,batchSha,offset,actor,mapping,mappingSha,snapshot,snapshotSha,filePackage,fileManifestSha,imagePackage,imageManifestSha,output,confirm,presentationSha,archiveMembers,unavailableImages,memberBoards}=args;
+ const {review,reviewSha,source,batchSha,offset,actor,mapping,mappingSha,snapshot,snapshotSha,filePackage,fileManifestSha,imagePackage,imageManifestSha,output,confirm,presentationSha,archiveMembers,unavailableImages,memberBoards,completeArchive}=args;
  check(sha(reviewSha)&&sha(batchSha)&&Number.isInteger(offset)&&Number.isSafeInteger(actor)&&actor>0,'migration_input');
  for(const [p,s] of [[mapping,mappingSha],[snapshot,snapshotSha],[filePackage,fileManifestSha],[imagePackage,imageManifestSha]])check(!!p===!!s&&(!p||sha(s)),'migration_hash_pair');
  check(!!output===!!confirm&&(!output||snapshot&&['stage-private-complete','stage-private-subset'].includes(confirm)),'migration_confirmation');
@@ -59,7 +60,7 @@ export async function runMigrationBundle(args){
    await runReconcile({review:working,reviewSha:workingSha,mapping,mappingSha,actor,output:linked,confirm:'stage-private'});
    working=linked;workingSha=digest(linked)
   }
-  const settings={review:working,reviewSha:workingSha,source,batchSha,offset,actor,media:'reviewed-attachments',presentation:'reviewed-normalization',deepComments:'preserve',imagePackage,imageManifestSha,archiveMembers,filePackage,fileManifestSha,unavailableImages,memberBoards};
+  const settings={review:working,reviewSha:workingSha,source,batchSha,offset,actor,media:'reviewed-attachments',presentation:'reviewed-normalization',deepComments:'preserve',imagePackage,imageManifestSha,archiveMembers,filePackage,fileManifestSha,unavailableImages,memberBoards,completeArchive};
   const preview=await runMaterialize(settings);
   if(!dest)return {...preview,mode:'integrated_preview',permanent_intermediates:0,remote_changed:false};
   check(preview.ready_posts>0&&(confirm==='stage-private-subset'||preview.complete),'migration_incomplete');
@@ -82,10 +83,24 @@ export async function runMigrationBundle(args){
    final=join(files,'review.sqlite')
   }
   const db=new DatabaseSync(final,{readOnly:true});
+  let archiveObjects=0,archiveBytes=0,archiveDir=null;
   try{
    checkCurrentSchema(db);verifyDatabase(db);
    const n=(table,where='')=>db.prepare('SELECT COUNT(*) AS n FROM '+table+' WHERE source=?'+where).get(source).n;
-   check(n('legacy_service_image_bindings')===applied.required_images&&n('legacy_attachment_intake'," AND state='verified'")===applied.required_files,'migration_final_dependencies')
+   check(n('legacy_service_image_bindings')===applied.required_images&&n('legacy_attachment_intake'," AND state='verified'")===applied.required_files,'migration_final_dependencies');
+   if(completeArchive){
+    const rows=db.prepare('SELECT * FROM legacy_complete_objects WHERE source=? ORDER BY sha256').all(source);
+    archiveObjects=rows.length;archiveBytes=rows.reduce((n,r)=>n+r.bytes,0);
+    if(rows.length){archiveDir=join(scratch,'archive-objects');mkdirSync(archiveDir,{mode:0o700})}
+    for(const row of rows){
+     const kind=db.prepare('SELECT kind FROM legacy_complete_media WHERE source=? AND object_key=? LIMIT 1').get(source,row.object_key)?.kind;
+     const packageRoot=kind==='file'?filePackage:imagePackage;check(packageRoot,'archive_package_required');
+     const srcBlob=local(join(packageRoot,'objects',row.sha256+'.blob')),destBlob=join(archiveDir,row.sha256+'.blob'),before=lstatSync(srcBlob);
+     check(before.size===row.bytes,'archive_blob_size');copyFileSync(srcBlob,destBlob,constants.COPYFILE_EXCL);if(process.platform!=='win32')chmodSync(destBlob,0o600);
+     const h=createHash('sha256');let bytes=0;for await(const chunk of createReadStream(destBlob)){bytes+=chunk.length;h.update(chunk)}
+     const after=lstatSync(srcBlob);check(bytes===row.bytes&&h.digest('hex')===row.sha256&&before.size===after.size&&before.ino===after.ino&&before.mtimeMs===after.mtimeMs,'archive_blob_hash');
+    }
+   }
   }finally{db.close()}
   check(digest(src)===reviewSha&&digest(snapshot)===snapshotSha,'migration_input_changed');
   const dbSha=digest(final);
@@ -93,16 +108,17 @@ export async function runMigrationBundle(args){
   renameSync(final,join(dest,'review.sqlite'));
   if(imageResult)renameSync(join(scratch,'images','r2'),join(dest,'image-r2'));
   if(fileResult)renameSync(join(scratch,'files','objects'),join(dest,'attachment-objects'));
-  const receipt={format:'cloudboard-private-migration-bundle-v1',source,source_review_sha256:reviewSha,source_batch_sha256:batchSha,target_snapshot_sha256:snapshotSha,target_batch_sha256:targetBatch,database_sha256:dbSha,posts:applied.applied_posts,comments:applied.applied_comments,archived_members:applied.applied_archived_members,attribution_mode:applied.attribution_mode,images:applied.required_images,image_bytes:applied.required_image_bytes,files:applied.required_files,file_bytes:applied.required_file_bytes,unavailable_images:applied.unavailable_images,unavailable_image_posts:applied.unavailable_image_posts,member_only_posts:applied.member_only_posts,member_only_comments:applied.member_only_comments,board_policy_sha256:applied.board_policy_sha256,source_complete:preview.complete,public:false,remote_uploaded:false,permanent_intermediates:0,mode:'private_migration_bundle',output_written:true};
+  if(archiveDir)renameSync(archiveDir,join(dest,'archive-objects'));
+  const receipt={format:'cloudboard-private-migration-bundle-v1',source,source_review_sha256:reviewSha,source_batch_sha256:batchSha,target_snapshot_sha256:snapshotSha,target_batch_sha256:targetBatch,database_sha256:dbSha,posts:applied.applied_posts,comments:applied.applied_comments,archived_members:applied.applied_archived_members,attribution_mode:applied.attribution_mode,images:applied.required_images,image_bytes:applied.required_image_bytes,files:applied.required_files,file_bytes:applied.required_file_bytes,unavailable_images:applied.unavailable_images,unavailable_image_posts:applied.unavailable_image_posts,member_only_posts:applied.member_only_posts,member_only_comments:applied.member_only_comments,board_policy_sha256:applied.board_policy_sha256,archive_content_complete:applied.archive_content_complete??false,archive_objects:archiveObjects,archive_bytes:archiveBytes,safe_text_posts:applied.safe_text_posts??0,source_files:applied.source_files??applied.required_files,source_images:applied.source_images??applied.required_images,source_complete:preview.complete,public:false,remote_uploaded:false,permanent_intermediates:0,mode:'private_migration_bundle',output_written:true};
   writeReceipt(join(dest,'complete.json'),receipt);finished=true;return receipt;
  }finally{try{rmSync(scratch,{recursive:true,force:true})}finally{if(created&&!finished)rmSync(dest,{recursive:true,force:true})}}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  try{
   const args=process.argv.slice(2);
-  if(args.length===1&&args[0]==='--help')console.log('Offline bundle: --review=REVIEW.sqlite --review-sha=SHA256 --source=SOURCE --batch-sha=SHA256 --offset=540 --actor=ADMIN [--mapping=APPROVED.json --mapping-sha=SHA256 | --archive-members=inactive] [--file-package=DIR --file-manifest-sha=SHA256] [--image-package=DIR --image-manifest-sha=SHA256] [--unavailable-images=placeholder] [--member-boards=preserve] [--snapshot=TARGET.sql --snapshot-sha=SHA256 --output=NEW_PRIVATE_DIR --confirm=stage-private-complete|stage-private-subset --presentation-sha=APPROVED_SHA256]');
+  if(args.length===1&&args[0]==='--help')console.log('Offline bundle: --review=REVIEW.sqlite --review-sha=SHA256 --source=SOURCE --batch-sha=SHA256 --offset=540 --actor=ADMIN [--mapping=APPROVED.json --mapping-sha=SHA256 | --archive-members=inactive] [--file-package=DIR --file-manifest-sha=SHA256] [--image-package=DIR --image-manifest-sha=SHA256] [--unavailable-images=placeholder] [--member-boards=preserve] [--complete-archive=preserve] [--snapshot=TARGET.sql --snapshot-sha=SHA256 --output=NEW_PRIVATE_DIR --confirm=stage-private-complete|stage-private-subset --presentation-sha=APPROVED_SHA256]');
   else{
-   const keys=['review','reviewSha','source','batchSha','offset','actor','mapping','mappingSha','filePackage','fileManifestSha','imagePackage','imageManifestSha','snapshot','snapshotSha','output','confirm','presentationSha','archiveMembers','unavailableImages','memberBoards'];
+   const keys=['review','reviewSha','source','batchSha','offset','actor','mapping','mappingSha','filePackage','fileManifestSha','imagePackage','imageManifestSha','snapshot','snapshotSha','output','confirm','presentationSha','archiveMembers','unavailableImages','memberBoards','completeArchive'];
    const names=new Map(keys.map(k=>['--'+k.replace(/[A-Z]/g,c=>'-'+c.toLowerCase()),k])),flags={};
    for(const arg of args){const i=arg.indexOf('='),k=names.get(arg.slice(0,i));check(i>2&&k&&arg.slice(i+1)&&!Object.hasOwn(flags,k),'invalid_argument');flags[k]=arg.slice(i+1)}
    check(keys.slice(0,6).every(k=>Object.hasOwn(flags,k)),'missing_argument');flags.offset=Number(flags.offset);flags.actor=Number(flags.actor);

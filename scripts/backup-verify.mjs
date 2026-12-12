@@ -7,6 +7,7 @@ import {imageRequirementDigest,renderImageRehearsal,imageObjectIdentity} from '.
 import {legacyRich} from './legacy-rich.mjs';
 import {archiveMemberIdentity,archiveMemberDigest} from './legacy-archived-members.mjs';
 import {boardPolicyDigest,validateBoardPolicyRow} from './legacy-board-policy.mjs';
+import {verifyCompleteArchive} from './legacy-complete-archive.mjs';
 export const MAX_DUMP_BYTES=64*1024*1024;
 export function restoreTrustedDump(file){
  const bytes=statSync(file).size;
@@ -37,7 +38,8 @@ export function verifyDatabase(db){
   if(counts.operation_status!==1)throw Error('Operational status row missing');
   if(db.prepare('SELECT 1 FROM posts p WHERE p.comment_count<>(SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id AND c.deleted=0) LIMIT 1').get())throw Error('Materialized comment count mismatch');
   const hasLegacyAttachments=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_attachment_intake'").get();
-  const q=db.prepare('SELECT used_bytes,(SELECT COALESCE(SUM(bytes),0) FROM attachments)'+(hasLegacyAttachments?' +(SELECT COALESCE(SUM(bytes),0) FROM legacy_attachment_intake)':'')+' AS expected FROM storage_quota WHERE id=1').get();
+  const hasComplete=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_complete_objects'").get();
+  const q=db.prepare('SELECT used_bytes,(SELECT COALESCE(SUM(bytes),0) FROM attachments)'+(hasLegacyAttachments?' +(SELECT COALESCE(SUM(bytes),0) FROM legacy_attachment_intake)':'')+(hasComplete?' +(SELECT COALESCE(SUM(bytes),0) FROM legacy_complete_objects)':'')+' AS expected FROM storage_quota WHERE id=1').get();
   if(!q||q.used_bytes!==q.expected)throw Error('Attachment reservation mismatch');
   if(hasLegacyAttachments){
    const invalid=db.prepare("SELECT 1 FROM legacy_attachment_intake a LEFT JOIN legacy_import_batches x ON x.source=a.source LEFT JOIN legacy_import_items pi ON pi.source=a.source AND pi.kind='post' AND pi.external_id=a.source_post LEFT JOIN posts p ON p.id=a.post_id LEFT JOIN boards b ON b.id=p.board_id LEFT JOIN board_groups g ON g.id=b.group_id LEFT JOIN legacy_import_items bi ON bi.source=a.source AND bi.kind='board' AND bi.external_id=a.source_board WHERE pi.target_id IS NOT a.post_id OR bi.target_id IS NOT b.id OR x.group_id IS NOT g.id OR p.deleted<>0 OR p.secret<>0 OR b.enabled<>0 OR b.list_level<>10 OR b.read_level<>10 OR b.download_level<>10 OR b.upload_count<>0 OR g.members_only<>1 OR EXISTS(SELECT 1 FROM group_members WHERE group_id=g.id) LIMIT 1").get();
@@ -200,5 +202,6 @@ export function verifyDatabase(db){
     }
    }
   }
+  verifyCompleteArchive(db);
   return counts;
 }

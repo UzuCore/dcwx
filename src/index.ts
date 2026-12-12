@@ -48,6 +48,7 @@ import {replyEnabled,replyId,replyRootSql,replyChildrenSql,replyMarkup,type Repl
 import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
 import {homeConfig,validHomeConfig,HOME_KEYS,loadHomeRows,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
+import {archiveMediaListSql,archiveMediaGetSql,type ArchiveMediaRow} from './legacy-archive';
 
 export type Bindings=ChallengeConfig & MailConfig & SocialConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
 export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
@@ -375,7 +376,8 @@ app.get('/board/:slug/post/:id',async c=>{
  const replies=replyOn?replyMarkup(b.slug,p,root,children,!!viewer(c)&&allow(c,b.write_level)):'';
  const after=idOf(c.req.query('comments_after')),before=after?0:idOf(c.req.query('comments_before'));
  const commentQuery='SELECT c.id,c.author_id,c.body,c.created_at,c.parent_id,c.edited_at,u.display_name,u.profile_public*u.active AS profile_public FROM comments c JOIN users u ON u.id=c.author_id WHERE c.post_id=? AND c.deleted=0'+(after?' AND c.id>?':before?' AND c.id<?':'')+' ORDER BY c.id '+(before?'DESC':'ASC')+' LIMIT 31';
- const [commentRows,files,interaction]=await Promise.all([all<Comment>(c,commentQuery,p.id,...(after||before?[after||before]:[])),attachmentList(c.env.DB,p.id),viewer(c)?one<{reaction:number|null;saved:number}>(c,'SELECT (SELECT kind FROM post_reactions WHERE post_id=? AND user_id=?) AS reaction,EXISTS(SELECT 1 FROM scraps WHERE post_id=? AND user_id=?) AS saved',p.id,viewer(c)!.id,p.id,viewer(c)!.id):Promise.resolve(null)]);
+ const [commentRows,files,interaction,archiveMedia]=await Promise.all([all<Comment>(c,commentQuery,p.id,...(after||before?[after||before]:[])),attachmentList(c.env.DB,p.id),viewer(c)?one<{reaction:number|null;saved:number}>(c,'SELECT (SELECT kind FROM post_reactions WHERE post_id=? AND user_id=?) AS reaction,EXISTS(SELECT 1 FROM scraps WHERE post_id=? AND user_id=?) AS saved',p.id,viewer(c)!.id,p.id,viewer(c)!.id):Promise.resolve(null),isAdmin(c)&&b.enabled===0?all<ArchiveMediaRow>(c,archiveMediaListSql,viewer(c)!.id,p.id):Promise.resolve([])]);
+ const archiveFiles=archiveMedia.length?'<details><summary>원본 이관 첨부 · 관리자 전용 ('+archiveMedia.length+')</summary><ul>'+archiveMedia.map(f=>'<li>'+(f.available?link('/admin/legacy-archive/'+p.id+'/'+f.id,f.name):e(f.name)+' · 원본 미확보')+(f.bytes?' · '+e(f.bytes.toLocaleString('ko-KR'))+' B':'')+'</li>').join('')+'</ul></details>':'';
  const imageScope=p.body_html&&p.body_html.includes('<img ')&&allow(c,b.download_level)&&p.download_unlocked?{postId:p.id,ids:new Set(files.filter(f=>rasterMime(f.image_mime)).map(f=>f.id))}:undefined;
  const comments=commentRows.slice(0,30);if(before)comments.reverse();
  const hasPrev=comments.length>0&&(before?commentRows.length>30:!!after),hasNext=comments.length>0&&(before?true:commentRows.length>30);
@@ -384,7 +386,7 @@ app.get('/board/:slug/post/:id',async c=>{
  const canComment=!!viewer(c)&&b.comments_enabled===1&&allow(c,b.comment_level);
  const list=comments.map(x=>'<div id="comment-'+x.id+'" class="comment'+(x.parent_id?' reply':'')+'">'+(x.parent_id?'<p class="muted">답글 · 댓글 #'+e(x.parent_id)+'</p>':'')+'<strong>'+authorLink(x)+'</strong> <span class="muted">'+fmtDate(x.created_at)+(x.edited_at?' · 수정됨':'')+'</span><div class="comment-body">'+e(x.body)+'</div><div class="inline">'+(canManage(c,x)&&allow(c,b.comment_level)?link(url+'/comment/'+x.id+'/edit','댓글 수정','btn secondary')+form(url+'/comment/'+x.id+'/delete',token(c),button('댓글 삭제')):'')+'</div>'+reportLinks(url+'/comment/'+x.id,x.author_id,viewer(c)?.id??0,isAdmin(c))+(canComment&&!x.parent_id?'<details><summary>답글 작성</summary>'+form(url+'/comment',token(c),'<input type="hidden" name="parent_id" value="'+x.id+'">'+area('답글','body','','required maxlength="3000"')+button('답글 등록'))+'</details>':'')+'</div>').join('');
  if(showViews&&c.req.method==='GET'){const event=viewEvent(p.id,now(),getCookie(c,'cb_post_view')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''));if(event){cookie(c,'cb_post_view',event,300);c.executionCtx.waitUntil(recordView(c.env.DB,p.id,b.id).catch(()=>console.warn('CloudBoard view aggregation failed')));}}
- return page(c,p.title,'<div class="muted">'+authorLink(p)+' · '+fmtDate(p.created_at)+(showViews?' · 조회 '+e(p.view_count):'')+'</div>'+extraMarkup(p)+'<div class="post-body'+(p.body_html?' rich-body':'')+'">'+renderBody(p,imageScope)+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+actions+replies+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c))+interactionSection(c,b,p,url,interaction)+fileSection(c,b,p,url,files)+'<h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+(canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+button('등록')):'')+link('/board/'+b.slug,'목록','btn secondary'));
+ return page(c,p.title,'<div class="muted">'+authorLink(p)+' · '+fmtDate(p.created_at)+(showViews?' · 조회 '+e(p.view_count):'')+'</div>'+extraMarkup(p)+'<div class="post-body'+(p.body_html?' rich-body':'')+'">'+renderBody(p,imageScope)+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+actions+replies+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c))+interactionSection(c,b,p,url,interaction)+fileSection(c,b,p,url,files)+archiveFiles+'<h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+(canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+button('등록')):'')+link('/board/'+b.slug,'목록','btn secondary'));
 });
 app.get('/board/:slug/post/:id/edit',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
@@ -864,6 +866,16 @@ app.post('/account/password',async c=>{
 });
 
 app.use('/admin/*',async(c,next)=>{if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);await next();});
+app.get('/admin/legacy-archive/:post/:media',async c=>{
+ const v=viewer(c),post=idOf(c.req.param('post')),media=idOf(c.req.param('media'));
+ if(!v||!isAdmin(c)||!post||!media||c.req.header('Sec-Fetch-Site')==='cross-site')return c.text('Not found',404);
+ const f=await one<{name:string;bytes:number;object_key:string}>(c,archiveMediaGetSql,v.id,post,media);
+ if(!f||!c.env.FILES)return c.text('Not found',404);
+ if(!await reserveOperation(c.env.DB,'B'))return c.text('Request limit',429);
+ const object=await c.env.FILES.get(f.object_key);
+ if(!object||object.size!==f.bytes){if(object)await object.body.cancel();return c.text('Not found',404);}
+ return new Response(object.body,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':disposition(f.name),'Content-Length':String(f.bytes),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox",'X-Frame-Options':'DENY'}});
+});
 mountServiceRoutes(app,{page,error,rate});
 mountMemberExtraRoutes(app,{page,error,rate});
 mountGroupAccessRoutes(app,{page,error,rate});

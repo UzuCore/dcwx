@@ -11,6 +11,7 @@ import {requiredReviewFiles} from './legacy-review-files.mjs';
 import {reviewedInlineRich,imageRequirementDigest} from './legacy-review-images.mjs';
 import {archivedRoster,archiveMemberDigest,createArchivedMembers} from './legacy-archived-members.mjs';
 import {reviewedBoardPolicies,boardPolicyDigest,sourceBoardVisibility} from './legacy-board-policy.mjs';
+import {expandCompleteArchive,sealCompleteArchive} from './legacy-complete-archive.mjs';
 
 const MAX_INPUT=16*1024*1024,MAX_SNAPSHOT=64*1024*1024;
 const limits={boards:20,posts:5000,comments:15000,authors:5000};
@@ -159,21 +160,26 @@ export function reviewedContentProof(db,plan,allowPresentation=false,imagePackag
 }
 export function applyImport(db,plan,actor,reviewDb=null,options={}){
  check(id(actor)&&!!db.prepare("SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin' AND withdrawn_at IS NULL").get(actor),'active_admin_required');
+ check(!options.completeArchive||reviewDb&&options.archiveMembers===true&&options.memberBoards===true&&options.deepComments===true,'complete_archive_context');
+ const subset=plan;
+ const full=options.completeArchive?expandCompleteArchive(reviewDb,subset,normalizeImport):null;
+ if(full)plan=full.plan;
  check((!options.reviewedAttachments&&!options.reviewedPresentation&&!options.imagePackage&&!options.deepComments&&!options.archiveMembers&&!options.emptySlotProof&&!options.unavailableImages&&!options.memberBoards)||reviewDb,'reviewed_attachment_context');
  check(!!reviewDb&&options.memberBoards===true||[...plan.boards,...plan.posts,...plan.comments].every(r=>r.visibility==='public'),'reviewed_member_board_context');
  const depths=commentDepths(plan.comments,!!reviewDb&&options.deepComments===true);
  const deep=[...depths.values()].some(n=>n>1);
  const reviewed=reviewDb?reviewedAuthorRoles(db,reviewDb,plan,actor,options.archiveMembers===true):null,roles=reviewed?.roles;
  const archived=reviewed?.roster??[];
- const dependencies=reviewed?requiredReviewFiles(reviewDb,plan.source,plan.posts,options.reviewedAttachments===true,options.emptySlotProof??null):null;
- const presentation=reviewed?reviewedContentProof(reviewDb,plan,options.reviewedPresentation===true,options.imagePackage??null,options.deepComments===true,options.unavailableImages===true,options.memberBoards===true):null;
+ const dependencies=reviewed?requiredReviewFiles(reviewDb,plan.source,subset.posts,options.reviewedAttachments===true,options.emptySlotProof??null):null;
+ const presentation=reviewed?reviewedContentProof(reviewDb,subset,options.reviewedPresentation===true,options.imagePackage??null,options.deepComments===true,options.unavailableImages===true,options.memberBoards===true):null;
+ if(full){presentation.boardPolicies=reviewedBoardPolicies(reviewDb,plan,true);presentation.receipt.board_policy_sha256=boardPolicyDigest(presentation.boardPolicies)}
  if(reviewed){
   check((options.presentationApproval??null)===presentation.receipt.presentation_approval_sha256,'presentation_approval_required');
   Object.assign(reviewed.receipt,dependencies.receipt,presentation.receipt);
  }
- const old=db.prepare('SELECT digest,group_id,board_count,post_count,comment_count,archived_members FROM legacy_import_batches WHERE source=?').get(plan.source);
+ const old=db.prepare('SELECT digest,group_id,board_count,post_count,comment_count,archived_members,complete_archive FROM legacy_import_batches WHERE source=?').get(plan.source);
  if(old){
-  check(old.digest===plan.digest&&old.archived_members===archived.length,'source_already_imported_different_input');
+  check(old.digest===plan.digest&&old.archived_members===archived.length&&old.complete_archive===Number(!!full),'source_already_imported_different_input');
   if(reviewed){
    const saved=db.prepare('SELECT review_digest,identity_digest,source_boards,source_posts,source_comments,expected_files,expected_bytes,file_manifest_sha256,file_requirements_sha256,normalized_posts,presentation_approval_sha256,image_posts,expected_images,expected_image_bytes,image_manifest_sha256,image_requirements_sha256,board_policy_sha256 FROM legacy_review_service_stages WHERE source=?').get(plan.source);
    check(saved&&JSON.stringify(saved)===JSON.stringify(reviewed.receipt),'reviewed_service_receipt_conflict');
@@ -195,17 +201,18 @@ export function applyImport(db,plan,actor,reviewDb=null,options={}){
  db.exec('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE');
  try{
   const gid=Number(db.prepare('INSERT INTO board_groups(name,members_only,sort_order) VALUES(?,0,9999) RETURNING id').get(groupName).id);
-  db.prepare('INSERT INTO legacy_import_batches(source,digest,group_id,actor_id,board_count,post_count,comment_count,reviewed_deep_comments,archived_members) VALUES(?,?,?,?,?,?,?,?,?)').run(plan.source,plan.digest,gid,actor,plan.boards.length,plan.posts.length,plan.comments.length,Number(deep),archived.length);
+  db.prepare('INSERT INTO legacy_import_batches(source,digest,group_id,actor_id,board_count,post_count,comment_count,reviewed_deep_comments,archived_members,complete_archive) VALUES(?,?,?,?,?,?,?,?,?,?)').run(plan.source,plan.digest,gid,actor,plan.boards.length,plan.posts.length,plan.comments.length,Number(deep),archived.length,Number(!!full));
   if(archived.length)authorIds=createArchivedMembers(db,plan.source,archived);
   const item=db.prepare('INSERT INTO legacy_import_items(source,kind,external_id,target_id) VALUES(?,?,?,?)');
   const putBoard=db.prepare("INSERT INTO boards(group_id,slug,name,description,enabled,list_level,read_level,write_level,comment_level,download_level,write_points,comment_points,upload_count,secret_mode,sort_order,reply_enabled) VALUES(?,?,?,'이관 검토용 게시판',1,0,0,1,1,10,0,0,0,0,9999,0) RETURNING id");
   for(const b of plan.boards){const bid=Number(putBoard.get(gid,b.slug,b.name).id);boards.set(b.id,bid);item.run(plan.source,'board',b.id,bid);}
-  const putPost=db.prepare("INSERT INTO posts(board_id,author_id,title,body,body_html,created_at,updated_at,secret,pinned) VALUES(?,?,?,?,?,?,?,0,0) RETURNING id");
+  if(full)db.prepare('UPDATE boards SET secret_mode=1 WHERE group_id=?').run(gid);
+  const putPost=db.prepare("INSERT INTO posts(board_id,author_id,title,body,body_html,created_at,updated_at,secret,pinned) VALUES(?,?,?,?,?,?,?,?,0) RETURNING id");
   // Ordinary authors cannot create pinned posts. Keep that trigger intact.
   // The explicitly authorized archive administrator restores the original pin
   // state separately, only for posts created in this import transaction.
   const pinPost=db.prepare("UPDATE posts SET pinned=1 WHERE id=? AND board_id=? AND pinned=0 AND secret=0 AND deleted=0 AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin') RETURNING id");
-  for(const p of plan.posts){const bid=boards.get(p.board_id),target=Number(putPost.get(bid,authorIds.get(p.author),p.title,p.body,p.body_html??null,p.created_at,p.updated_at).id);posts.set(p.id,target);item.run(plan.source,'post',p.id,target);if(p.pinned)check(pinPost.get(target,bid,actor)?.id===target,'archive_notice_failed');}
+  for(const p of plan.posts){const bid=boards.get(p.board_id),target=Number(putPost.get(bid,authorIds.get(p.author),p.title,p.body,p.body_html??null,p.created_at,p.updated_at,Number(!!full?.secretThreads.has(p.id))).id);posts.set(p.id,target);item.run(plan.source,'post',p.id,target);if(p.pinned)check(pinPost.get(target,bid,actor)?.id===target,'archive_notice_failed');}
   // Suppress only retroactive notifications, locally within this transaction; restore the exact setting.
   const notify=scalar(db,"SELECT value FROM settings WHERE key='notifications_enabled'");
   check(typeof notify==='string','snapshot_notification_setting');
@@ -224,6 +231,7 @@ export function applyImport(db,plan,actor,reviewDb=null,options={}){
    for(const f of dependencies.rows)put.run(plan.source,f.source_board,f.source_post,f.source_slot,posts.get(f.source_post),f.manifest_sha256,f.sha256,f.object_key,f.name,f.bytes);
    const putImage=db.prepare('INSERT INTO legacy_service_image_requirements(source,source_post,post_id,ordinal,manifest_sha256,source_url_sha256,sha256,bytes,mime,width,height,alt,marker) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
    for(const f of presentation.images)putImage.run(plan.source,f.source_post,posts.get(f.source_post),f.ordinal,f.manifest_sha256,f.source_url_sha256,f.sha256,f.bytes,f.mime,f.width,f.height,f.alt,f.marker);
+   if(full)sealCompleteArchive(db,reviewDb,full,posts,comments,dependencies.rows,presentation.images);
   }
   db.prepare("INSERT INTO audit_log(actor_id,action,target) VALUES(?,'legacy.import',?)").run(actor,plan.source);
   const after=stateCounts(db),expected={...before,users:before.users+archived.length,boards:before.boards+plan.boards.length,board_groups:before.board_groups+1,posts:before.posts+plan.posts.length,comments:before.comments+plan.comments.length,audit_log:before.audit_log+1};

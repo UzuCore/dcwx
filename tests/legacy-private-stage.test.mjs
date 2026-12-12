@@ -15,6 +15,7 @@ import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehear
 import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
 import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
 import {runBundleR2} from '../scripts/legacy-bundle-r2.mjs';
+import {archiveMediaListSql,archiveMediaGetSql} from '../src/legacy-archive.ts';
 import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
@@ -170,6 +171,35 @@ test('reviewed member-only board preserves the source policy and remains private
  assert.throws(()=>target.prepare('DELETE FROM legacy_service_board_policies').run(),/legacy_review_private_hold/);
  assert.throws(()=>target.prepare('UPDATE boards SET enabled=1 WHERE id=?').run(stored.board_id),/legacy_review_private_hold/);
  assert.throws(()=>target.prepare('INSERT INTO group_members(group_id,user_id) VALUES(?,2)').run(stored.group_id),/legacy_review_private_hold/);
+ verifyDatabase(target);
+});
+test('complete offline archive maps every original post and comment, preserves secret flags and missing media, and seals private provenance',t=>{
+ const raw=fixture(true),db=dbFixture(),target=dbFixture();t.after(()=>{db.close();target.close()});
+ const staged=normalizePrivateStage(raw);applyPrivateStage(db,staged,1);
+ const subset=buildMaterialization(db,source,staged.digest,540,undefined,{archiveMembers:true,memberBoards:true,deepComments:true});
+ assert.equal(subset.plan.posts.length,1);
+ const opts={archiveMembers:true,memberBoards:true,deepComments:true,completeArchive:true};
+ assert.throws(()=>applyImport(target,subset.plan,1,db,{...opts,archiveMembers:false}),/complete_archive_context/);
+ const applied=applyImport(target,subset.plan,1,db,opts);
+ assert.equal(applied.posts,2);assert.equal(applied.comments,4);
+ assert.equal(target.prepare("SELECT COUNT(*) n FROM legacy_complete_records").get().n,6);
+ assert.equal(target.prepare("SELECT COUNT(*) n FROM legacy_complete_records WHERE original_secret=1").get().n,2);
+ assert.equal(target.prepare("SELECT COUNT(*) n FROM legacy_complete_media").get().n,4);
+ assert.equal(target.prepare("SELECT COUNT(*) n FROM legacy_complete_media WHERE object_key IS NULL").get().n,2);
+ assert.equal(target.prepare("SELECT COUNT(*) n FROM legacy_complete_objects").get().n,2);
+ const secret=target.prepare("SELECT p.id,p.secret,p.body,b.enabled,b.read_level FROM posts p JOIN legacy_complete_records r ON r.kind='post' AND r.target_id=p.id JOIN boards b ON b.id=p.board_id WHERE r.external_id='free-1'").get();
+ assert.equal(secret.secret,1);assert.equal(secret.enabled,0);assert.equal(secret.read_level,10);assert.ok(!secret.body.includes('<img'));
+ const adminFiles=target.prepare(archiveMediaListSql).all(1,secret.id);
+ assert.equal(adminFiles.length,4);assert.equal(adminFiles.filter(r=>r.available).length,2);
+ assert.equal(target.prepare(archiveMediaListSql).all(2,secret.id).length,0);
+ const available=adminFiles.find(r=>r.available),missing=adminFiles.find(r=>!r.available);
+ assert.ok(target.prepare(archiveMediaGetSql).get(1,secret.id,available.id)?.object_key.startsWith('legacy-complete/'));
+ assert.equal(target.prepare(archiveMediaGetSql).get(2,secret.id,available.id),undefined);
+ assert.equal(target.prepare(archiveMediaGetSql).get(1,secret.id+1,available.id),undefined);
+ assert.equal(target.prepare(archiveMediaGetSql).get(1,secret.id,missing.id),undefined);
+ assert.throws(()=>target.prepare("UPDATE legacy_complete_records SET original_secret=0").run(),/legacy_review_immutable/);
+ assert.throws(()=>target.prepare("DELETE FROM legacy_complete_media").run(),/legacy_review_private_hold/);
+ assert.equal(applyImport(target,subset.plan,1,db,opts).status,'already_imported');
  verifyDatabase(target);
 });
 test('offline identity and materialization commands require approved hashes and explicit subset confirmation',async t=>{
