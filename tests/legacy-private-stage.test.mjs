@@ -15,7 +15,9 @@ import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehear
 import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
 import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
 import {runBundleR2} from '../scripts/legacy-bundle-r2.mjs';
-import {archiveMediaListSql,archiveMediaGetSql} from '../src/legacy-archive.ts';
+import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListSql,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql} from '../src/legacy-archive.ts';
+import {navSql} from '../src/page-data.ts';
+import {prepareRemoteReplay} from '../scripts/legacy-remote-plan.mjs';
 import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
@@ -173,7 +175,7 @@ test('reviewed member-only board preserves the source policy and remains private
  assert.throws(()=>target.prepare('INSERT INTO group_members(group_id,user_id) VALUES(?,2)').run(stored.group_id),/legacy_review_private_hold/);
  verifyDatabase(target);
 });
-test('complete offline archive maps every original post and comment, preserves secret flags and missing media, and seals private provenance',t=>{
+test('complete offline archive maps every original post and comment, preserves secret flags and missing media, and seals private provenance',async t=>{
  const raw=fixture(true),db=dbFixture(),target=dbFixture();t.after(()=>{db.close();target.close()});
  const staged=normalizePrivateStage(raw);applyPrivateStage(db,staged,1);
  const subset=buildMaterialization(db,source,staged.digest,540,undefined,{archiveMembers:true,memberBoards:true,deepComments:true});
@@ -200,6 +202,35 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.throws(()=>target.prepare("UPDATE legacy_complete_records SET original_secret=0").run(),/legacy_review_immutable/);
  assert.throws(()=>target.prepare("DELETE FROM legacy_complete_media").run(),/legacy_review_private_hold/);
  assert.equal(applyImport(target,subset.plan,1,db,opts).status,'already_imported');
+ verifyDatabase(target);
+ const dir=mkdtempSync(join(tmpdir(),'cb-remote-replay-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const archived=join(dir,'archive.sqlite'),snapshot=join(dir,'live.sql'),out=join(dir,'delta.sql');
+ await backup(target,archived);
+ const names=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')&&f<='0016_discovery.sql'&&!f.startsWith('0014')&&!f.startsWith('0015')).sort();
+ const oldSchema=names.map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
+ const live=oldSchema+'\n'+seed.replaceAll("'fixture'","'real-target-fixture'")+'\nCREATE TABLE d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE);\n'+names.map(f=>"INSERT INTO d1_migrations(name) VALUES('"+f+"');").join('\n');
+ writeFileSync(snapshot,live,{mode:0o600});
+ const args={snapshot,snapshotSha:hash(readFileSync(snapshot)),archive:archived,archiveSha:hash(readFileSync(archived)),actor:1,source,output:out};
+ const replay=prepareRemoteReplay(args);
+ assert.equal(replay.posts,2);assert.equal(replay.comments,4);assert.equal(replay.members,3);assert.equal(replay.objects,2);assert.ok(replay.missing_migrations.includes('0014_moderation.sql'));assert.ok(replay.existing_preserved);assert.ok(!readFileSync(out,'utf8').includes('real-target-fixture'));
+ assert.throws(()=>prepareRemoteReplay({...args,actor:2,output:undefined}),/replay_actor/);
+ assert.throws(()=>prepareRemoteReplay({...args,archiveSha:'f'.repeat(64),output:undefined}),/replay_input_hash/);
+ const publish="INSERT INTO legacy_archive_publications(source,actor_id,content_sha256,media_sha256,board_policy_sha256,r2_receipt_sha256) SELECT r.source,?,r.content_sha256,r.media_sha256,s.board_policy_sha256,? FROM legacy_complete_receipts r JOIN legacy_review_service_stages s ON s.source=r.source";
+ assert.equal(target.prepare(archiveBoardReadSql).get(1,'patch'),undefined);
+ assert.throws(()=>target.prepare(publish).run(2,'a'.repeat(64)),/legacy_archive_publish_denied/);
+ target.prepare(publish).run(1,'a'.repeat(64));
+ const board=target.prepare(archiveBoardReadSql).get(1,'patch');assert.ok(board);
+ assert.ok(target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
+ const publicPosts=target.prepare(archivePostListSql).all(1,board.id,'','%',20,0);assert.equal(publicPosts.length,1);
+ assert.ok(target.prepare(archivePostReadSql).get(1,'patch',publicPosts[0].id));
+ assert.equal(target.prepare(archivePostReadSql).get(10,'patch',secret.id),undefined);
+ assert.equal(target.prepare(archivePublicMediaSql).get(10,'patch',secret.id,available.id),undefined);
+ assert.equal(target.prepare(archivePublicImageSql).get(10,secret.id,1),undefined);
+ assert.throws(()=>target.prepare("UPDATE boards SET enabled=1 WHERE id=?").run(board.id),/legacy_review_private_hold/);
+ target.prepare('UPDATE legacy_archive_publications SET active=0').run();
+ assert.equal(target.prepare(archiveBoardReadSql).get(10,'patch'),undefined);
+ assert.ok(!target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
+ assert.throws(()=>target.prepare('UPDATE legacy_archive_publications SET active=1').run(),/legacy_review_immutable/);
  verifyDatabase(target);
 });
 test('offline identity and materialization commands require approved hashes and explicit subset confirmation',async t=>{

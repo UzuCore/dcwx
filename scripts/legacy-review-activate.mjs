@@ -172,7 +172,7 @@ export async function upgradeReview({review,reviewSha,output,confirm}){
  const db=new DatabaseSync(p,{readOnly:true,allowExtension:false});
  const dir=mkdtempSync(join(dirname(p),'.cb-upgrade-')),copy=join(dir,'copy.sqlite');
  try{
-  const oldSchema=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_board_policies'").get()?'0039_legacy_board_policies.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_archived_members'").get()?'0038_legacy_archived_members.sql':db.prepare("SELECT 1 FROM pragma_table_info('legacy_import_batches') WHERE name='reviewed_deep_comments'").get()?'0037_legacy_deep_comments.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_bindings'").get()?'0036_legacy_image_bindings.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_requirements'").get()?'0035_legacy_service_images.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_file_requirements'").get()?'0034_legacy_service_file_requirements.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_review_admin_links'").get()?'0033_legacy_review_identity.sql':'0032_legacy_private_review.sql';
+  const oldSchema=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_complete_receipts'").get()?'0040_legacy_complete_archive.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_board_policies'").get()?'0039_legacy_board_policies.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_archived_members'").get()?'0038_legacy_archived_members.sql':db.prepare("SELECT 1 FROM pragma_table_info('legacy_import_batches') WHERE name='reviewed_deep_comments'").get()?'0037_legacy_deep_comments.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_bindings'").get()?'0036_legacy_image_bindings.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_requirements'").get()?'0035_legacy_service_images.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_file_requirements'").get()?'0034_legacy_service_file_requirements.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_review_admin_links'").get()?'0033_legacy_review_identity.sql':'0032_legacy_private_review.sql';
   checkCurrentSchema(db,oldSchema);verifyDatabase(db);
   await backup(db,copy);
   const next=new DatabaseSync(copy);try{
@@ -185,7 +185,8 @@ export async function upgradeReview({review,reviewSha,output,confirm}){
     if(oldSchema<'0037_legacy_deep_comments.sql')next.exec(readFileSync(new URL('../migrations/0037_legacy_deep_comments.sql',import.meta.url),'utf8'));
     if(oldSchema<'0038_legacy_archived_members.sql')next.exec(readFileSync(new URL('../migrations/0038_legacy_archived_members.sql',import.meta.url),'utf8'));
     if(oldSchema<'0039_legacy_board_policies.sql')next.exec(readFileSync(new URL('../migrations/0039_legacy_board_policies.sql',import.meta.url),'utf8'));
-    next.exec(readFileSync(new URL('../migrations/0040_legacy_complete_archive.sql',import.meta.url),'utf8'));
+    if(oldSchema<'0040_legacy_complete_archive.sql')next.exec(readFileSync(new URL('../migrations/0040_legacy_complete_archive.sql',import.meta.url),'utf8'));
+    next.exec(readFileSync(new URL('../migrations/0041_legacy_archive_publication.sql',import.meta.url),'utf8'));
     checkCurrentSchema(next);verifyDatabase(next);next.exec('COMMIT');
    }catch(e){next.exec('ROLLBACK');throw e}
    await save(next,output);

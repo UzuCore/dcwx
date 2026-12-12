@@ -203,5 +203,6 @@ export function verifyDatabase(db){
    }
   }
   verifyCompleteArchive(db);
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_archive_publications'").get()&&db.prepare("SELECT 1 FROM legacy_archive_publications p JOIN legacy_complete_receipts r ON r.source=p.source JOIN legacy_review_service_stages s ON s.source=p.source WHERE p.content_sha256<>r.content_sha256 OR p.media_sha256<>r.media_sha256 OR p.board_policy_sha256 IS NOT s.board_policy_sha256 LIMIT 1").get())throw Error('Archive publication receipt mismatch');
   return counts;
 }
