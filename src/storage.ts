@@ -6,12 +6,15 @@ import {groupGate} from './group-access.ts';
 export type Attachment={id:number;post_id:number;uploader_id:number;object_key:string;name:string;bytes:number;state:'pending'|'active'|'deleting';created_at:number;updated_at:number;image_mime?:string|null;description:string;download_count:number};
 export type StorageQuota={used_bytes:number;max_bytes:number;warning_bytes:number};
 export function safeFileName(name:string){
- const cleaned=Array.from(name.normalize('NFC').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g,'_').trim()).slice(0,160).join('');
+ // Imported names may contain isolated UTF-16 surrogates. Preserve valid
+ // supplementary characters while making RFC 5987 encoding total.
+ const wellFormed=name.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,'_');
+ const cleaned=Array.from(wellFormed.normalize('NFC').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g,'_').trim()).slice(0,160).join('');
  return cleaned&&cleaned!=='.'&&cleaned!=='..'?cleaned:'download';
 }
 export function disposition(name:string){
- const ascii=safeFileName(name).replace(/[^\x20-\x7e]/g,'_');
- const encoded=encodeURIComponent(safeFileName(name)).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+ const cleaned=safeFileName(name),ascii=cleaned.replace(/[^\x20-\x7e]/g,'_');
+ const encoded=encodeURIComponent(cleaned).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
  return 'attachment; filename="'+ascii+'"; filename*=UTF-8\'\''+encoded;
 }
 export function utcKeys(date=new Date()){const day=date.toISOString().slice(0,10);return {day,month:day.slice(0,7)};}
@@ -39,21 +42,54 @@ export async function reserveAttachment(db:D1Database,post:number,uid:number,key
 export async function activateAttachment(db:D1Database,id:number){
  return !!await db.prepare("UPDATE attachments SET state='active',updated_at=unixepoch() WHERE id=? AND state='pending' AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=attachments.uploader_id WHERE p.id=attachments.post_id AND p.deleted=0 AND "+groupGate('b.group_id','u.id',"u.role='admin'")+") RETURNING id").bind(id).first<{id:number}>();
 }
+// Keep fixed-length streaming. If the consumer fails, stop the producer
+// promptly rather than leaving it pumping until the five-minute timeout.
+// A failed or ambiguous write still retains its pending reservation.
+export async function putAttachmentStream(bucket:R2Bucket,key:string,source:ReadableStream<Uint8Array>,bytes:number,fixed:{readable:ReadableStream<Uint8Array>;writable:WritableStream<Uint8Array>}=new FixedLengthStream(bytes)){
+ const reader=source.getReader(),writer=fixed.writable.getWriter();
+ let released=false,failed=false,timer:ReturnType<typeof setTimeout>|undefined;
+ function stop(error:unknown){
+  failed=true;
+  // A locked, backpressured pipe cannot always propagate cancellation.
+  // Cancel the original reader explicitly and abort its destination.
+  if(!released){void reader.cancel(error).catch(()=>{});void writer.abort(error).catch(()=>{})}
+  if(!fixed.readable.locked)void fixed.readable.cancel(error).catch(()=>{});
+ }
+ const pump=(async()=>{
+  try{
+   while(!failed){const chunk=await reader.read();if(chunk.done)break;await writer.write(chunk.value)}
+   if(!failed)await writer.close();
+  }catch(error){stop(error);throw error}
+  finally{released=true;reader.releaseLock();writer.releaseLock()}
+ })();
+ const store=Promise.resolve().then(()=>bucket.put(key,fixed.readable,{storageClass:'Standard',httpMetadata:{contentType:'application/octet-stream'}})).then(object=>{
+  if(!object||object.size!==bytes)throw Error('Attachment size mismatch');
+  return object;
+ });
+ const deadline=new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Attachment upload timeout')),300000)});
+ try{const [object]=await Promise.race([Promise.all([store,pump]),deadline]);return object}
+ catch(error){stop(error);throw error}
+ finally{if(timer!==undefined)clearTimeout(timer)}
+}
 export async function deleteAttachment(db:D1Database,bucket:R2Bucket,id:number,key:string){
  // Only release reserved capacity after successful object deletion; retries are idempotent.
  await bucket.delete(key);
  await db.prepare("DELETE FROM attachments WHERE id=? AND object_key=? AND state='deleting'").bind(id,key).run();
 }
 export async function maintainStorage(db:D1Database,bucket:R2Bucket,ts:number){
- // Active objects in trash stay reserved until the restoration window expires.
- await db.prepare("UPDATE attachments SET state='deleting',updated_at=? WHERE id IN (SELECT id FROM attachments WHERE state='active' AND purge_after IS NOT NULL AND purge_after<=? ORDER BY purge_after,id LIMIT 20)").bind(ts,ts).run();
- // A day-long grace period exceeds the bounded upload window; no capacity is released before delete.
- await db.prepare("UPDATE attachments SET state='deleting',updated_at=? WHERE id IN (SELECT id FROM attachments WHERE state='pending' AND updated_at<? ORDER BY updated_at LIMIT 20)").bind(ts,ts-86400).run();
- const rows=(await db.prepare("SELECT id,object_key FROM attachments WHERE state='deleting' ORDER BY updated_at,id LIMIT 20").all<Pick<Attachment,'id'|'object_key'>>()).results;
+ // Mark eligible trash and stale reservations, then take the bounded
+ // deletion snapshot in one atomic D1 batch. No capacity is released here.
+ const prepared=await db.batch([
+  db.prepare("UPDATE attachments SET state='deleting',updated_at=? WHERE id IN (SELECT id FROM attachments WHERE state='active' AND purge_after IS NOT NULL AND purge_after<=? ORDER BY purge_after,id LIMIT 20)").bind(ts,ts),
+  db.prepare("UPDATE attachments SET state='deleting',updated_at=? WHERE id IN (SELECT id FROM attachments WHERE state='pending' AND updated_at<? ORDER BY updated_at LIMIT 20)").bind(ts,ts-86400),
+  db.prepare("SELECT id,object_key FROM attachments WHERE state='deleting' ORDER BY updated_at,id LIMIT 20")
+ ]);
+ const rows=prepared[2].results as Pick<Attachment,'id'|'object_key'>[];
  if(!rows.length)return 0;
  await bucket.delete(rows.map(r=>r.object_key));
- // D1 batch is atomic. A failure leaves reservations intact and the next run can retry.
- await db.batch(rows.map(r=>db.prepare("DELETE FROM attachments WHERE id=? AND state='deleting'").bind(r.id)));
+ // Immutable autoincremented IDs and state preserve concurrent retry
+ // safety. Capacity triggers still release each successfully removed row.
+ await db.prepare("DELETE FROM attachments WHERE state='deleting' AND id IN ("+rows.map(()=>'?').join(',')+")").bind(...rows.map(r=>r.id)).run();
  return rows.length;
 }
 export function storageLimitMessage(err:unknown){

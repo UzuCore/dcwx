@@ -23,3 +23,7 @@ test('GET returns the original stream and cancels invalid objects',async()=>{
  assert.equal(canceled,2);assert.equal(gets,4);
  await original.cancel();
 });
+test('invalid object remains unavailable even if storage stream cancellation rejects',async()=>{
+ const bucket={async get(){return {size:3,body:new ReadableStream({cancel(){throw Error('cancel rejected')}})}}} as unknown as R2Bucket;
+ assert.equal(await readStoredFile(bucket,'invalid',4,false),null);
+});

@@ -2,16 +2,16 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {safeFileName,disposition,utcKeys,reserveOperation,reserveAttachment,activateAttachment,deleteAttachment,maintainStorage,quota,OP_LIMITS} from '../src/storage.ts';
+import {safeFileName,disposition,utcKeys,reserveOperation,reserveAttachment,activateAttachment,putAttachmentStream,deleteAttachment,maintainStorage,quota,OP_LIMITS} from '../src/storage.ts';
 function database(){
  const sql=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash) VALUES (1,'test','test@example.invalid','Test','fixture'); INSERT INTO posts(id,board_id,author_id,title,body) VALUES (1,2,1,'test','test');");
  const db={
   prepare(query:string){return {bind(...args:any[]){return statement(query,args);},...statement(query,[])};},
-  async batch(stmts:any[]){sql.exec('BEGIN');try{const rows=[];for(const st of stmts)rows.push(await st.run());sql.exec('COMMIT');return rows;}catch(e){sql.exec('ROLLBACK');throw e;}}
+  async batch(stmts:any[]){sql.exec('BEGIN');try{const rows=[];for(const st of stmts)rows.push(await st.execute());sql.exec('COMMIT');return rows;}catch(e){sql.exec('ROLLBACK');throw e;}}
  };
- function statement(q:string,args:any[]){return {async first(){return sql.prepare(q).get(...args)??null;},async run(){const r=sql.prepare(q).run(...args);return {meta:{changes:Number(r.changes)}};},async all(){return {results:sql.prepare(q).all(...args)};}};}
+ function statement(q:string,args:any[]){return {async first(){return sql.prepare(q).get(...args)??null;},async run(){const r=sql.prepare(q).run(...args);return {meta:{changes:Number(r.changes)}};},async all(){return {results:sql.prepare(q).all(...args)};},async execute(){return /^SELECT\b/i.test(q)?this.all():this.run()}};}
  return {sql,db:db as any};
 }
 test('filename sanitization and safe download header',()=>{
@@ -22,6 +22,39 @@ test('filename sanitization and safe download header',()=>{
  assert.ok(v.includes("filename*=UTF-8''"));
  assert.ok(!v.includes('\r')&&!v.includes('\n'));
  assert.doesNotThrow(()=>disposition('🙂'.repeat(161)));
+ assert.equal(safeFileName('bad\ud800🙂\udfff.txt'),'bad_🙂_.txt');
+ assert.doesNotThrow(()=>disposition('bad\ud800.txt'));
+});
+test('streaming upload preserves bytes and cancels the producer on storage failure',async()=>{
+ const source=new ReadableStream({start(c){c.enqueue(new Uint8Array([1,2,3]));c.close()}});
+ const good={async put(_key:string,body:ReadableStream<Uint8Array>){const bytes=new Uint8Array(await new Response(body).arrayBuffer());assert.deepEqual([...bytes],[1,2,3]);return {size:bytes.length}}} as unknown as R2Bucket;
+ assert.equal((await putAttachmentStream(good,'fixture',source,3,new TransformStream())).size,3);
+ let canceled=false;
+ const slow=new ReadableStream<Uint8Array>({pull(c){c.enqueue(new Uint8Array(64))},cancel(){canceled=true}});
+ const bad={async put(){throw Error('storage unavailable')}} as unknown as R2Bucket;
+ await assert.rejects(putAttachmentStream(bad,'fixture',slow,1000000,new TransformStream()),/storage unavailable/);
+ for(let i=0;i<20&&!canceled;i++)await new Promise(r=>setTimeout(r,5));
+ assert.ok(canceled,'source promptly canceled after R2 failure');
+});
+test('concurrent maintenance retries release an attachment reservation exactly once',async()=>{
+ const {db,sql}=database();
+ try{
+  const a=await reserveAttachment(db,1,1,'concurrent','retry.txt',20);
+  assert.ok(a);
+  const ts=Math.floor(Date.now()/1000);
+  sql.prepare("UPDATE attachments SET updated_at=? WHERE id=?").run(ts-86401,a.id);
+  let entered!:()=>void,release!:()=>void;
+  const started=new Promise<void>(r=>entered=r),resume=new Promise<void>(r=>release=r);
+  const first=maintainStorage(db,{delete:async(keys:string[])=>{assert.deepEqual(keys,['concurrent']);entered();await resume}} as unknown as R2Bucket,ts);
+  await started;
+  try{
+   assert.equal((await quota(db))?.used_bytes,20);
+   assert.equal(await maintainStorage(db,{delete:async(keys:string[])=>assert.deepEqual(keys,['concurrent'])} as unknown as R2Bucket,ts+1),1);
+   assert.equal((await quota(db))?.used_bytes,0);
+  }finally{release();await first}
+  assert.equal((await quota(db))?.used_bytes,0);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM attachments').get()!.n,0);
+ }finally{sql.close()}
 });
 test('UTC usage windows',()=>assert.deepEqual(utcKeys(new Date('2026-12-31T23:59:59Z')),{day:'2026-12-31',month:'2026-12'}));
 test('operation reservation enforces day, month, rollover and late-request safety',async()=>{

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {loadPageFrame,loadSearchFrame} from '../src/page-data.ts';
+import {boardListScope} from '../src/board-list.ts';
+import {groupGate} from '../src/group-access.ts';
 test('page frame batches current settings, level-filtered navigation, groups and exact board',async()=>{
  const sql=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -32,4 +34,31 @@ test('page frame batches current settings, level-filtered navigation, groups and
  const next=await loadSearchFrame(db,0,false,0,false);
  assert.equal(calls,priorCalls+1);assert.equal(queries,priorQueries+2);assert.equal(next.maxId,0);
  sql.close();
+});
+test('board scope checks current membership once and preserves cursor, pinned and secret filtering',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  db.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','owner@invalid.test','Owner','fixture','admin',10),(2,'member','member@invalid.test','Member','fixture','member',2); INSERT INTO posts(id,board_id,author_id,title,body,pinned,secret) VALUES(1,2,1,'Secret','x',0,1),(2,2,2,'Own','x',0,1),(3,2,1,'Public','x',0,0),(4,2,1,'Pinned','x',1,0)");
+  const select=(board:number,admin:boolean,uid:number,filter='',args:number[]=[])=>{
+   const scope=boardListScope(board,admin,uid);
+   const old=['p.board_id=?','p.deleted=0','EXISTS(SELECT 1 FROM boards b WHERE b.id=p.board_id AND '+groupGate('b.group_id','?','?=1')+')',...(!admin?['(p.secret=0 OR p.author_id=?)']:[])];
+   const prefix='SELECT p.id FROM posts p WHERE ',suffix=filter+' ORDER BY p.pinned DESC,p.id DESC LIMIT 3';
+   const actual=db.prepare(prefix+scope.where.join(' AND ')+suffix).all(...scope.args,...args);
+   const prior=db.prepare(prefix+old.join(' AND ')+suffix).all(board,admin?1:0,uid,...(!admin?[uid]:[]),...args);
+   assert.deepEqual(actual,prior);
+   return actual.map(r=>r.id);
+  };
+  assert.deepEqual(select(2,false,0),[4,3]);
+  assert.deepEqual(select(2,false,2),[4,3,2]);
+  assert.deepEqual(select(2,false,2,' AND p.pinned=0 AND p.id<?',[4]),[3,2]);
+  assert.deepEqual(select(2,true,0),[4,3,2]);
+  db.exec('UPDATE board_groups SET members_only=1 WHERE id=1');
+  assert.deepEqual(select(2,false,2),[]);
+  db.exec('INSERT INTO group_members(group_id,user_id) VALUES(1,2)');
+  assert.deepEqual(select(2,false,2),[4,3,2]);
+  db.exec('UPDATE users SET active=0 WHERE id=2');
+  assert.deepEqual(select(2,false,2),[]);
+  assert.deepEqual(select(2,true,0),[4,3,2]);
+ }finally{db.close()}
 });

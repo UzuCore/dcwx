@@ -12,6 +12,8 @@ import {pathToFileURL} from 'node:url';
 import * as currentModel from '../src/client/crowd-model.js';
 const commit=process.argv[2]??'d5bbfaa3fc4b141ad2aa40840a2f3dbc7f69f321';
 assert.match(commit,/^[a-f0-9]{7,40}$/);
+const soakSeconds=Number(process.argv.find(a=>a.startsWith('--soak-seconds='))?.split('=')[1]??60);
+assert.ok(Number.isInteger(soakSeconds)&&soakSeconds>=60&&soakSeconds<=600,'Bounded soak duration');
 const chrome=[process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/google-chrome','/usr/bin/chromium'].filter(Boolean).find(existsSync);
 assert.ok(chrome,'Chromium required');
 const req=createRequire(import.meta.url),{build}=createRequire(req.resolve('wrangler/package.json'))('esbuild');
@@ -85,7 +87,7 @@ try{
    const m=await import('/after.js'),layer=document.querySelector('.layer');
    const start=performance.now(),w=m.createCrowd3d(layer,()=>{});w.resize();let ticks=0;
    try{
-    while(performance.now()-start<60000){
+    while(performance.now()-start<${soakSeconds*1000}){
      w.render(1/24);ticks++;
      if(ticks%24===0){const p=w.snapshot();if(p.length!==2||p.some(r=>r.length>12||r.some(x=>!Number.isFinite(x.x)||!Number.isFinite(x.y))))throw Error('Invalid state during soak')}
      await new Promise(r=>setTimeout(r,1000/24));
@@ -103,7 +105,8 @@ try{
   const final=await call('Runtime.getHeapUsage'),finalDom=await call('Memory.getDOMCounters');
   const memory={usedHeapBefore:initial.usedSize,usedHeapAfter:final.usedSize,delta:final.usedSize-initial.usedSize,domBefore:initialDom,domAfter:finalDom};
   console.log(JSON.stringify({lifecycle:soak,memory},null,2));
-  assert.ok(soak.ticks>=600&&soak.cycles===24&&soak.remainingCanvases===0);
+  assert.ok(soak.ticks>=soakSeconds*10&&soak.cycles===24&&soak.remainingCanvases===0);
+  assert.ok(finalDom.documents<=initialDom.documents&&finalDom.nodes<=initialDom.nodes+2,'Unexpected retained DOM nodes');
   assert.ok(memory.delta<8*1024*1024,'Unexpected retained JS heap');
  }
 }finally{

@@ -1,8 +1,8 @@
 // Operator-only read-only production snapshot verification. No remote writes
 // and no output of member identifiers, content, keys or secrets.
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {readFileSync,mkdirSync,mkdtempSync,rmSync,createReadStream,statSync,unlinkSync} from 'node:fs';
+import {spawnSync,spawn} from 'node:child_process';
+import {readFileSync,mkdirSync,mkdtempSync,rmSync,createReadStream,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolve,join} from 'node:path';
 import {restoreTrustedDump,MAX_DUMP_BYTES} from './backup-verify.mjs';
@@ -36,7 +36,8 @@ try{
  const capacity=db.prepare('SELECT used_bytes,max_bytes,warning_bytes FROM storage_quota WHERE id=1').get();
  const excluded=scalar("SELECT COUNT(*) n FROM boards WHERE slug IN('rom','roms','onlineplay','translation-review')");
  let objectAudit=null;
- if(process.argv.includes('--sample-r2')){
+ const fullAudit=process.argv.includes('--all-r2');
+ if(fullAudit||process.argv.includes('--sample-r2')){
   assert.equal(target.r2_buckets?.length,1);
   assert.equal(target.r2_buckets[0].bucket_name,'cloudboard-files');
   const inventory=db.prepare("SELECT object_key,sha256,bytes,'file' kind FROM legacy_attachment_intake WHERE state='verified' UNION ALL SELECT a.object_key,q.sha256,a.bytes,'image' kind FROM legacy_service_image_bindings l JOIN legacy_service_image_requirements q ON q.source=l.source AND q.source_post=l.source_post AND q.ordinal=l.ordinal JOIN attachments a ON a.id=l.attachment_id WHERE a.state='active' UNION ALL SELECT object_key,sha256,bytes,'extra' kind FROM legacy_complete_objects").all();
@@ -58,19 +59,44 @@ try{
     selected.push(r);seen.add(r.object_key);selectedBytes+=r.bytes;
    }
   }
-  assert.ok(selected.length>=3,'Insufficient bounded audit sample');
-  let verified=0,bytes=0;
-  for(const r of selected){
-   const file=join(scratch,'object-'+verified+'.bin');
-   wrangler(['r2','object','get','cloudboard-files/'+r.object_key,'--remote','--config',config,'--file',file]);
-   try{
-    assert.equal(statSync(file).size,r.bytes,'Remote object length differs');
-    const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);
-    assert.equal(h.digest('hex'),r.sha256,'Remote object digest differs');
-    verified++;bytes+=r.bytes;
-   }finally{unlinkSync(file)}
+  if(fullAudit){
+   // Include active ordinary uploads that lack a historical digest. Their
+   // existence/length is checked separately; do not imply hash verification.
+   for(const r of db.prepare("SELECT object_key,bytes FROM attachments WHERE state='active'").all()){
+    if(unique.has(r.object_key)){assert.equal(unique.get(r.object_key).bytes,r.bytes);continue}
+    assert.match(r.object_key,/^files\/[a-f0-9]{64}$/);assert.ok(r.bytes>0&&r.bytes<=20000000);
+    unique.set(r.object_key,{...r,sha256:null,kind:'ordinary'});
+   }
+   selected.splice(0,selected.length,...unique.values());
+   selected.sort((a,b)=>b.bytes-a.bytes);
+   selectedBytes=selected.reduce((n,r)=>n+r.bytes,0);
+   assert.ok(selected.length<=2100&&selectedBytes<=capacity.max_bytes&&selectedBytes<=9000000000,'Audit exceeds known storage bounds');
   }
-  objectAudit={inventory:unique.size,verified,bytes,sampleOnly:true,remoteWrites:0};
+  assert.ok(selected.length>=3,'Insufficient audit selection');
+  let verified=0,hashVerified=0,bytes=0,next=0,failed=null;
+  const download=(key,file)=>new Promise((ok,no)=>{
+   const child=spawn(process.execPath,[cli,'r2','object','get','cloudboard-files/'+key,'--remote','--config',config,'--file',file],{windowsHide:true,env:{...process.env,WRANGLER_SEND_METRICS:'false'},stdio:'ignore'});
+   let expired=false;const timer=setTimeout(()=>{expired=true;child.kill()},120000);
+   child.once('error',e=>{clearTimeout(timer);no(Error('Read-only R2 command failed'))});
+   child.once('close',code=>{clearTimeout(timer);code===0&&!expired?ok():no(Error('Read-only R2 download failed'))});
+  });
+  console.log(JSON.stringify({auditStarted:true,objects:selected.length,bytes:selectedBytes,workers:fullAudit?6:1}));
+  async function worker(){
+   while(!failed&&next<selected.length){
+    const i=next++,r=selected[i],file=join(scratch,'object-'+i+'.bin');
+    try{
+     await download(r.object_key,file);
+     assert.equal(statSync(file).size,r.bytes,'Remote object length differs');
+     if(r.sha256){const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);assert.equal(h.digest('hex'),r.sha256,'Remote object digest differs');hashVerified++}
+     verified++;bytes+=r.bytes;
+     if(verified%25===0||verified===selected.length)console.log(JSON.stringify({verified,total:selected.length,hashVerified,bytes}));
+    }catch(e){failed=e}
+    finally{rmSync(file,{force:true})}
+   }
+  }
+  await Promise.all(Array.from({length:fullAudit?6:1},worker));
+  if(failed){console.log(JSON.stringify({verified,hashVerified,bytes,expected:selected.length,failed:true}));throw failed}
+  objectAudit={inventory:unique.size,verified,hashVerified,lengthOnly:verified-hashVerified,bytes,sampleOnly:!fullAudit,remoteWrites:0};
  }
  console.log(JSON.stringify({verified:true,remoteWrites:0,sqlBytes:restored.bytes,dbBytes:info.database_size,counts:restored.counts,records,missingRecordTargets:orphans,media,capacity,excludedSlugMatches:excluded,foreignKeys:0,integrity:'ok',objectAudit},null,2));
 }finally{db?.close();rmSync(scratch,{recursive:true,force:true})}

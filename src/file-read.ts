@@ -12,7 +12,7 @@ export async function readStoredFile(bucket:R2Bucket,key:string,bytes:number,hea
  const object=await bucket.get(key);
  if(!object)return null;
  if(object.size!==bytes||(mime!==undefined&&object.httpMetadata?.contentType!==mime)){
-  await object.body.cancel();return null;
+  await object.body.cancel().catch(()=>{});return null;
  }
  return {body:object.body};
 }

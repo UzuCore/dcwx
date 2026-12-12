@@ -288,7 +288,15 @@
  let resize=0;
  addEventListener('resize',()=>{if(resize)cancelAnimationFrame(resize);resize=requestAnimationFrame(()=>{resize=0;refresh()})});
  eligible.addEventListener('change',refresh);
- document.addEventListener('visibilitychange',()=>{if(document.hidden){stop();remember()}else if(!threeWorld&&!worlds.length)refresh();else start()});
+ // A hidden tab may have been resized without delivering its animation
+ // callback. Recalculate the current gutters before resuming rendering.
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){stop();remember();return}
+  if(!eligible.matches||!alive||!threeWorld&&!worlds.length){refresh();return}
+  if(threeWorld){try{threeWorld.resize();start()}catch{fallback()}return}
+  if(worlds.some(w=>{const r=w.canvas.getBoundingClientRect();return r.width!==w.w||r.height!==w.h})){refresh();return}
+  start();
+ });
  addEventListener('pagehide',()=>{remember();alive=false;stop();if(resize)cancelAnimationFrame(resize);resize=0;release3d();clear2d()});
  addEventListener('pageshow',event=>{if(event.persisted){roster=readState();try{paused=localStorage.getItem(key)==='1'}catch{}alive=true;refresh()}});
  refresh();

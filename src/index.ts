@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { escapeHtml as e, randomToken, digest, hashPassword, verifyPassword, validPassword, validUsername, validSlug, validEmail, canAccess, sameOrigin, escapeLike, intRange, equal } from './security';
 import { layout, csrfField, form, input, area, select, checkOption, radioOptions, settingsSection, settingsNav, button, link, table, fmtDate, type Viewer, type Board } from './views';
-import { MAX_FILE_BYTES, OP_LIMITS, safeFileName, disposition, reserveOperation, quota, attachmentList, attachmentListSql, type AttachmentListRow, reserveAttachment, activateAttachment, deleteAttachment, storageLimitMessage, utcKeys, type Attachment } from './storage';
+import { MAX_FILE_BYTES, OP_LIMITS, safeFileName, disposition, reserveOperation, quota, attachmentList, attachmentListSql, type AttachmentListRow, reserveAttachment, activateAttachment, putAttachmentStream, deleteAttachment, storageLimitMessage, utcKeys, type Attachment } from './storage';
 import { maintain } from './maintenance';
 import { boardOptions, defaultBoardOptions, optionKeys, newSecret, profileBio } from './community';
 import { TRASH_SECONDS, signedPoints, pointMessage, writeFailure } from './operations';
@@ -56,6 +56,7 @@ import {replyEnabled,replyId,replyRootSql,replyParentSql,replyChildrenSql,replyM
 import {commentVisible,commentSecret,postReplyDepth} from './comment-privacy';
 import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
 import {homeConfig,validHomeConfig,HOME_KEYS,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
+import {boardListScope} from './board-list';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListQuery,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchivePresentation,archiveAdminSourceSql,archiveSourceBoardSql,archiveSourcePostSql,archiveInventorySql,type ArchiveInventoryRow,type ArchiveListMode,type ArchiveMediaRow,type PublishedArchiveBoard,type PublishedArchivePost} from './legacy-archive';
 import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql} from './legacy-archive';
@@ -369,8 +370,7 @@ app.get('/board/:slug',async c=>{
  const showViews=(await settings(c)).post_views_enabled==='1'&&b.list_level===0&&b.read_level===0&&bodyAllowed;
  if(order==='views'&&!showViews)return error(c,'조회수 정렬을 사용할 수 없습니다.',403);
  if(order!=='latest'&&!bodyAllowed)return error(c,'이 게시판의 인기·댓글 정렬은 열람 권한이 있는 경우에만 이용할 수 있습니다.',403);
- const where=['p.board_id=?','p.deleted=0','EXISTS(SELECT 1 FROM boards b WHERE b.id=p.board_id AND '+groupGate('b.group_id','?','?=1')+')'],args:unknown[]=[b.id,isAdmin(c)?1:0,viewer(c)?.id??0];
- if(!isAdmin(c)){where.push('(p.secret=0 OR p.author_id=?)');args.push(viewer(c)?.id??0);}
+ const {where,args}=boardListScope(b.id,isAdmin(c),viewer(c)?.id??0);
  if(cat){where.push('p.category=?');args.push(cat);}
  if(q){const val='%'+escapeLike(q)+'%',match=boardSearchClause(mode as 'all'|'title'|'body',bodyAllowed);where.push(match.sql);args.push(...Array(match.patterns).fill(val));}
  const query='SELECT p.id,p.title,p.category,p.pinned,p.created_at,p.author_id,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,p.comment_count,p.secret,p.good_count,p.bad_count,p.view_count FROM '+(order==='latest'?'posts p':'candidates k JOIN posts p ON p.id=k.id')+' JOIN users u ON u.id=p.author_id WHERE '+where.join(' AND ');
@@ -870,10 +870,7 @@ app.post('/board/:slug/post/:id/attachments',async c=>{
  try{
   let stored:R2Object|null;
   if(raster)stored=await c.env.FILES.put(key,raster.data,{storageClass:'Standard',httpMetadata:{contentType:raster.info.mime}});
-  else{
-  const fixed=new FixedLengthStream(bytes);
-  [stored]=await Promise.all([c.env.FILES.put(key,fixed.readable,{storageClass:'Standard',httpMetadata:{contentType:'application/octet-stream'}}),c.req.raw.body.pipeTo(fixed.writable,{signal:AbortSignal.timeout(300000)})]);
-  }
+  else stored=await putAttachmentStream(c.env.FILES,key,c.req.raw.body,bytes);
   if(!stored||stored.size!==bytes)throw Error('Attachment size mismatch');
   if(!await activateAttachment(c.env.DB,reservation.id))return uploadError(c,'게시글 상태가 변경되었습니다. 임시 파일은 자동 정리됩니다.',409);
   return c.json({ok:true,id:reservation.id,...(raster?{location:mediaPath(p.id,reservation.id),thumbnailEligible:!p.secret&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups g WHERE g.id=? AND g.members_only=0',b.group_id)}:{})},201);

@@ -87,6 +87,14 @@ try{
  await delay(100);const hidden=await frames();await delay(300);check('hidden-tab event stops rendering',hidden===await frames());
  await ev("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))");
  await delay(450);check('visible-tab event resumes rendering',hidden!==await frames());
+ // Simulate a resize while hidden, with its scheduled rAF never running.
+ await ev("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))");
+ await width(1600,840);await wait("innerWidth===1600&&innerHeight===840");await delay(200);
+ await ev("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))");
+ await wait(ready3d+"&&(()=>{const c=document.querySelector('[data-crowd-webgl]'),r=c.parentElement.getBoundingClientRect(),ratio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(1900000/(Math.floor(r.width)*Math.floor(r.height))));return Math.abs(c.width-Math.floor(r.width)*ratio)<=1&&Math.abs(c.height-Math.floor(r.height)*ratio)<=1})()");
+ const resumed=await info();
+ check('hidden resize is reconciled before rendering resumes',Math.abs(resumed.gl.width-resumed.viewport)<=1&&resumed.gl.height===840&&resumed.scissors.some(([x,y,w])=>x===0&&w>0&&w<=resumed.shell.left+1));
+ await width(1920);await delay(350);
  // Seed nearby walkers for a deterministic conversation fixture. All other
  // visual tests above use the ordinary randomized roster.
  const conversationSeed=await call('Page.addScriptToEvaluateOnNewDocument',{source:"try{const k='cb-crowd-state-v1',v=JSON.parse(sessionStorage.getItem(k));if(v){for(const a of v){a.forEach((p,i)=>{p.x=i<2?.45+i*.065:.72;p.y=i<2?.5:.10+i*.058;p.angle=i===0?0:Math.PI;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8})}sessionStorage.setItem(k,JSON.stringify(v))}}catch{}"});
