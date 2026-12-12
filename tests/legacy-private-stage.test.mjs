@@ -14,6 +14,7 @@ import {loadPackage,scopeIntakePlan,runIntake} from '../scripts/legacy-attachmen
 import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehearsal} from '../scripts/legacy-review-images.mjs';
 import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
 import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
+import {runBundleR2} from '../scripts/legacy-bundle-r2.mjs';
 import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
@@ -250,7 +251,7 @@ test('verified editor image package binds each original image occurrence to held
  const sourcePost=raw.content.writes.find(w=>w.row.wr_id===5).row;
  sourcePost.wr_content='<p>Safe <img src="/data/editor/a/one.png" alt="One &amp; two" width="100"> <img src="https://example.invalid/data/editor/a/one.png" alt="Repeated"></p>';
  // Same-post ordinary attachments retain the separate private intake policy.
- const normal=Buffer.from('ordinary attachment fixture'),normalSha=hash(normal),held=Buffer.from('held secret attachment fixture'),heldSha=hash(held);
+ const normal=Buffer.alloc(8*1024**2+123,0x42),normalSha=hash(normal),held=Buffer.from('held secret attachment fixture'),heldSha=hash(held);
  raw.content.boards[0].row.bo_download_level=1;
  sourcePost.wr_file=1;
  Object.assign(raw.content.attachments[0],{sha256:heldSha,bytes:held.length});
@@ -360,6 +361,18 @@ test('verified editor image package binds each original image occurrence to held
  assert.equal(hash(readFileSync(join(bundle,'review.sqlite'))),built.database_sha256);
  const bundledDb=new DatabaseSync(join(bundle,'review.sqlite'),{readOnly:true});
  try{verifyDatabase(bundledDb);assert.equal(bundledDb.prepare('SELECT COUNT(*) AS n FROM legacy_service_image_bindings').get().n,2);assert.equal(bundledDb.prepare("SELECT COUNT(*) AS n FROM legacy_attachment_intake WHERE state='verified'").get().n,1)}finally{bundledDb.close()}
+ const unified=join(dir,'unified-r2'),bundleSha=hash(readFileSync(join(bundle,'complete.json'))),r2Args={bundle,bundleSha};
+ const previewR2=await runBundleR2(r2Args);assert.equal(previewR2.objects,3);assert.equal(previewR2.local_r2_verified,false);assert.ok(!existsSync(unified));
+ await assert.rejects(runBundleR2({...r2Args,bundleSha:'f'.repeat(64)}),/bundle_receipt_hash/);
+ await assert.rejects(runBundleR2({...r2Args,output:join(bundle,'unsafe'),confirm:'stage-local-r2'}),/bundle_new_output/);
+ const mirrorFile=join(bundle,'attachment-objects',readdirSync(join(bundle,'attachment-objects'))[0]);
+ writeFileSync(mirrorFile,Buffer.alloc(normal.length,0x41));
+ await assert.rejects(runBundleR2({...r2Args,output:unified,confirm:'stage-local-r2'}),/bundle_file_hash/);assert.ok(!existsSync(unified));
+ writeFileSync(mirrorFile,normal);
+ const unifiedResult=await runBundleR2({...r2Args,output:unified,confirm:'stage-local-r2'});
+ assert.equal(unifiedResult.objects,3);assert.equal(unifiedResult.bytes,normal.length+2*data.length);assert.equal(unifiedResult.local_r2_verified,true);assert.equal(unifiedResult.ordinary_files_downloadable,false);
+ assert.equal(hash(readFileSync(join(unified,'review.sqlite'))),built.database_sha256);assert.equal(hash(readFileSync(join(bundle,'review.sqlite'))),built.database_sha256);assert.equal(hash(readFileSync(mirrorFile)),normalSha);
+ await assert.rejects(runBundleR2({...r2Args,output:unified,confirm:'stage-local-r2'}),/bundle_new_output/);
  await assert.rejects(runImageIntake({...args,output,confirm:'stage-local-images'}),/new_private_output_required/);
  const limited=join(dir,'limited.sqlite');await backup(target,limited);if(process.platform!=='win32')chmodSync(limited,0o600);
  const small=new DatabaseSync(limited);small.prepare('UPDATE storage_quota SET max_bytes=1 WHERE id=1').run();small.close();

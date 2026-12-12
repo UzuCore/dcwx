@@ -53,7 +53,7 @@ export function planImageIntake(db,review,source,batchSha,actor,handle,unavailab
  check(q&&q.used_bytes+batch.expected_image_bytes<=q.max_bytes,'attachment_storage_limit');
  return {source,posts,summary:{posts:groups.size,images:requirements.length,bytes:batch.expected_image_bytes,quota_before:q.used_bytes,quota_after:q.used_bytes+batch.expected_image_bytes,remote_uploaded:false,public:false}};
 }
-function localR2(path){
+export function localR2(path){
  const require=createRequire(import.meta.url),wranglerRequire=createRequire(require.resolve('wrangler/package.json'));
  const {Miniflare}=wranglerRequire('miniflare');
  return new Miniflare({host:'127.0.0.1',port:0,resourcePersistencePath:path,logRequests:false,cf:false,enableDevRegistry:false,workers:[{config:{name:'legacy-image-local-only',compatibilityDate:'2025-01-01',manifest:{mainModule:'worker.mjs',modules:{'worker.mjs':{type:'esm',contents:"export default {fetch(){return new Response('Not found',{status:404})}}"}}},env:{FILES:{type:'r2',name:'cloudboard-files'}}},dev:{unsafeRegisterWorker:false}}]});
