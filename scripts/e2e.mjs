@@ -381,9 +381,19 @@ check('editor route scoped CSP',writeEditor.csp?.includes("style-src 'self' 'uns
 check('ordinary view CSP unchanged',!(await req(guest,'/')).csp?.includes("'unsafe-inline'"));
 check('guest write still forbidden',(await req(guest,'/board/free/write')).status===403);
 const richHtml='<h2>QA rich heading</h2><p><strong>RichTestNeedle</strong> <em>italics</em> <a href="javascript:alert(1)" onclick="alert(1)">unsafe link</a><script>QA_XSS_MARKER</script><img src=x onerror=alert(1)><a href="https://example.invalid/">safe link</a></p>';
-const richCreated=await req(admin,'/board/free/write','POST',{title:'QA rich editor',body:richHtml,body_format:'html'});
+check('ordinary link fields in write form',writeEditor.body.includes('name="link_1"')&&writeEditor.body.includes('name="link_2"'));
+check('unsafe related link rejected',(await req(admin,'/board/free/write','POST',{title:'QA bad link',body:'QA body',link_1:'javascript:alert(1)'})).status===400);
+const richCreated=await req(admin,'/board/free/write','POST',{title:'QA rich editor',body:richHtml,body_format:'html',link_1:'https://example.invalid/qa-link'});
 check('rich post created',richCreated.status===303&&!!richCreated.location);
 const richUrl=richCreated.location,richId=richUrl.split('/').at(-1);
+const clickJar=new Map();
+const click=await req(clickJar,richUrl+'/link/1');
+check('related link redirect',click.status===302&&click.location==='https://example.invalid/qa-link'&&click.cache?.includes('no-store'));
+check('repeat link still redirects',(await req(clickJar,richUrl+'/link/1')).status===302);
+let counted=false;
+for(let i=0;i<20&&!counted;i++){counted=(await req(guest,richUrl)).body.includes('클릭 1');if(!counted)await new Promise(ok=>setTimeout(ok,100));}
+check('link click persisted once',counted);
+check('missing link slot denied',(await req(guest,richUrl+'/link/2')).status===404);
 const richView=await req(guest,richUrl);
 check('rich formatting rendered',richView.status===200&&richView.body.includes('<strong>RichTestNeedle</strong>')&&richView.body.includes('<em>italics</em>')&&richView.body.includes('<h2>QA rich heading</h2>'));
 check('server removes script and dangerous URLs',!richView.body.includes('QA_XSS_MARKER')&&!richView.body.includes('href="javascript:')&&!richView.body.includes('onerror=')&&!richView.body.includes('onclick="alert'));
@@ -398,8 +408,12 @@ const richCopyPage=await req(admin,'/admin/posts/'+richId+'/copy'),richCopyToken
 check('rich copy form',(await req(admin,'/admin/posts/'+richId+'/copy')).status===200&&!!richCopyToken);
 const richCopied=await req(admin,'/admin/posts/'+richId+'/copy','POST',{source_id:'2',target_id:'2',request_id:richCopyToken});
 check('rich copy preserves formatting',richCopied.status===303&&(await req(guest,'/board/free/post/'+richCopied.location.split('/').at(-1))).body.includes('<u>EditedRichNeedle</u>'));
+const copiedLinkPage=await req(guest,'/board/free/post/'+richCopied.location.split('/').at(-1));
+check('post copy retains link but resets clicks',copiedLinkPage.body.includes('https://example.invalid/qa-link')&&copiedLinkPage.body.includes('클릭 0'));
 check('plain mode edit clears rich format',(await req(admin,richUrl+'/edit','POST',{title:'QA rich editor',body:'<b>plain text</b>',body_format:'text'})).status===303);
 check('plain mode preserves literal markup',(await req(guest,richUrl)).body.includes('&lt;b&gt;plain text&lt;/b&gt;'));
+check('activity page respects disabled setting',(await req(guest,'/online')).body.includes('방문 집계가 중지'));
+check('visit details present in admin statistics',(await req(admin,'/admin/stats')).body.includes('브라우저별 활동')&&(await req(admin,'/admin/stats')).body.includes('운영체제별 활동'));
 check('member block',(await req(admin,'/admin/users/'+uid,'POST',{display_name:'QA Member',level:'3',active:'0'})).status===303);
 check('session revoked',(await req(member,'/board/qa-board/write')).status===403);
 check('blocked login',(await req(member,'/login','POST',{account:'qa_member',password})).status===403);

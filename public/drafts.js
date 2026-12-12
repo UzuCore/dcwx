@@ -6,7 +6,7 @@
  if(!body||!fmt||!id||!revision)return;
  const status=tools.querySelector('[data-draft-status]'),picker=tools.querySelector('[data-draft-picker]'),select=tools.querySelector('[data-draft-select]');
  const url=tools.dataset.draftUrl,reply=tools.dataset.reply;
- const keys=['title','body','body_format','category','secret','pinned','extra_value_1','extra_value_2','extra_schema_1','extra_schema_2'];
+ const keys=['title','body','body_format','category','secret','pinned','extra_value_1','extra_value_2','extra_schema_1','extra_schema_2','link_1','link_2'];
  const editor=()=>window.tinymce?.get('cb-post-body');
  const capture=()=>{
   const ed=editor();

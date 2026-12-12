@@ -15,7 +15,9 @@ try{
  checkCurrentSchema(db,'0043_legacy_live_boards.sql');verifyDatabase(db);
  const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
  const tables=['legacy_complete_records','legacy_complete_media','legacy_complete_objects','legacy_archived_members','users','attachments','point_ledger','storage_quota'];
- const fingerprint=()=>tables.map(t=>hash(db.prepare('SELECT * FROM '+t).all()));
+ const quote=n=>'"'+n.replaceAll('"','""')+'"';
+ const selectors=tables.map(t=>'SELECT '+db.prepare('PRAGMA table_info('+quote(t)+')').all().map(c=>quote(c.name)).join(',')+' FROM '+quote(t));
+ const fingerprint=()=>selectors.map(q=>hash(db.prepare(q).all()));
  const before=fingerprint(),source='dcwx-org-selected',sourceId='root',target=419;
  const member=db.prepare("SELECT id,role,level,email_verified_at,active FROM users WHERE id=?").get(target);
  assert.equal(member.role,'member');assert.equal(member.level,2);assert.equal(member.active,1);assert.ok(member.email_verified_at);
@@ -29,6 +31,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0047_community_drafts.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0048_legacy_service_files.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0049_thread_privacy.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0050_visit_details_post_links.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO legacy_content_claims(source,source_id,user_id,actor_id) VALUES(?,?,?,1)').run(source,sourceId,target);
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprint(),before);
  for(const p of posts)assert.equal(db.prepare('SELECT author_id FROM posts WHERE id=?').get(p.id).author_id,target);

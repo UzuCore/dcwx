@@ -14,7 +14,9 @@ const {db}=restoreTrustedDump(join(root,'review.sql'));
 try{
  checkCurrentSchema(db,'0042_admin_google_link.sql');verifyDatabase(db);
  const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('boards','board_groups','audit_log','d1_migrations') ORDER BY name").all().map(x=>x.name);
- const fingerprint=()=>Object.fromEntries(tables.map(n=>[n,createHash('sha256').update(JSON.stringify(db.prepare('SELECT * FROM "'+n+'"').all())).digest('hex')]));
+ const quote=n=>'"'+n.replaceAll('"','""')+'"';
+ const selectors=tables.map(n=>[n,'SELECT '+db.prepare('PRAGMA table_info('+quote(n)+')').all().map(c=>quote(c.name)).join(',')+' FROM '+quote(n)]);
+ const fingerprint=()=>Object.fromEntries(selectors.map(([n,q])=>[n,createHash('sha256').update(JSON.stringify(db.prepare(q).all())).digest('hex')]));
  const before=fingerprint(),posts=db.prepare("SELECT p.*,b.slug FROM posts p JOIN boards b ON b.id=p.board_id JOIN legacy_complete_records r ON r.kind='post' AND r.target_id=p.id WHERE r.source='dcwx-org-selected' ORDER BY p.id").all();
  db.exec('PRAGMA foreign_keys=ON;BEGIN IMMEDIATE');
  db.exec(readFileSync(new URL('../migrations/0043_legacy_live_boards.sql',import.meta.url),'utf8'));
@@ -24,6 +26,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0047_community_drafts.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0048_legacy_service_files.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0049_thread_privacy.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0050_visit_details_post_links.sql',import.meta.url),'utf8'));
  const oldPublic=new Map(posts.map(p=>[p.id,db.prepare(archivePublicPresentationSql).all(1,p.slug,p.id)]));
  db.prepare('INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,?)').run('dcwx-org-selected',1);
  checkCurrentSchema(db);verifyDatabase(db);

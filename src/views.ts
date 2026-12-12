@@ -46,7 +46,7 @@ export function adminActiveSection(path:string,trash=false){
  const active=(url:string)=>url==='/admin/posts?trash=1'?path==='/admin/posts'&&trash:url==='/admin/posts'?path.startsWith(url)&&!trash:path===url||path.startsWith(url+'/');
  return adminSections.find(([, ,items])=>items.some(([url])=>active(url)))??null;
 }
-export function layout(title:string,body:string,viewer:Viewer|null,csrf:string,site:string,boards:Pick<Board,'slug'|'name'>[],admin=false,path='',trash=false,menus:{id?:number;title:string;href:string;parent_id?:number|null}[]=[]){
+export function layout(title:string,body:string,viewer:Viewer|null,csrf:string,site:string,boards:Pick<Board,'slug'|'name'>[],admin=false,path='',trash=false,menus:{id?:number;title:string;href:string;parent_id?:number|null}[]=[],online=false){
  type Item=[string,string,string];
  const auth=['/login','/register','/account/recover','/password-reset','/auth/google','/auth/naver','/auth/kakao'].includes(path);
  const current=(url:string)=>url==='/'||url==='/admin'||url==='/account'?path===url:url==='/admin/posts?trash=1'?path==='/admin/posts'&&trash:url==='/admin/posts'?path.startsWith(url)&&!trash:path===url||path.startsWith(url+'/');
@@ -55,7 +55,7 @@ export function layout(title:string,body:string,viewer:Viewer|null,csrf:string,s
  const activeSection=adminActiveSection(path,trash);
  const logo='<a href="/" class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M8 5h11l6 6v15H8z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M13 12h7m-7 5h7m-7 5h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="brand-text">'+e(site)+'<small>'+ (site==='CloudBoard'?'커뮤니티':'CloudBoard') +'</small></span></a>';
  const top:Item[]=[['/','홈','home'],...(viewer?.role==='admin'?[['/admin','관리자','dashboard'] as Item]:[])];
- const publicTop:Item[]=[['/','홈','home'],...boards.map(b=>['/board/'+b.slug,b.name,'boards'] as Item),...menus.filter(m=>!m.parent_id).map(m=>[m.href,m.title,'page'] as Item),['/polls','설문','stats'],['/latest-comments','최신 댓글','message'],['/search','통합 검색','search'],...(viewer?.role==='admin'?[['/admin','관리자','dashboard'] as Item]:[])];
+ const publicTop:Item[]=[['/','홈','home'],...boards.map(b=>['/board/'+b.slug,b.name,'boards'] as Item),...menus.filter(m=>!m.parent_id).map(m=>[m.href,m.title,'page'] as Item),['/polls','설문','stats'],['/latest-comments','최신 댓글','message'],['/search','통합 검색','search'],...(online?[['/online','접속 현황','stats'] as Item]:[]),...(viewer?.role==='admin'?[['/admin','관리자','dashboard'] as Item]:[])];
  const topNav='<nav aria-label="주 메뉴"><div class="'+(admin?'nav-pill':'public-nav')+'">'+(admin?top:publicTop).map(item=>navLink(item,admin?(item[0]==='/admin'||(item[2]==='boards'?path.startsWith('/board/'):current(item[0]))):current(item[0]))).join('')+'</div></nav>';
  const menuGroups=admin?'':menus.filter(m=>!m.parent_id&&menus.some(x=>x.parent_id===m.id)).map(m=>'<details class="menu-branch"><summary>'+e(m.title)+'</summary><div class="menu-children">'+menus.filter(x=>x.parent_id===m.id).map(x=>navLink([x.href,x.title,'page'])).join('')+'</div></details>').join('');
  const modeToggle=admin?'<button type="button" class="icon-button appearance-toggle" id="cb-appearance" aria-label="라이트 모드" aria-pressed="false" title="라이트 모드 전환" hidden><span class="mode-sun">'+uiIcon('sun')+'</span><span class="mode-moon">'+uiIcon('moon')+'</span></button>':'';

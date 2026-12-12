@@ -13,7 +13,12 @@ export function statsMarkup(data:Awaited<ReturnType<typeof loadStats>>,enabled:b
  '<div class="stats-chart-grid">'+trendChart('방문 활동 추이',data.rows,visitSeries,enabled?'기록된 5분 구간 활동 · 오늘은 집계 진행 중':'집계 중지 · 보존 기록만 표시, 0에는 미수집 포함')+trendChart('회원·게시판 활동 추이',data.rows,activitySeries,'선택 기간의 보존된 생성 기록 · 오늘은 진행 중'+(data.limited.some(Boolean)?' · 일부 이전 기록 누락 가능':''))+'</div>'+
  table(['날짜','첫 방문(근사)','비회원 활동','회원 활동','상한 구간','가입','게시글','댓글'],data.rows.map(r=>[e(fmtDate(dayStart(r.day))),num(r.first_visits),num(r.guests),num(r.members),num(r.capped),num(r.users),num(r.posts),num(r.comments)]))+
  '<div class="stats-chart-grid"><section class="chart-panel"><h2>시간대별 활동 (KST)</h2><p class="muted">선택 기간의 5분 구간 활동 합계</p>'+table(['시간','활동'],data.hours.map((n,i)=>[String(i).padStart(2,'0')+'시',operationMeter(n,Math.max(1,...data.hours))]))+'</section><section class="chart-panel"><h2>요일별 활동 (KST)</h2><p class="muted">선택 기간 합계 · 요일별 포함 날짜 수가 다를 수 있습니다.</p>'+table(['요일','활동'],data.weekdays.map((n,i)=>[['일','월','화','수','목','금','토'][i],operationMeter(n,Math.max(1,...data.weekdays))]))+'</section></div>'+
+ '<div class="stats-chart-grid">'+detailPanel('브라우저별 활동',data.browsers,{edge:'Edge',firefox:'Firefox',chrome:'Chrome',safari:'Safari',samsung:'Samsung Internet',opera:'Opera',other:'기타',unclassified:'이전 미분류'})+detailPanel('운영체제별 활동',data.systems,{android:'Android',ios:'iOS / iPadOS',windows:'Windows',mac:'macOS',linux:'Linux',other:'기타',unclassified:'이전 미분류'})+'</div><p class="muted">브라우저 및 운영체제는 요청의 대략적인 분류입니다. 이전 집계에는 분류 정보가 없으며, UA 원문은 저장하지 않습니다.</p>'+
  '<h2>게시판별 생성 기록 (상위 20)</h2><p class="muted">막대는 조회 기간 내 가장 많은 기록이 있는 게시판을 기준으로 비교합니다.</p>'+table(['게시판','게시글 기록','상대 활동량'],data.boards.map(b=>[link('/admin/boards/'+b.id,b.name),num(b.n),operationMeter(b.n,peak)]));
+}
+function detailPanel(title:string,rows:{key:string;n:number}[],labels:Record<string,string>){
+ const peak=Math.max(1,...rows.map(x=>x.n));
+ return '<section class="chart-panel"><h2>'+e(title)+'</h2>'+table(['분류','활동'],rows.map(x=>[e(labels[x.key]||x.key),operationMeter(x.n,peak)]))+'</section>';
 }
 const dateTime=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'medium',timeStyle:'medium'});
 const statusDate=(n:number)=>n>0?dateTime.format(new Date(n*1000)):'미확인';

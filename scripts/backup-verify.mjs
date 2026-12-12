@@ -36,6 +36,10 @@ export function verifyDatabase(db){
    try{counts[table]=Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n);}catch{throw Error('Required backup table unavailable: '+table);}
   }
   if(counts.operation_status!==1)throw Error('Operational status row missing');
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='post_link_quota'").get()){
+   if(db.prepare('SELECT COUNT(*) n FROM post_link_quota WHERE id=1').get().n!==1)throw Error('Link quota row missing');
+   if(db.prepare('SELECT 1 FROM visit_buckets WHERE browser_edge+browser_firefox+browser_chrome+browser_safari+browser_samsung+browser_opera+browser_other>guests+members OR os_android+os_ios+os_windows+os_mac+os_linux+os_other>guests+members LIMIT 1').get())throw Error('Visit dimension counts exceed total');
+  }
   if(db.prepare('SELECT 1 FROM posts p WHERE p.comment_count<>(SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id AND c.deleted=0) LIMIT 1').get())throw Error('Materialized comment count mismatch');
   const hasLegacyAttachments=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_attachment_intake'").get();
   const hasComplete=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_complete_objects'").get();
