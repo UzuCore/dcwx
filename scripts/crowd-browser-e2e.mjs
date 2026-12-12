@@ -26,7 +26,8 @@ try{
  const check=(label,ok)=>{assert.ok(ok,label);console.log('PASS '+label);count++};
  const width=(n,height=900,scale=1)=>call('Emulation.setDeviceMetricsOverride',{width:n,height,deviceScaleFactor:scale,mobile:false});
  const motion=value=>call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value}]});
- const info=()=>ev("(()=>{const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height}};const shell=document.querySelector('.shell'),header=document.querySelector('header'),footer=document.querySelector('footer'),layer=document.querySelector('.public-crowd'),gl=document.querySelector('[data-crowd-webgl]');return {viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,shell:rect(shell),header:rect(header),footer:rect(footer),layer:layer&&getComputedStyle(layer).display,renderer:layer?.dataset.crowdRenderer,gl:gl&&({...rect(gl),pixels:gl.width*gl.height,events:getComputedStyle(gl).pointerEvents}),scissors:window.__cbScissors,canvas:[...document.querySelectorAll('[data-crowd-side]')].map(c=>({...rect(c),pixels:c.width*c.height,events:getComputedStyle(c).pointerEvents})),toggle:document.querySelector('[data-crowd-toggle]')?.hidden}})()");
+ const info=()=>ev("(()=>{const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height}};const shell=document.querySelector('.shell'),header=document.querySelector('header'),footer=document.querySelector('footer'),layer=document.querySelector('.public-crowd'),gl=document.querySelector('[data-crowd-webgl]');return {viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,shell:rect(shell),header:rect(header),nav:rect(header.querySelector('nav')),main:rect(document.querySelector('main')),footer:rect(footer),layer:layer&&getComputedStyle(layer).display,renderer:layer?.dataset.crowdRenderer,gl:gl&&({...rect(gl),pixels:gl.width*gl.height,events:getComputedStyle(gl).pointerEvents}),scissors:window.__cbScissors,canvas:[...document.querySelectorAll('[data-crowd-side]')].map(c=>({...rect(c),pixels:c.width*c.height,events:getComputedStyle(c).pointerEvents})),toggle:document.querySelector('[data-crowd-toggle]')?.hidden}})()");
+ const aligned=m=>[m.header,m.nav,m.shell,m.footer].every(r=>r&&Math.abs(r.left-m.main.left)<1&&Math.abs(r.right-m.main.right)<1);
  const shot=async clip=>(await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,clip})).data;
  const gutterShots=async()=>{const m=await info(),h=m.gl.height;return [await shot({x:0,y:0,width:Math.floor(m.shell.left)-2,height:h,scale:1}),await shot({x:Math.ceil(m.shell.right)+2,y:0,width:m.viewport-Math.ceil(m.shell.right)-2,height:h,scale:1})]};
  const frames=async()=>JSON.stringify(await gutterShots());
@@ -40,6 +41,7 @@ try{
  await nav('/');await wait(ready3d);
  const centered=await info();
  check('1920 centered header, shell and footer',centered.shell.width===1180&&centered.header.width===1180&&centered.footer.width===1180&&Math.abs(centered.shell.left-(centered.viewport-centered.shell.width)/2)<1);
+ check('home header, menu bar and view panel have identical horizontal bounds',aligned(centered));
  check('one WebGL2 canvas, fallback released, no pointer events',centered.renderer==='three'&&centered.gl&&centered.gl.events==='none'&&centered.canvas.every(c=>c.pixels===1&&c.width===0)&&centered.gl.pixels<=1910000&&centered.scroll===centered.viewport);
  check('renderer scissor confines both gutters',centered.scissors.some(([x,y,w])=>x===0&&w<=centered.shell.left+1&&w>0)&&centered.scissors.some(([x,y,w])=>x>=centered.shell.right-1&&w>0));
  check('original 3D walkers rendered on both sides',await nonempty());
@@ -56,9 +58,10 @@ try{
  const saved=await ev("JSON.parse(sessionStorage.getItem('cb-crowd-state-v1'))");
  check('per-tab state contains black shirts, caps and poses',saved.length===2&&saved.every(rows=>rows.length>=2&&rows.some(p=>p.shirt===0)&&rows.some(p=>p.color===1)&&rows.every(p=>(p.shirt===null||p.shirt===0)&&Number.isFinite(p.x)&&Number.isFinite(p.phase)&&Number.isFinite(p.heading))));
  const shadowImages=await gutterShots();
- const shadowCount=await ev("(async()=>{const images="+JSON.stringify(shadowImages)+",rows="+JSON.stringify(saved)+",out=[];for(let side=0;side<2;side++){const i=new Image();i.src='data:image/png;base64,'+images[side];await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(const p of rows[side]){const x=p.x*(c.width+2)-(side?2:0),y=p.y*c.height;for(let dy=13;dy<=35;dy++)for(let dx=38;dx<=72;dx++){const px=Math.round(x+dx*p.scale),py=Math.round(y+dy*p.scale);if(px<0||px>=c.width||py<0||py>=c.height)continue;const k=(py*c.width+px)*4,r=d[k],b=d[k+2];if(r>=135&&r<=223&&b-r>=3&&b-r<=30)n++}}out.push(n)}return out})()");
- check('long directional ground shadows extend far beyond feet on both sides',shadowCount.every(n=>n>15));
+ const shadowCount=await ev("(async()=>{const images="+JSON.stringify(shadowImages)+",rows="+JSON.stringify(saved)+",out=[];for(let side=0;side<2;side++){const i=new Image();i.src='data:image/png;base64,'+images[side];await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(const p of rows[side]){const x=p.x*(c.width+2)-(side?2:0),y=p.y*c.height;for(let dy=-4;dy<=17;dy++)for(let dx=16;dx<=43;dx++){const px=Math.round(x+dx*p.scale),py=Math.round(y+dy*p.scale);if(px<0||px>=c.width||py<0||py>=c.height)continue;const k=(py*c.width+px)*4,r=d[k],b=d[k+2];if(r>=208&&r<=239&&b-r>=2&&b-r<=12)n++}}out.push(n)}return out})()");
+ check('pale directional ground shadows are visible beside both crowds',shadowCount.every(n=>n>15));
  await nav('/board/free');await wait(ready3d);const persisted=await frames();await delay(300);check('pause persists across public pages',persisted===await frames()&&await ev("localStorage.getItem('cb-crowd-paused')==='1'"));
+ check('board list matches menu edges',aligned(await info()));
  const captureState=async()=>ev("(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));return JSON.parse(sessionStorage.getItem('cb-crowd-state-v1'))})()");
  const sameRoster=(a,b)=>a.length===b.length&&a.every((rows,side)=>rows.length===b[side].length&&rows.every((p,i)=>Object.keys(p).every(k=>p[k]===null?p[k]===b[side][i][k]:typeof p[k]==='number'&&Math.abs(p[k]-b[side][i][k])<.00001)));
  check('same walkers, position, direction and pose after page navigation',sameRoster(saved,await captureState()));
@@ -68,9 +71,13 @@ try{
  await nav('/board/free');await wait(ready3d);
  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:legacy.identifier});
  check('legacy colored shirts migrate to black without changing positions or hats',sameRoster(saved,await captureState()));
+ const postPath=await ev("[...document.querySelectorAll('main a[href^=\"/board/free/post/\"]')].find(a=>/pagination-/.test(a.textContent))?.getAttribute('href')");
+ assert.match(postPath,/^\/board\/free\/post\/\d+$/);
+ await nav(postPath);await wait(ready3d);
+ check('post view matches menu edges and keeps crowd state',aligned(await info())&&sameRoster(saved,await captureState()));
  await ev("document.querySelector('[data-crowd-toggle]').click()");await delay(450);check('resume restarts walking',persisted!==await frames());
  await width(1366);await delay(350);const narrowDesktop=await info();check('1366 centered and clipped to gutters',narrowDesktop.shell.width===1180&&narrowDesktop.gl.width===narrowDesktop.viewport&&narrowDesktop.scissors.some(([x,y,w])=>x===0&&w<=narrowDesktop.shell.left+1&&w>0)&&narrowDesktop.scissors.some(([x,y,w])=>x>=narrowDesktop.shell.right-1&&w>0)&&narrowDesktop.scroll===narrowDesktop.viewport);await capture('desktop-1366');
- for(const n of [1280,1024,768,390,320]){await width(n);await wait(released);const m=await info();check('responsive '+n+'px: no crowd or page overflow',m.layer==='none'&&m.toggle&&!m.gl&&m.canvas.every(c=>c.pixels===1)&&m.scroll<=m.viewport+1&&m.shell.width<=m.viewport+1&&Math.abs(m.shell.left-(m.viewport-m.shell.width)/2)<1)}
+ for(const n of [1280,1024,768,390,320]){await width(n);await wait(released);const m=await info();check('responsive '+n+'px: aligned menu and view, no crowd or page overflow',aligned(m)&&m.layer==='none'&&m.toggle&&!m.gl&&m.canvas.every(c=>c.pixels===1)&&m.scroll<=m.viewport+1&&m.shell.width<=m.viewport+1&&Math.abs(m.shell.left-(m.viewport-m.shell.width)/2)<1)}
  await capture('mobile-320');
  const previousRequests=requests.filter(u=>u.includes('/crowd-3d.js')).length;await nav('/');await delay(200);check('mobile navigation does not fetch Three.js',requests.filter(u=>u.includes('/crowd-3d.js')).length===previousRequests);
  await width(1920,1080,2);await wait(ready3d);const retina=await info();check('high DPI canvas pixel budget',retina.gl.pixels<=1910000);
@@ -80,9 +87,27 @@ try{
  await delay(100);const hidden=await frames();await delay(300);check('hidden-tab event stops rendering',hidden===await frames());
  await ev("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))");
  await delay(450);check('visible-tab event resumes rendering',hidden!==await frames());
+ // Seed nearby walkers for a deterministic conversation fixture. All other
+ // visual tests above use the ordinary randomized roster.
+ const conversationSeed=await call('Page.addScriptToEvaluateOnNewDocument',{source:"try{const k='cb-crowd-state-v1',v=JSON.parse(sessionStorage.getItem(k));if(v){for(const a of v){a.forEach((p,i)=>{p.x=i<2?.45+i*.065:.72;p.y=i<2?.5:.10+i*.058;p.angle=i===0?0:Math.PI;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8})}sessionStorage.setItem(k,JSON.stringify(v))}}catch{}"});
+ await nav('/');await wait(ready3d);
+ await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:conversationSeed.identifier});
+ const bubbleQuery=".crowd-talk-area[data-crowd-talk-area=left] .crowd-talk:not([hidden])";
+ const bubbleState=()=>ev("(()=>{const b=document.querySelector("+JSON.stringify(bubbleQuery)+");if(!b)return null;const r=b.getBoundingClientRect(),a=b.parentElement.getBoundingClientRect();return {dots:+b.dataset.dots,speaker:b.dataset.speaker,visible:[...b.children].filter(s=>getComputedStyle(s).visibility!=='hidden').length,inside:r.left>=a.left&&r.right<=a.right&&r.top>=a.top&&r.bottom<=a.bottom,events:getComputedStyle(b).pointerEvents}})()");
+ await wait("!!document.querySelector("+JSON.stringify(bubbleQuery)+")");
+ const stages=new Set(),speakers=new Set(),end=Date.now()+13000;
+ while(Date.now()<end){const b=await bubbleState();if(!b)break;assert.equal(b.visible,b.dots);assert.ok(b.inside&&b.events==='none');stages.add(b.dots);speakers.add(b.speaker);if(stages.size===3&&speakers.size===2)break;await delay(75)}
+ check('nearby walkers alternate speech bubbles with one two three dots',stages.size===3&&speakers.size===2);
+ await capture('conversation-1920');
+ await ev("document.querySelector('[data-crowd-toggle]').click()");
+ const stillBubble=await bubbleState();await delay(350);check('speech bubble animation pauses with crowd',JSON.stringify(stillBubble)===JSON.stringify(await bubbleState()));
+ await ev("document.querySelector('[data-crowd-toggle]').click()");
+ await wait("!document.querySelector("+JSON.stringify(bubbleQuery)+")");
+ check('speech bubble clears after conversation',!await bubbleState());
  await ev("document.querySelector('[data-crowd-webgl]').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()");
  await wait("document.querySelector('.public-crowd')?.dataset.crowdRenderer==='2d'&&!document.querySelector('[data-crowd-webgl]')&&document.querySelector('[data-crowd-side]').width>1");
  check('context loss gracefully uses 2D fallback',await ev("(()=>[...document.querySelectorAll('[data-crowd-side]')].every(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((v,i)=>i%4===3&&v>0)}))()"));
+ check('fallback retains a single pair of clipped conversation overlays',await ev("document.querySelectorAll('.crowd-talk-area').length===2&&document.querySelectorAll('.crowd-talk').length===4"));
  await width(1920);await nav('/login');check('login contains no crowd assets or layer',await ev("!document.querySelector('[data-crowd-side]')&&!document.querySelector('script[src^=\"/crowd.js\"]')"));
  await ev("(()=>{const f=document.querySelector('form[action=\"/login\"]');f.elements.account.value="+JSON.stringify(creds.username)+";f.elements.password.value="+JSON.stringify(creds.password)+";f.requestSubmit()})()");
  await wait("location.pathname!=='/login'&&document.readyState==='complete'");

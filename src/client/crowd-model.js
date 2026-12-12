@@ -152,7 +152,7 @@ export function createModelResources(){
  const hatGeometry=makeHat();
  const shadowGeometry=new PlaneGeometry(1.5,.95);
  // Analytic soft ground-contact shadow: no external image or shadow map.
- const shadowMaterial=new MeshBasicMaterial({color:0x424b58,transparent:true,opacity:.23,depthWrite:false,side:DoubleSide});
+ const shadowMaterial=new MeshBasicMaterial({color:0x555555,transparent:true,opacity:.08,depthWrite:false,side:DoubleSide});
  shadowMaterial.onBeforeCompile=shader=>{
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 cbUv;').replace('#include <begin_vertex>','#include <begin_vertex>\ncbUv=uv;');
   shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 cbUv;').replace('#include <opaque_fragment>','diffuseColor.a *= 1.0-smoothstep(0.05,1.0,length((cbUv-0.5)*2.0));\n#include <opaque_fragment>');

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Vector3,DirectionalLight} from 'three';
 import {createModelResources,createPerson,posePerson,shirtField,shirtPalette,walkerShirt} from '../src/client/crowd-model.js';
-import {fitCrowdShadow,crowdSunPosition} from '../src/client/crowd-3d.js';
+import {fitCrowdShadow,crowdSunPosition,crowdShadowOpacity} from '../src/client/crowd-3d.js';
 
 test('original crowd mesh is closed, connected, bounded and smoothly weighted',()=>{
  const resources=createModelResources(),g=resources.body;
@@ -88,9 +88,9 @@ test('short-sleeved shirts have distinct collars, sleeves and hems with the orig
 test('directional shadow frustum encloses walkers, caps and gutter ground',()=>{
  const light=new DirectionalLight();
  light.position.set(...crowdSunPosition);
- const previous=Math.hypot(65,52)/117;
- const longer=Math.hypot(light.position.x,light.position.z)/light.position.y;
- assert.ok(longer/previous>=2.5&&longer/previous<=3,'long shadows from low-angle light');
+ const length=Math.hypot(light.position.x,light.position.z)/light.position.y;
+ assert.ok(length>=.9&&length<=1.05,'moderate reference-like shadow length');
+ assert.ok(crowdShadowOpacity>=.10&&crowdShadowOpacity<=.15,'subtle reference-like opacity');
  try{
   for(const [w,h] of [[2.5,45],[11,50],[45,120]]){
    fitCrowdShadow(light,w,h);

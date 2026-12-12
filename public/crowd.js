@@ -38,6 +38,64 @@
   if(roster.length===2)try{sessionStorage.setItem(stateKey,JSON.stringify(roster))}catch{}
  }
  const random=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ // One small speech bubble per close pair. Both renderers share the same
+ // proximity, duration and cooldown rules; no separate timer or requests.
+ function createTalk(side){
+  const area=document.createElement('div');area.className='crowd-talk-area';area.dataset.crowdTalkArea=side===0?'left':'right';area.setAttribute('aria-hidden','true');
+  const bubbles=Array.from({length:2},()=>{
+   const b=document.createElement('div');b.className='crowd-talk';b.dataset.crowdTalk='';b.hidden=true;
+   for(let i=0;i<3;i++)b.appendChild(document.createElement('span'));
+   area.appendChild(b);return b;
+  });
+  layer.appendChild(area);
+  const cooldown=new WeakMap(),headings=new Map(),pairs=[];
+  let clock=0;
+  const distance=(a,b)=>Math.hypot(a.x-b.x,(a.y-b.y)*1.25);
+  function step(people,dt){
+   clock+=dt;headings.clear();
+   for(let i=pairs.length-1;i>=0;i--){
+    const p=pairs[i];p.elapsed+=dt;
+    if(!people.includes(p.a)||!people.includes(p.b)||p.elapsed>=p.duration||distance(p.a,p.b)>43){
+     cooldown.set(p.a,clock+8);cooldown.set(p.b,clock+8);pairs.splice(i,1);
+    }
+   }
+   const busy=new Set(pairs.flatMap(p=>[p.a,p.b]));
+   if(dt>0&&pairs.length<2){
+    // Pick the closest available neighbors; don't interrupt a pair twice.
+    const candidates=[];
+    for(let i=0;i<people.length;i++)for(let j=i+1;j<people.length;j++){
+     const a=people[i],b=people[j];
+     if(busy.has(a)||busy.has(b)||(cooldown.get(a)??0)>clock||(cooldown.get(b)??0)>clock)continue;
+     const d=distance(a,b);if(d<=30)candidates.push({a,b,d});
+    }
+    candidates.sort((a,b)=>a.d-b.d);
+    for(const {a,b} of candidates){
+     if(pairs.length>=2)break;
+     if(busy.has(a)||busy.has(b))continue;
+     pairs.push({a,b,elapsed:0,duration:random(2.8,3.6)});busy.add(a);busy.add(b);
+    }
+   }
+   for(const {a,b} of pairs){
+    const angle=Math.atan2((b.y-a.y)/.72,b.x-a.x);
+    headings.set(a,angle);headings.set(b,angle+Math.PI);
+   }
+   return headings;
+  }
+  function draw(w,h){
+   for(let i=0;i<bubbles.length;i++){
+    const bubble=bubbles[i],pair=pairs[i];bubble.hidden=!pair;
+    if(!pair)continue;
+    const speaker=Math.floor(pair.elapsed/1.2)%2?pair.b:pair.a;
+    const scale=speaker.scale??speaker.size/37;
+    bubble.dataset.dots=String(1+Math.floor((pair.elapsed%1.2)/.4));
+    bubble.dataset.speaker=speaker===pair.a?'a':'b';
+    const x=clamp(speaker.x-13,2,Math.max(2,w-28)),y=clamp(speaker.y-48*scale-14,3,Math.max(3,h-22));
+    const transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';
+    if(bubble.style.transform!==transform)bubble.style.transform=transform;
+   }
+  }
+  return {step,draw,dispose(){area.remove();pairs.length=0;headings.clear()}};
+ }
  const colors=[
   {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce'},
   {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',hat:'#191919'},
@@ -55,9 +113,9 @@
   const g=c.getContext('2d');
   g.translate(72,18);g.scale(72,18);
   const fade=g.createRadialGradient(0,0,.12,0,0,1);
-  fade.addColorStop(0,'rgba(66,75,88,.32)');
-  fade.addColorStop(.66,'rgba(66,75,88,.24)');
-  fade.addColorStop(1,'rgba(66,75,88,0)');
+  fade.addColorStop(0,'rgba(85,85,85,.14)');
+  fade.addColorStop(.66,'rgba(85,85,85,.12)');
+  fade.addColorStop(1,'rgba(85,85,85,0)');
   g.fillStyle=fade;g.beginPath();g.arc(0,0,1,0,Math.PI*2);g.fill();
   return shadowSprite=c;
  }
@@ -78,7 +136,7 @@
   const stepX=swing*side*4.8,stepY=swing*(front*2.8-.5);
   // Contact shadow only. Long shadows are drawn separately to avoid clipping
   // to the small cached character sprites.
-  g.fillStyle='rgba(66,75,88,.17)';g.beginPath();g.ellipse(24,47,8.0,2.2,0,0,Math.PI*2);g.fill();
+  g.fillStyle='rgba(85,85,85,.08)';g.beginPath();g.ellipse(24,47,8.0,2.2,0,0,Math.PI*2);g.fill();
   const limb=(x,y,ex,ey,r,fill)=>shape(fill,()=>{
    const dx=ex-x,dy=ey-y,n=Math.hypot(dx,dy)||1,nx=-dy/n*r,ny=dx/n*r;
    g.moveTo(x+nx,y+ny);g.quadraticCurveTo((x+ex)/2+nx,(y+ey)/2+ny,ex+nx,ey+ny);
@@ -132,11 +190,14 @@
   const g=canvas.getContext('2d',{alpha:true});if(!g)return null;
   g.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
   const count=clamp(Math.round(w*h/30000),2,12);
-  return {canvas,g,w,h,people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count,canvas.dataset.crowdSide==='right'?1:0))};
+  const side=canvas.dataset.crowdSide==='right'?1:0;
+  return {canvas,g,w,h,talk:createTalk(side),people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count,side))};
  }
  function advance(world,dt){
   const {people,w,h,g}=world;
+  const talking=world.talk.step(people,dt);
   for(const p of people){
+   if(talking.has(p))continue;
    if(p.rest>0){p.rest=Math.max(0,p.rest-dt);continue}
    p.until-=dt;
    if(p.until<=0){p.until=random(3.5,9);p.angle+=random(-1.15,1.15);if(Math.random()<.23){p.rest=random(.8,2.8);continue}}
@@ -150,16 +211,17 @@
   g.clearRect(0,0,w,h);
   // The long shadows all point in the same world-space light direction.
   for(const p of people){
-   g.save();g.translate(p.x,p.y);g.rotate(.415);
-   g.drawImage(longShadow(),-p.size*.12,-p.size*.13,p.size*1.95,p.size*.26);
+   g.save();g.translate(p.x,p.y);g.rotate(.178);
+   g.drawImage(longShadow(),-p.size*.12,-p.size*.12,p.size*1.15,p.size*.24);
    g.restore();
   }
   // Nearer walkers overlap farther ones naturally.
   for(const p of [...people].sort((a,b)=>a.y-b.y)){
-   const dir=(Math.round(p.angle/(Math.PI/4))%8+8)%8,pose=p.rest>0?PHASES:Math.floor(p.phase);
+   const dir=(Math.round((talking.get(p)??p.angle)/(Math.PI/4))%8+8)%8,pose=p.rest>0||talking.has(p)?PHASES:Math.floor(p.phase);
    const img=sprite(p.palette,dir,pose);
    g.drawImage(img,p.x-p.size*24/56,p.y-p.size*47/56,p.size*48/56,p.size);
   }
+  world.talk.draw(w,h);
  }
  const running=()=>alive&&eligible.matches&&!paused&&!document.hidden&&(threeWorld!==null||worlds.length>0);
  function stop(){if(frame)cancelAnimationFrame(frame);frame=0;last=0}
@@ -170,11 +232,11 @@
  }
  function start(){if(!frame&&running())frame=requestAnimationFrame(tick)}
  function release3d(){const previous=threeWorld;threeWorld=null;previous?.dispose();delete layer.dataset.crowdRenderer}
- function clear2d(){worlds=[];sprites.clear();for(const c of sides){c.width=1;c.height=1}}
+ function clear2d(){for(const w of worlds)w.talk.dispose();worlds=[];sprites.clear();for(const c of sides){c.width=1;c.height=1}}
  function fallback(){remember();failed=true;release3d();refresh()}
  function load3d(){
   if(loading)return;loading=true;
-  import('/crowd-3d.js?v=3').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
+  import('/crowd-3d.js?v=4').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
  }
  function refresh(){
   stop();toggle.hidden=!eligible.matches;
@@ -184,12 +246,12 @@
   if(!failed){
    if(!threeModule){load3d();return}
    try{
-    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster);clear2d();layer.dataset.crowdRenderer='three'}
+    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster,createTalk);clear2d();layer.dataset.crowdRenderer='three'}
     threeWorld.resize();start();return;
    }catch{failed=true;release3d()}
   }
   layer.dataset.crowdRenderer='2d';
-  remember();worlds=sides.map(createWorld).filter(Boolean);
+  remember();clear2d();worlds=sides.map(createWorld).filter(Boolean);
   for(const w of worlds)advance(w,0);
   start();
  }

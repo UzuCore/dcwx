@@ -4,7 +4,10 @@ import {createModelResources,createPerson,posePerson,walkerShirt} from './crowd-
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),random=(a,b)=>a+Math.random()*(b-a);
 const turn=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
 const tilt=Math.PI/5.4,vertical=Math.sin(tilt),pixelsPerUnit=18;
-export const crowdSunPosition=[-150,100,-120];
+// Reference screen: a pale, almost horizontal shadow, roughly one
+// character's projected height, rather than an exaggerated long cast.
+export const crowdSunPosition=[-92,100,-30];
+export const crowdShadowOpacity=.13;
 const chooseColor=()=>{const r=Math.random();return r<.70?0:r<.82?1:r<.90?2:r<.96?3:4};
 // Fit the directional shadow camera to the actual gutter, including the
 // highest hat and the cast-shadow padding, rather than the full viewport.
@@ -20,7 +23,7 @@ export function fitCrowdShadow(sun,halfW,halfH){
  Object.assign(camera,{left:left-1,right:right+1,bottom:bottom-1,top:top+1,near:Math.max(.1,near-2),far:far+2});
  camera.updateProjectionMatrix();
 }
-export function createCrowd3d(layer,onLost,saved=[]){
+export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>new Map(),draw(){},dispose(){}})){
  const canvas=document.createElement('canvas');canvas.setAttribute('data-crowd-webgl','');canvas.setAttribute('aria-hidden','true');
  let renderer,resources,floorGeometry,floorMaterial,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
  const lost=event=>{event.preventDefault();if(!disposed)onLost()};
@@ -32,7 +35,7 @@ export function createCrowd3d(layer,onLost,saved=[]){
   renderer.setClearColor(0x000000,0);renderer.autoClear=false;renderer.sortObjects=true;renderer.shadowMap.enabled=true;renderer.shadowMap.type=PCFShadowMap;
   resources=createModelResources();
   floorGeometry=new PlaneGeometry(1,1);
-  floorMaterial=new ShadowMaterial({color:0x424b58,opacity:.31,depthWrite:false});
+  floorMaterial=new ShadowMaterial({color:0x555555,opacity:crowdShadowOpacity,depthWrite:false});
   layer.appendChild(canvas);
  }catch(error){
   disposed=true;canvas.removeEventListener('webglcontextlost',lost);resources?.dispose();floorGeometry?.dispose();floorMaterial?.dispose();renderer?.dispose();renderer?.forceContextLoss();canvas.remove();
@@ -48,7 +51,7 @@ export function createCrowd3d(layer,onLost,saved=[]){
   scene.add(sun,sun.target);
   const floor=new Mesh(floorGeometry,floorMaterial);
   floor.rotation.x=-Math.PI/2;floor.position.y=-.025;floor.receiveShadow=true;floor.frustumCulled=false;floor.renderOrder=-2;scene.add(floor);
-  return {scene,camera,sun,floor,people:[],side,x:0,w:0,h:0};
+  return {scene,camera,sun,floor,people:[],talk:createTalk(side),side,x:0,w:0,h:0};
  };
  worlds=[makeWorld(0),makeWorld(1)];
  function makeWalker(world,index,count){
@@ -92,7 +95,13 @@ export function createCrowd3d(layer,onLost,saved=[]){
   render(0);
  }
  function update(world,dt){
+  const talking=world.talk.step(world.people,dt);
   for(const p of world.people){
+   if(dt<=0)continue;
+   if(talking.has(p)){
+    p.heading+=turn(p.heading,talking.get(p))*Math.min(1,dt*6);
+    p.amount*=Math.max(0,1-dt*9);place(world,p);continue;
+   }
    const margin=26*p.scale+6;
    p.until-=dt;
    if(p.rest>0)p.rest=Math.max(0,p.rest-dt);
@@ -110,13 +119,14 @@ export function createCrowd3d(layer,onLost,saved=[]){
    p.phase=(p.phase+dt*(.75+p.speed*.019)*p.amount)%1;
    place(world,p);
   }
+  world.talk.draw(world.w,world.h);
  }
  function render(dt){
   if(disposed||!width||!height)return;
   renderer.setScissorTest(false);renderer.setViewport(0,0,width,height);renderer.clear(true,true,false);
   renderer.setScissorTest(true);
   for(const w of worlds){
-   if(!w.people.length||!w.w)continue;
+   if(!w.people.length||!w.w){w.talk.step(w.people,0);w.talk.draw(w.w,w.h);continue}
    update(w,dt);renderer.setViewport(w.x,0,w.w,w.h);renderer.setScissor(w.x,0,w.w,w.h);renderer.render(w.scene,w.camera);
   }
   renderer.setScissorTest(false);
@@ -128,7 +138,7 @@ export function createCrowd3d(layer,onLost,saved=[]){
  }
  function dispose(){
   if(disposed)return;disposed=true;canvas.removeEventListener('webglcontextlost',lost);
-  for(const w of worlds){for(const p of w.people)p.dispose();w.sun.shadow.dispose();w.scene.clear();w.people.length=0}
+  for(const w of worlds){w.talk.dispose();for(const p of w.people)p.dispose();w.sun.shadow.dispose();w.scene.clear();w.people.length=0}
   resources.dispose();floorGeometry.dispose();floorMaterial.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();worlds=[];
  }
  return {resize,render,snapshot,dispose};
