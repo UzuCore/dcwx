@@ -34,6 +34,8 @@ test('walkers have independent rigs, opposing arms and legs, idle and outline bi
   assert.ok(a.leftLeg.rotation.x>.4&&a.rightLeg.rotation.x<-.4);
   assert.ok(a.leftArm.rotation.x<-.3&&a.rightArm.rotation.x>.3);
   assert.equal(b.leftLeg.rotation.x,0);
+  assert.equal(a.head.children.filter(o=>o.isMesh&&o.name==='eyes').length,1);
+  assert.ok(a.head.getObjectByName('eyes').geometry===resources.eyeGeometry);
   assert.equal(a.root.children[0].skeleton,a.root.children[1].skeleton);
   assert.notEqual(a.skeleton,b.skeleton);
   posePerson(a,0,0);assert.equal(a.root.position.y,0);assert.equal(a.leftLeg.rotation.x,0);

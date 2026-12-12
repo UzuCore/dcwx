@@ -22,7 +22,7 @@ export function fitCrowdShadow(sun,halfW,halfH){
  Object.assign(camera,{left:left-1,right:right+1,bottom:bottom-1,top:top+1,near:Math.max(.1,near-2),far:far+2});
  camera.updateProjectionMatrix();
 }
-export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>new Map(),draw(){},dispose(){}})){
+export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>new Map(),draw(){},dispose(){}}),separate=()=>{}){
  const canvas=document.createElement('canvas');canvas.setAttribute('data-crowd-webgl','');canvas.setAttribute('aria-hidden','true');
  let renderer,resources,floorGeometry,floorMaterial,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
  const lost=event=>{event.preventDefault();if(!disposed)onLost()};
@@ -56,7 +56,7 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
  function makeWalker(world,index,count){
   const prior=saved[world.side]?.[index],shirt=prior?prior.shirt:walkerShirt(index),color=prior?.color??(index===1?1:shirt===null?chooseColor():Math.random()<.25?1:0),person=createPerson(resources,color,shirt),scale=prior?.scale??random(.90,1.13);
   person.group.scale.setScalar(scale);
-  const margin=26*scale+6,angle=random(0,Math.PI*2);
+  const margin=Math.min(26*scale+6,world.w/2,world.h/2),angle=random(0,Math.PI*2);
   const p={...person,color,scale,x:clamp(prior?prior.x*world.w:random(margin,Math.max(margin,world.w-margin)),margin,world.w-margin),y:clamp(prior?prior.y*world.h:(index+.5)*world.h/count+random(-22,22),margin,world.h-margin),angle:prior?.angle??angle,heading:prior?.heading??angle,speed:prior?.speed??random(12,24),phase:prior?.phase??Math.random(),amount:prior?.amount??1,rest:prior?.rest??0,until:prior?.until??random(3,8)};
   world.scene.add(person.group);return p;
  }
@@ -76,18 +76,20 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
   fitCrowdShadow(world.sun,halfW,groundHalfH);
   const count=w<64||h<180?0:clamp(Math.round(w*h/30000),2,12);
   while(world.people.length>count){const p=world.people.pop();world.scene.remove(p.group);p.dispose()}
-  for(const p of world.people){const margin=26*p.scale+6;p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,margin,h-margin);place(world,p)}
+  for(const p of world.people){const margin=Math.min(26*p.scale+6,w/2,h/2);p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,margin,h-margin);place(world,p)}
   while(world.people.length<count){const p=makeWalker(world,world.people.length,count);world.people.push(p);place(world,p)}
  }
  function resize(){
   const bounds=layer.getBoundingClientRect(),shell=document.querySelector('.public-shell')?.getBoundingClientRect();
-  if(worlds.some(w=>w.people.length))snapshot();
-  width=Math.floor(bounds.width);height=Math.floor(bounds.height);
-  if(!width||!height||!shell)return;
+  const nextWidth=Math.floor(bounds.width),nextHeight=Math.floor(bounds.height);
+  if(!nextWidth||!nextHeight||!shell)return;
   // One shared WebGL2 context. Only the two exterior scissor rectangles
   // are rendered. The center is cleared transparent and stays untouched.
   const gutterLeft=Math.max(0,Math.floor(shell.left-bounds.left)),gutterRight=Math.max(0,Math.floor(bounds.right-shell.right));
-  pixelRatio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(1900000/(width*height)));
+  const nextRatio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(1900000/(nextWidth*nextHeight)));
+  if(nextWidth===width&&nextHeight===height&&nextRatio===pixelRatio&&gutterLeft===worlds[0].w&&gutterRight===worlds[1].w)return;
+  if(worlds.some(w=>w.people.length))snapshot();
+  width=nextWidth;height=nextHeight;pixelRatio=nextRatio;
   renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);
   sizeWorld(worlds[0],0,gutterLeft,height);
   sizeWorld(worlds[1],width-gutterRight,gutterRight,height);
@@ -99,12 +101,11 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
    if(dt<=0)continue;
    if(talking.has(p)){
     p.heading+=turn(p.heading,talking.get(p))*Math.min(1,dt*6);
-    p.amount*=Math.max(0,1-dt*9);place(world,p);continue;
+    p.amount*=Math.max(0,1-dt*9);if(p.amount<.005)p.amount=0;continue;
    }
-   const margin=26*p.scale+6;
-   p.until-=dt;
+   const margin=Math.min(26*p.scale+6,world.w/2,world.h/2);
    if(p.rest>0)p.rest=Math.max(0,p.rest-dt);
-   else if(p.until<=0){
+   else if((p.until-=dt)<=0){
     p.until=random(3.5,9);p.angle+=random(-1.2,1.2);
     if(Math.random()<.22)p.rest=random(.9,2.4);
    }
@@ -116,8 +117,8 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
    if(ny<margin&&Math.sin(p.angle)<0||ny>world.h-margin&&Math.sin(p.angle)>0)p.angle=-p.angle;
    p.x=clamp(nx,margin,world.w-margin);p.y=clamp(ny,margin,world.h-margin);
    p.phase=(p.phase+dt*(.75+p.speed*.019)*p.amount)%1;
-   place(world,p);
   }
+  if(dt>0){separate(world.people,world.w,world.h,talking,dt);for(const p of world.people)place(world,p)}
   world.talk.draw(world.w,world.h);
  }
  function render(dt){

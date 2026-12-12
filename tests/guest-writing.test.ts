@@ -34,6 +34,14 @@ test('guest credentials are salted separately, sentinel has no sessions or point
   assert.equal(db.prepare('SELECT count(*) n FROM users WHERE id=-1').get()?.n,0);
   db.exec("UPDATE boards SET guest_write=1,guest_comment=1,write_points=10,comment_points=5 WHERE id=2;UPDATE settings SET value='1' WHERE key='points_enabled'");
   const id=Number(post.get('Guest',first)?.id);
+  // Search by the displayed guest nickname, not the locked sentinel user.
+  const {searchQuery}=await import('../src/search.ts');
+  for(const query of ['Guest','!guest-writer']){
+   const q=searchQuery({uid:0,admin:false,level:0},query,'author',501);
+   const rows=db.prepare(q.sql).all(...q.args);
+   if(query==='Guest')assert.ok(rows.some(r=>r.id===id&&r.display_name==='Guest'&&r.profile_public===0));
+   else assert.ok(!rows.some(r=>r.id===id));
+  }
   const comment=db.prepare("INSERT INTO comments(post_id,author_id,body,guest_name,guest_password_hash) VALUES(?,-1,'Guest comment','Other guest',?) RETURNING id");
   const cid=Number(comment.get(id,second)?.id);
   assert.ok(id>0&&cid>0);

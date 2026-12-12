@@ -19,7 +19,8 @@ import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImagesSql, type PostImageR
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
 import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH_TAKE, type SearchMode } from './search';
 import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
-import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent } from './site-content';
+import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent, type MenuItem } from './site-content';
+import {loadHomeContent} from './home-page-data';
 import { loadPageFrame, loadSearchFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, type NavBoard, type Setting } from './page-data';
 import {guestAllowed,guestGate,guestName,guestPassword,guestCredentials,guestAuthorLabel,GUEST_AUTHOR,type GuestFields} from './guest-writing';
 import {linkValues,linkFields,linkMarkup,linkSlot,linkReadSql,linkUrl,linkEvent,recordLink,type PostLinks} from './post-links';
@@ -54,7 +55,7 @@ import {issuePasswordReset,completePasswordReset} from './password-reset';
 import {replyEnabled,replyId,replyRootSql,replyParentSql,replyChildrenSql,replyMarkup,type ReplyLink} from './post-replies';
 import {commentVisible,commentSecret,postReplyDepth} from './comment-privacy';
 import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
-import {homeConfig,validHomeConfig,HOME_KEYS,loadHomeRows,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
+import {homeConfig,validHomeConfig,HOME_KEYS,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListQuery,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchivePresentation,archiveAdminSourceSql,archiveSourceBoardSql,archiveSourcePostSql,archiveInventorySql,type ArchiveInventoryRow,type ArchiveListMode,type ArchiveMediaRow,type PublishedArchiveBoard,type PublishedArchivePost} from './legacy-archive';
 import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql} from './legacy-archive';
@@ -105,10 +106,10 @@ async function pageFrame(c:C,home=false,slug?:string){
  const [s,boards,groups,board]=await Promise.all([settings(c),visibleBoards(c),home?all<Group>(c,groupsSql,isAdmin(c)?1:0,viewer(c)?.id??0,level(c)):Promise.resolve([]),slug===undefined?Promise.resolve(null):findBoard(c,slug)]);
  return {settings:s,boards,groups,board};
 }
-async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|500=200,admin=false){
+async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|500=200,admin=false,homeMenus?:MenuItem[]){
  const {settings:s,boards}=admin?{settings:await settings(c),boards:[]}:await pageFrame(c);
  c.header('Cache-Control','private, no-store');
- const menus=!admin&&s.site_content_enabled==='1'?await publishedMenu(c.env.DB,level(c),now()):[];
+ const menus=!admin&&s.site_content_enabled==='1'?(homeMenus??await publishedMenu(c.env.DB,level(c),now())):[];
  if(!admin&&s.visit_stats_enabled==='1'){
   const event=visitEvent(c.req.method,c.req.path,status,now(),getCookie(c,'cb_visit_bucket')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''),!!viewer(c));
   if(event){cookie(c,'cb_visit_bucket',String(event.bucket),172800);c.executionCtx.waitUntil(recordVisit(c.env.DB,event,c.req.header('User-Agent')||'').catch(()=>console.warn('CloudBoard visit aggregation failed')));}
@@ -202,10 +203,10 @@ app.get('/board/:slug/rss',c=>rss(c,c.req.param('slug')));
 app.get('/',async c=>{
  const {groups,boards,settings:s}=await pageFrame(c,true);
  const enabled=s.site_content_enabled==='1',config=homeConfig(s);
- const [promotions,rows]=await Promise.all([enabled?Promise.all([published(c.env.DB,'banner',level(c),now(),4),published(c.env.DB,'popup',level(c),now(),3)]):Promise.resolve([[],[]] as [SiteContent[],SiteContent[]]),loadHomeRows(c.env.DB,config,level(c))]);
- const [banners,popups]=promotions,feed=homeFeed(config,rows);
+ const {banners,popups,menus,rows}=await loadHomeContent(c.env.DB,config,level(c),now(),enabled);
+ const feed=homeFeed(config,rows);
  const boardList=groups.map(g=>'<h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span></a>').join('')+'</div>').join('')||'<p>게시판이 없습니다.</p>';
- return page(c,'커뮤니티',homePromotions(banners,popups)+(config.home_layout==='boards-first'?boardList+feed:feed+boardList));
+ return page(c,'커뮤니티',homePromotions(banners,popups)+(config.home_layout==='boards-first'?boardList+feed:feed+boardList),200,false,menus);
 });
 app.get('/faq',async c=>{
  if((await settings(c)).site_content_enabled!=='1')return error(c,'페이지가 없습니다.',404);

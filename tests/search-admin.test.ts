@@ -12,7 +12,7 @@ function fixture(){
  return db;
 }
 const actor={uid:2,admin:false,level:2};
-function search(db:DatabaseSync,viewer=actor,q='Needle',mode:'all'|'title'|'body'='all',before=501,board=''){
+function search(db:DatabaseSync,viewer=actor,q='Needle',mode:'all'|'title'|'body'|'author'='all',before=501,board=''){
  const x=searchQuery(viewer,q,mode,before,board);return db.prepare(x.sql).all(...x.args) as unknown as SearchRow[];
 }
 test('bounded cursor and pagination',()=>{
@@ -44,6 +44,16 @@ test('search plan uses bounded primary-key range',()=>{
  const db=fixture(),x=searchQuery(actor,'Needle','all',501);
  const plan=db.prepare('EXPLAIN QUERY PLAN '+x.sql).all(...x.args).map(r=>String(r.detail)).join(' ');
  assert.match(plan,/SEARCH p USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)/);assert.ok(!plan.includes('SCAN p'));db.close();
+});
+test('board-scoped search never bypasses gates',()=>{
+ const db=fixture(),slug=String(db.prepare('SELECT slug FROM boards WHERE id=2').get()!.slug);
+ try{
+  assert.deepEqual(search(db,actor,'Needle','all',501,slug).map(x=>x.id),[1]);
+  assert.deepEqual(search(db,actor,'Needle','body',501,'locked'),[]);
+  assert.deepEqual(search(db,actor,'title','title',501,'locked').map(x=>[x.id,x.readable]),[[3,0]]);
+  assert.deepEqual(search(db,actor,'title','title',501,'hidden'),[]);
+  assert.deepEqual(search(db,actor,'title','title',501,'nonexistent'),[]);
+ }finally{db.close()}
 });
 test('audit exact action index and cursor ordering; capped dashboard records',()=>{
  const db=fixture();

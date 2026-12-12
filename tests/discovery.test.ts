@@ -4,6 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {homeConfig,validHomeConfig,homeQueries,loadHomeRows,homeFeed,boardCandidatesSql,boardOrder,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW,type HomeRow} from '../src/discovery.ts';
 import {searchQuery} from '../src/search.ts';
+import {loadHomeContent} from '../src/home-page-data.ts';
+import {published,publishedMenu} from '../src/site-content.ts';
 
 function fixture(){
  const db=new DatabaseSync(':memory:');
@@ -38,6 +40,28 @@ test('home respects current board permission, secret, paid and deleted state acr
  assert.equal(rows(db,0).length,0);
  db.exec("UPDATE settings SET value='0' WHERE key='points_enabled'");
  assert.ok(rows(db,0).some(x=>x.id===5));db.close();
+});
+test('home content combines feed, promotions and menu into one bounded D1 call',async()=>{
+ const sql=fixture();
+ try{
+  sql.exec("INSERT INTO site_content(kind,slug,title,body,href,enabled,min_level,sort_order,starts_at,ends_at,updated_by) VALUES('banner','qa-banner','Banner','Body','/board/free',1,0,1,0,0,1),('banner','qa-locked','Locked banner','Hidden','/board/free',1,4,2,0,0,1),('popup','qa-popup','Popup','Body','/',1,0,1,0,0,1),('popup','qa-expired','Expired','Hidden','/',1,0,2,0,10,1),('menu','qa-menu','Menu','','/board/free',1,0,1,0,0,1),('menu','qa-hidden','Hidden menu','','/board/hidden',1,0,2,0,0,1)");
+  let trips=0,queries=0;
+  type Stmt={query:string;args:(string|number)[]};
+  const read=(s:Stmt)=>{queries++;return {results:sql.prepare(s.query).all(...s.args)}};
+  const fake={
+   prepare(query:string){return {bind(...args:(string|number)[]){return {query,args,async all(){trips++;return read({query,args})}}}}},
+   async batch(statements:Stmt[]){trips++;return statements.map(read)}
+  } as unknown as D1Database;
+  const config=homeConfig({}),ts=100,level=0;
+  const old={banners:await published(fake,'banner',level,ts,4),popups:await published(fake,'popup',level,ts,3),menus:await publishedMenu(fake,level,ts),rows:await loadHomeRows(fake,config,level)};
+  assert.equal(trips,4);const beforeQueries=queries;trips=queries=0;
+  const next=await loadHomeContent(fake,config,level,ts,true);
+  assert.deepEqual(next,old);assert.equal(trips,1);assert.equal(queries,beforeQueries);
+  assert.equal(next.banners.length,1);assert.equal(next.popups.length,1);assert.equal(next.menus.length,1);
+  trips=queries=0;
+  const disabled=await loadHomeContent(fake,homeConfig({...config,home_latest:'0',home_popular:'0',home_notice:'0'}),level,ts,false);
+  assert.deepEqual(disabled,{banners:[],popups:[],menus:[],rows:[]});assert.equal(trips,0);
+ }finally{sql.close()}
 });
 test('discovery and ranking candidates use bounded indexes and retain older notices',()=>{
  const db=fixture();

@@ -22,7 +22,7 @@
    const raw=sessionStorage.getItem(stateKey);if(!raw||raw.length>16000)return [];
    const v=JSON.parse(raw);
    if(!Array.isArray(v)||v.length!==2)return [];
-   return v.map(a=>Array.isArray(a)&&a.length<=12&&a.every(p=>validWalker(p))?a.map(validWalker):[]);
+   return v.map(a=>Array.isArray(a)&&a.length<=12?a.map(validWalker).filter(Boolean):[]);
   }catch{return []}
  }
  let roster=readState();
@@ -38,6 +38,26 @@
   if(roster.length===2)try{sessionStorage.setItem(stateKey,JSON.stringify(roster))}catch{}
  }
  const random=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ // Gentle ground-plane separation. Do not push a talking pair apart;
+ // other walkers move around them. A fixed index tie-break resolves
+ // exact overlaps without introducing random jitter.
+ function separate(people,w,h,talking,dt){
+  if(dt<=0)return;
+  for(let i=0;i<people.length;i++)for(let j=i+1;j<people.length;j++){
+   const a=people[i],b=people[j],fixedA=talking.has(a),fixedB=talking.has(b);
+   if(fixedA&&fixedB)continue;
+   const dx=b.x-a.x,dy=(b.y-a.y)/.72,dist2=dx*dx+dy*dy;
+   const target=16*((a.scale??a.size/37)+(b.scale??b.size/37))/2;
+   if(dist2>=target*target)continue;
+   const dist=Math.sqrt(dist2),nx=dist>1e-5?dx/dist:0,ny=dist>1e-5?dy/dist:1;
+   const push=Math.min(target-dist,32*dt)/(fixedA||fixedB?1:2);
+   for(const [p,sign,fixed] of [[a,-1,fixedA],[b,1,fixedB]]){
+    if(fixed)continue;
+    const margin=Math.min(p.scale===undefined?p.size*.55+5:26*p.scale+6,w/2,h/2);
+    p.x=clamp(p.x+sign*nx*push,margin,w-margin);p.y=clamp(p.y+sign*ny*push*.72,margin,h-margin);
+   }
+  }
+ }
  // One small speech bubble per close pair. Both renderers share the same
  // proximity, duration and cooldown rules; no separate timer or requests.
  function createTalk(side){
@@ -66,7 +86,7 @@
     for(let i=0;i<people.length;i++)for(let j=i+1;j<people.length;j++){
      const a=people[i],b=people[j];
      if(busy.has(a)||busy.has(b)||(cooldown.get(a)??0)>clock||(cooldown.get(b)??0)>clock)continue;
-     const d=distance(a,b);if(d<=30)candidates.push({a,b,d});
+     const d=distance(a,b);if(d>=12&&d<=30)candidates.push({a,b,d});
     }
     candidates.sort((a,b)=>a.d-b.d);
     for(const {a,b} of candidates){
@@ -83,12 +103,13 @@
   }
   function draw(w,h){
    for(let i=0;i<bubbles.length;i++){
-    const bubble=bubbles[i],pair=pairs[i];bubble.hidden=!pair;
+    const bubble=bubbles[i],pair=pairs[i];if(bubble.hidden===!!pair)bubble.hidden=!pair;
     if(!pair)continue;
     const speaker=Math.floor(pair.elapsed/1.2)%2?pair.b:pair.a;
     const scale=speaker.scale??speaker.size/37;
-    bubble.dataset.dots=String(1+Math.floor((pair.elapsed%1.2)/.4));
-    bubble.dataset.speaker=speaker===pair.a?'a':'b';
+    const dots=String(1+Math.floor((pair.elapsed%1.2)/.4)),who=speaker===pair.a?'a':'b';
+    if(bubble.dataset.dots!==dots)bubble.dataset.dots=dots;
+    if(bubble.dataset.speaker!==who)bubble.dataset.speaker=who;
     const x=clamp(speaker.x-13,2,Math.max(2,w-28)),y=clamp(speaker.y-48*scale-14,3,Math.max(3,h-22));
     const transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';
     if(bubble.style.transform!==transform)bubble.style.transform=transform;
@@ -177,7 +198,7 @@
   sprites.set(id,canvas);return canvas;
  }
  function makePerson(w,h,index,count,side){
-  const prior=roster[side]?.[index],size=prior?prior.scale*37:random(33,42),margin=size*.55+5;
+  const prior=roster[side]?.[index],size=prior?prior.scale*37:random(33,42),margin=Math.min(size*.55+5,w/2,h/2);
   const y=clamp(prior?prior.y*h:(index+.5)*h/count+random(-28,28),margin,h-margin);
   const roll=Math.random(),shirt=prior?prior.shirt:index%2===0?0:null,color=prior?.color??(index===1?1:shirt!==null?roll<.25?1:0:roll<.68?0:roll<.81?1:roll<.89?2:roll<.96?3:4);
   return {x:clamp(prior?prior.x*w:random(margin,Math.max(margin,w-margin)),margin,w-margin),y,size,palette:shirt!==null?5+Number(color===1):color,color,shirt,angle:prior?.heading??random(0,Math.PI*2),speed:prior?.speed??random(10,21),phase:prior?prior.phase*PHASES:random(0,8),until:prior?.until??random(2,7),rest:prior?.rest??0};
@@ -201,13 +222,14 @@
    if(p.rest>0){p.rest=Math.max(0,p.rest-dt);continue}
    p.until-=dt;
    if(p.until<=0){p.until=random(3.5,9);p.angle+=random(-1.15,1.15);if(Math.random()<.23){p.rest=random(.8,2.8);continue}}
-   const margin=p.size*.55+5,dx=Math.cos(p.angle)*p.speed*dt,dy=Math.sin(p.angle)*p.speed*dt*.75;
+   const margin=Math.min(p.size*.55+5,w/2,h/2),dx=Math.cos(p.angle)*p.speed*dt,dy=Math.sin(p.angle)*p.speed*dt*.75;
    const nx=p.x+dx,ny=p.y+dy;
    if(nx<margin||nx>w-margin)p.angle=Math.PI-p.angle;
    if(ny<margin||ny>h-margin)p.angle=-p.angle;
    p.x=clamp(nx,margin,w-margin);p.y=clamp(ny,margin,h-margin);
    p.phase=(p.phase+dt*(4.2+p.speed*.13))%PHASES;
   }
+  separate(people,w,h,talking,dt);
   g.clearRect(0,0,w,h);
   // The long shadows all point in the same world-space light direction.
   for(const p of people){
@@ -236,7 +258,7 @@
  function fallback(){remember();failed=true;release3d();refresh()}
  function load3d(){
   if(loading)return;loading=true;
-  import('/crowd-3d.js?v=5').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
+  import('/crowd-3d.js?v=6').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
  }
  function refresh(){
   stop();toggle.hidden=!eligible.matches;
@@ -246,7 +268,7 @@
   if(!failed){
    if(!threeModule){load3d();return}
    try{
-    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster,createTalk);clear2d();layer.dataset.crowdRenderer='three'}
+    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster,createTalk,separate);clear2d();layer.dataset.crowdRenderer='three'}
     threeWorld.resize();start();return;
    }catch{failed=true;release3d()}
   }
@@ -265,6 +287,6 @@
  eligible.addEventListener('change',refresh);
  document.addEventListener('visibilitychange',()=>{if(document.hidden){stop();remember()}else if(!threeWorld&&!worlds.length)refresh();else start()});
  addEventListener('pagehide',()=>{remember();alive=false;stop();if(resize)cancelAnimationFrame(resize);resize=0;release3d();clear2d()});
- addEventListener('pageshow',event=>{if(event.persisted){roster=readState();alive=true;refresh()}});
+ addEventListener('pageshow',event=>{if(event.persisted){roster=readState();try{paused=localStorage.getItem(key)==='1'}catch{}alive=true;refresh()}});
  refresh();
 })();

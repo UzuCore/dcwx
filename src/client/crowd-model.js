@@ -7,14 +7,17 @@ const blend=(a,b,k)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const ease=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
 function ellipsoid(x,y,z,rx,ry,rz){
- const k0=Math.hypot(x/rx,y/ry,z/rz);
- const k1=Math.hypot(x/(rx*rx),y/(ry*ry),z/(rz*rz));
+ // All samples are in a tiny, fixed model-space box. Direct squared norms
+ // avoid Math.hypot's overflow/underflow normalization on each SDF sample.
+ const a=x/rx,b=y/ry,c=z/rz,d=a/rx,e=b/ry,f=c/rz;
+ const k0=Math.sqrt(a*a+b*b+c*c),k1=Math.sqrt(d*d+e*e+f*f);
  return k1>1e-8?k0*(k0-1)/k1:-Math.min(rx,ry,rz);
 }
 function capsule(x,y,z,ax,ay,az,bx,by,bz,r0,r1){
  const dx=bx-ax,dy=by-ay,dz=bz-az;
  const t=clamp(((x-ax)*dx+(y-ay)*dy+(z-az)*dz)/(dx*dx+dy*dy+dz*dz),0,1);
- return Math.hypot(x-ax-dx*t,y-ay-dy*t,z-az-dz*t)-(r0+(r1-r0)*t);
+ const u=x-ax-dx*t,v=y-ay-dy*t,w=z-az-dz*t;
+ return Math.sqrt(u*u+v*v+w*w)-(r0+(r1-r0)*t);
 }
 const arm=(x,y,z)=>capsule(Math.abs(x),y,z,.32,1.42,0,.46,.91,.035,.144,.135);
 const leg=(x,y,z)=>capsule(Math.abs(x),y,z,.175,.69,0,.196,.19,.055,.168,.151);
@@ -38,7 +41,7 @@ export function makeBodyGeometry(){
   const key=Math.min(ids[a],ids[b])*grid.length+Math.max(ids[a],ids[b]);
   if(edgeCache.has(key))return edgeCache.get(key);
   const t=values[a]/(values[a]-values[b]),p=points[a],q=points[b],x=p[0]+(q[0]-p[0])*t,y=p[1]+(q[1]-p[1])*t,z=p[2]+(q[2]-p[2])*t;
-  const n=.001,dx=surface(x+n,y,z)-surface(x-n,y,z),dy=surface(x,y+n,z)-surface(x,y-n,z),dz=surface(x,y,z+n)-surface(x,y,z-n),len=Math.hypot(dx,dy,dz)||1;
+  const n=.001,dx=surface(x+n,y,z)-surface(x-n,y,z),dy=surface(x,y+n,z)-surface(x,y-n,z),dz=surface(x,y,z+n)-surface(x,y,z-n),len=Math.sqrt(dx*dx+dy*dy+dz*dz)||1;
   const vi=verts.length/3;verts.push(x,y,z);normals.push(dx/len,dy/len,dz/len);
   // Smooth skinning in shoulder, neck and hip regions. Joint order:
   // root, head, left arm, right arm, left leg, right leg.
@@ -54,9 +57,12 @@ export function makeBodyGeometry(){
   if(dx*dx+dy*dy+dz*dz===0)return;
   if(dx*normals[ai]+dy*normals[ai+1]+dz*normals[ai+2]<0)indices.push(a,c,b);else indices.push(a,b,c);
  }
+ const stride=sx*sy;
  for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
-  const ids=offsets.map(([a,b,c])=>index(i+a,j+b,k+c)),v=ids.map(id=>grid[id]);
-  if(v.every(n=>n>=0)||v.every(n=>n<0))continue;
+  const id=index(i,j,k),ids=[id,id+1,id+1+sx,id+sx,id+stride,id+stride+1,id+stride+sx+1,id+stride+sx];
+  let mask=0;for(let n=0;n<8;n++)if(grid[ids[n]]<0)mask|=1<<n;
+  if(mask===0||mask===255)continue;
+  const v=ids.map(id=>grid[id]);
   const points=offsets.map(([a,b,c])=>[x0+(i+a)*step,y0+(j+b)*step,z0+(k+c)*step]);
   for(const t of tetra){
    const inside=t.filter(n=>v[n]<0),outside=t.filter(n=>v[n]>=0);
@@ -148,7 +154,12 @@ export function createModelResources(){
  const materials=palette.map(color=>new MeshToonMaterial({color,gradientMap:gradient}));
  const shirts=shirtPalette.map(color=>shirtMaterial(color,gradient));
  const ink=new MeshBasicMaterial({color:0x282923,side:BackSide}),eyeMaterial=new MeshBasicMaterial({color:0x20211d}),hatMaterial=new MeshToonMaterial({color:0x191919,gradientMap:gradient});
- const eyeGeometry=new SphereGeometry(.035,8,6);
+ // Both fixed eyes share a single geometry and a single draw call.
+ const eyes=[-.103,.103].map(x=>{
+  const g=new SphereGeometry(.035,8,6);g.scale(.9,1.05,.48);
+  g.translate(x,1.943-1.53,.004+.414*Math.sqrt(1-(x/.445)**2-(.038/.437)**2));return g;
+ });
+ const eyeGeometry=mergeGeometries(eyes);for(const g of eyes)g.dispose();
  const hatGeometry=makeHat();
  const shadowGeometry=new PlaneGeometry(1.5,.95);
  // Analytic soft ground-contact shadow: no external image or shadow map.
@@ -172,10 +183,7 @@ export function createPerson(resources,color,shirt=null){
  const pelvis=bone('body',0,0,0,body),head=bone('head',0,1.53,0,pelvis),leftArm=bone('left-arm',-.32,1.42,0,pelvis),rightArm=bone('right-arm',.32,1.42,0,pelvis),leftLeg=bone('left-leg',-.175,.69,0,pelvis),rightLeg=bone('right-leg',.175,.69,0,pelvis);
  const skeleton=new Skeleton([pelvis,head,leftArm,rightArm,leftLeg,rightLeg]);
  root.add(body,outline);root.updateMatrixWorld(true);body.bind(skeleton);outline.bind(skeleton,body.bindMatrix);
- for(const x of [-.103,.103]){
-  const eye=new Mesh(resources.eyeGeometry,resources.eyeMaterial);
-  eye.position.set(x,1.943-1.53,.004+.414*Math.sqrt(1-(x/.445)**2-(.038/.437)**2));eye.scale.set(.9,1.05,.48);head.add(eye);
- }
+ const eyes=new Mesh(resources.eyeGeometry,resources.eyeMaterial);eyes.name='eyes';head.add(eyes);
  if(color===1){const hat=new Mesh(resources.hatGeometry,resources.hatMaterial);hat.name='cap';hat.castShadow=true;head.add(hat)}
  const shadow=new Mesh(resources.shadowGeometry,resources.shadowMaterial);
  shadow.rotation.x=-Math.PI/2;shadow.position.y=.008;shadow.renderOrder=-1;

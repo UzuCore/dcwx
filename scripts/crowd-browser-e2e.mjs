@@ -104,6 +104,18 @@ try{
  await ev("document.querySelector('[data-crowd-toggle]').click()");
  await wait("!document.querySelector("+JSON.stringify(bubbleQuery)+")");
  check('speech bubble clears after conversation',!await bubbleState());
+ const overlapSeed=await call('Page.addScriptToEvaluateOnNewDocument',{source:"try{const k='cb-crowd-state-v1',v=JSON.parse(sessionStorage.getItem(k));if(v){for(const a of v){a.forEach((p,i)=>{p.x=i<2?.45:.77;p.y=i<2?.5:.08+i*.06;p.angle=0;p.heading=0;p.speed=18;p.amount=0;p.rest=2.8;p.until=8})}sessionStorage.setItem(k,JSON.stringify(v))}}catch{}"});
+ await nav('/');await wait(ready3d);
+ await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:overlapSeed.identifier});
+ let separation=0;
+ for(let i=0;i<8&&separation<10;i++){
+  // Capture after a sustained interval; rapid stop/resume polling
+  // would starve the software GPU's animation ticks.
+  await delay(900);
+  const [a,b]=(await captureState())[0],m=await info();
+  separation=Math.hypot((a.x-b.x)*m.shell.left,(a.y-b.y)*m.gl.height/.72);
+ }
+ check('coincident resting walkers separate without teleporting or blocking conversation ('+separation.toFixed(1)+'px)',separation>=10&&separation<=35);
  await ev("document.querySelector('[data-crowd-webgl]').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()");
  await wait("document.querySelector('.public-crowd')?.dataset.crowdRenderer==='2d'&&!document.querySelector('[data-crowd-webgl]')&&document.querySelector('[data-crowd-side]').width>1");
  check('context loss gracefully uses 2D fallback',await ev("(()=>[...document.querySelectorAll('[data-crowd-side]')].every(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((v,i)=>i%4===3&&v>0)}))()"));
