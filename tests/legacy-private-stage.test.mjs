@@ -15,8 +15,12 @@ import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehear
 import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
 import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
 import {runBundleR2} from '../scripts/legacy-bundle-r2.mjs';
-import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListSql,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchiveBody} from '../src/legacy-archive.ts';
-import {navSql} from '../src/page-data.ts';
+import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListSql,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchiveBody,archiveAdminSourceSql,archivePostListQuery,renderArchivePresentation,archiveInventorySql} from '../src/legacy-archive.ts';
+import {navSql,groupsSql} from '../src/page-data.ts';
+import {restoreLegacyPresentation,legacySourceLocation} from '../src/legacy-presentation.ts';
+import {searchQuery} from '../src/search.ts';
+import {homeConfig,homeQueries} from '../src/discovery.ts';
+import {latestCommentsSql} from '../src/activity-extras.ts';
 import {prepareRemoteReplay} from '../scripts/legacy-remote-plan.mjs';
 import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
 
@@ -203,6 +207,12 @@ test('complete offline archive maps every original post and comment, preserves s
  const presented=renderArchiveBody(secret,adminFiles);
  assert.ok(presented.includes('/archive-image/'+secret.id+'/'+image.id));
  assert.ok(!presented.includes(actualFile.name));
+ const original=target.prepare(archiveAdminSourceSql).get(1,secret.id);
+ assert.ok(original.source_body.includes('/data/editor/a/one.png'));
+ assert.equal(target.prepare(archiveAdminSourceSql).get(2,secret.id),undefined);
+ const restored=await restoreLegacyPresentation(secret.id,original,adminFiles);
+ assert.ok(restored.includes('/archive-image/'+secret.id+'/'+image.id));
+ assert.ok(!restored.includes('/data/editor/'));assert.ok(!restored.includes('remote.invalid/image.png'));
  assert.equal(target.prepare(archiveMediaListSql).all(2,secret.id).length,0);
  const available=adminFiles.find(r=>r.available),missing=adminFiles.find(r=>!r.available);
  assert.ok(target.prepare(archiveMediaGetSql).get(1,secret.id,available.id)?.object_key.startsWith('legacy-complete/'));
@@ -231,8 +241,21 @@ test('complete offline archive maps every original post and comment, preserves s
  target.prepare(publish).run(1,'a'.repeat(64));
  const board=target.prepare(archiveBoardReadSql).get(1,'patch');assert.ok(board);
  assert.ok(target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
+ assert.ok(target.prepare(groupsSql).all(0,0,0).some(g=>g.id===target.prepare('SELECT group_id FROM boards WHERE id=?').get(board.id).group_id));
  const publicPosts=target.prepare(archivePostListSql).all(1,board.id,'','%',20,0);assert.equal(publicPosts.length,1);
- assert.ok(target.prepare(archivePostReadSql).get(1,'patch',publicPosts[0].id));
+ const pub=target.prepare(archivePostReadSql).get(1,'patch',publicPosts[0].id);assert.ok(pub);
+ assert.equal(await renderArchivePresentation(pub,[],pub),'<p>Safe <strong>notice</strong></p>');
+ assert.equal(target.prepare(archivePostListQuery('body','comments')).all(1,board.id,'Safe','%Safe%',20,0).length,1);
+ const guest={uid:0,admin:false,level:0};
+ const search=(s)=>{const q=searchQuery(guest,s,'all',501);return target.prepare(q.sql).all(...q.args)};
+ assert.ok(search('Historical notice').some(x=>x.id===pub.id&&x.readable===1));
+ assert.ok(!search('Source').some(x=>x.id===secret.id));
+ const feed=()=>homeQueries(homeConfig({}),0).flatMap(q=>target.prepare(q.sql).all(...q.args));
+ assert.ok(feed().some(x=>x.id===pub.id));assert.ok(!feed().some(x=>x.id===secret.id));
+ assert.ok(target.prepare(latestCommentsSql).all(501,0,0).some(x=>x.post_id===pub.id));
+ assert.ok(!target.prepare(latestCommentsSql).all(501,0,0).some(x=>x.post_id===secret.id));
+ const inventory=target.prepare(archiveInventorySql).all(1);
+ assert.equal(inventory.length,1);assert.equal(inventory[0].posts,2);assert.equal(inventory[0].comments,4);assert.equal(inventory[0].held_threads,1);assert.equal(inventory[0].files,1);assert.equal(inventory[0].images,1);assert.equal(inventory[0].missing,1);assert.equal(inventory[0].unresolved,1);assert.equal(target.prepare(archiveInventorySql).all(2).length,0);
  assert.equal(target.prepare(archivePublicPresentationSql).all(1,'patch',secret.id).length,0);
  assert.equal(target.prepare(archivePublicBodyImageSql).get(10,secret.id,image.id),undefined);
  assert.equal(target.prepare(archivePostReadSql).get(10,'patch',secret.id),undefined);
@@ -242,8 +265,24 @@ test('complete offline archive maps every original post and comment, preserves s
  target.prepare('UPDATE legacy_archive_publications SET active=0').run();
  assert.equal(target.prepare(archiveBoardReadSql).get(10,'patch'),undefined);
  assert.ok(!target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
+ assert.ok(!search('Historical notice').some(x=>x.id===pub.id));
+ assert.ok(!feed().some(x=>x.id===pub.id));
+ assert.ok(!target.prepare(latestCommentsSql).all(501,0,0).some(x=>x.post_id===pub.id));
  assert.throws(()=>target.prepare('UPDATE legacy_archive_publications SET active=1').run(),/legacy_review_immutable/);
  verifyDatabase(target);
+});
+test('historical presentation restores only whitelisted formatting and exact source image identities',async()=>{
+ const img={id:10,kind:'image',ordinal:1,name:'legacy-image-1',status:'copied_hash_verified',bytes:40,available:1,alt:'<tag>',image_mime:'image/png',inline_id:null,source_url_sha256:hash('/data/editor/test.png')};
+ const raw='<div class="hidden" id="evil" onclick="alert(1)" style="position:fixed;color:#f1c40f;font-size:16pt;background-image:url(https://evil.invalid/x)"><p align="center"><img src="/data/editor/test.png" width="800" onerror="x">Test <a href="javascript:alert(1)">unsafe</a><a href="https://dcwx.org/bbs/board.php?bo_table=free&amp;wr_id=5">old</a><script>BAD</script><svg><text>BAD</text></svg></p></div>';
+ const body={source_body:raw,source_format:'html1'};
+ const html=await restoreLegacyPresentation(1,body,[img]);
+ assert.ok(html.includes('class="legacy-color-yellow legacy-size-16"'));assert.ok(html.includes('class="legacy-align-center"'));assert.ok(html.includes('/archive-image/1/10'));assert.ok(html.includes('width="800"'));assert.ok(html.includes('alt="&lt;tag&gt;"'));assert.ok(html.includes('href="/bbs/board.php?bo_table=free&amp;wr_id=5"'));
+ for(const bad of ['onclick','onerror','position:','background-image','evil.invalid','javascript:','BAD','<script','<svg','id="evil"','class="hidden"','/data/editor/'])assert.ok(!html.includes(bad),bad);
+ assert.equal(await restoreLegacyPresentation(1,body,[{...img,source_url_sha256:'f'.repeat(64)}]),null);
+ assert.equal(await restoreLegacyPresentation(1,body,[]),null);
+ assert.equal(await restoreLegacyPresentation(1,{...body,source_body:'x'.repeat(131073)},[]),null);
+ assert.deepEqual(legacySourceLocation('/bbs/board.php',new URLSearchParams('bo_table=free&wr_id=5')),{board:'free',id:'5'});
+ for(const s of ['bo_table=free&bo_table=photo','bo_table=../free','bo_table=free&wr_id=0','bo_table=free&wr_id=5&wr_id=6'])assert.equal(legacySourceLocation('/bbs/board.php',new URLSearchParams(s)),null);
 });
 test('original inline images render once in the body and ordinary image files remain downloadable files',()=>{
  const file={id:9,kind:'file',ordinal:0,name:'uploaded.png',status:'verified_local',bytes:40,available:1,alt:null,image_mime:null,inline_id:null};

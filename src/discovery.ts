@@ -1,5 +1,6 @@
 import {escapeHtml as e} from './security.ts';
 import {publicGroup} from './group-access.ts';
+import {publishedArchivePostGate} from './legacy-archive.ts';
 export const DISCOVERY_WINDOW=500,NOTICE_WINDOW=100;
 export const HOME_KEYS=['home_layout','home_latest','home_popular','home_notice','home_items'] as const;
 export type HomeConfig={home_layout:'feed-first'|'boards-first';home_latest:'0'|'1';home_popular:'0'|'1';home_notice:'0'|'1';home_items:'5'|'8'|'10'};
@@ -17,13 +18,13 @@ export function homeQueries(config:HomeConfig,level:number){
  // A bounded candidate set is selected before filtering. Restriction is checked again
  // in the same SQL statement; no title, score or text from inaccessible posts is returned.
  const projection="p.id,b.slug,b.name AS board_name,p.title,p.created_at,p.good_count,p.comment_count";
- const gate="p.deleted=0 AND p.secret=0 AND b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1')";
- const eligible="SELECT "+projection+" FROM candidates c CROSS JOIN posts p ON p.id=c.id CROSS JOIN boards b ON b.id=p.board_id WHERE "+gate+" AND "+publicGroup();
+ const gate="p.deleted=0 AND p.secret=0 AND ((b.enabled=1 AND b.list_level<=actor.lvl AND b.read_level<=actor.lvl AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1') AND "+publicGroup()+") OR "+publishedArchivePostGate('p','b','max(1,actor.lvl)')+")";
+ const eligible="SELECT "+projection+" FROM candidates c CROSS JOIN posts p ON p.id=c.id CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE "+gate;
  const picks:string[]=[];
  if(config.home_latest==='1')picks.push("SELECT 'latest' AS section,* FROM (SELECT * FROM eligible ORDER BY id DESC LIMIT ?)");
  if(config.home_popular==='1')picks.push("SELECT 'popular' AS section,* FROM (SELECT * FROM eligible WHERE good_count>0 OR comment_count>0 ORDER BY good_count DESC,comment_count DESC,id DESC LIMIT ?)");
- if(picks.length)queries.push({sql:"WITH candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_moderation_idx WHERE deleted=0 ORDER BY id DESC LIMIT "+DISCOVERY_WINDOW+"), eligible AS MATERIALIZED ("+eligible+") "+picks.join(' UNION ALL '),args:[level,level,...picks.map(()=>take)]});
- if(config.home_notice==='1')queries.push({sql:"WITH candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_public_notice_idx WHERE deleted=0 AND secret=0 AND pinned=1 ORDER BY id DESC LIMIT "+NOTICE_WINDOW+") SELECT 'notice' AS section,* FROM ("+eligible+" AND p.pinned=1 ORDER BY p.id DESC LIMIT ?)",args:[level,level,take]});
+ if(picks.length)queries.push({sql:"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl), candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_moderation_idx WHERE deleted=0 ORDER BY id DESC LIMIT "+DISCOVERY_WINDOW+"), eligible AS MATERIALIZED ("+eligible+") "+picks.join(' UNION ALL '),args:[level,...picks.map(()=>take)]});
+ if(config.home_notice==='1')queries.push({sql:"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl), candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_public_notice_idx WHERE deleted=0 AND secret=0 AND pinned=1 ORDER BY id DESC LIMIT "+NOTICE_WINDOW+") SELECT 'notice' AS section,* FROM ("+eligible+" AND p.pinned=1 ORDER BY p.id DESC LIMIT ?)",args:[level,take]});
  return queries;
 }
 export async function loadHomeRows(db:D1Database,config:HomeConfig,level:number){

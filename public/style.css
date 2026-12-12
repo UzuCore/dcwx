@@ -160,6 +160,9 @@ td button:hover{background:var(--cb-table-button-hover)}
 .rich-body h2,.rich-body h3,.rich-body h4{margin:.9em 0 .4em}
 .rich-body ul,.rich-body ol{padding-inline-start:1.6em}
 .post-body img{display:block;max-width:100%;height:auto;margin:.75em 0}
+.legacy-size-8{font-size:8pt}.legacy-size-11{font-size:14.6667px}.legacy-size-14{font-size:14pt}.legacy-size-16{font-size:16pt}.legacy-size-18{font-size:18pt}
+.legacy-color-yellow{color:#f1c40f}.legacy-color-white{color:#fff}.legacy-color-blue{color:#1807ff}.legacy-color-red{color:#f00}.legacy-bg-black{background-color:#000}.legacy-underline{text-decoration:underline}.legacy-font-sans{font-family:"Noto Sans KR",sans-serif}
+.legacy-align-left{text-align:left}.legacy-align-center{text-align:center}.legacy-align-right{text-align:right}.legacy-align-justify{text-align:justify}
 .tox.tox-tinymce{max-width:100%!important;margin-top:6px;border:1px solid var(--cb-line-strong)!important;border-radius:9px!important}
 .tox.tox-tinymce .tox-editor-header,.tox.tox-tinymce .tox-toolbar-overlord,.tox.tox-tinymce .tox-toolbar__primary,.tox.tox-tinymce .tox-toolbar,.tox.tox-tinymce .tox-statusbar{background:var(--cb-raised)!important;border-color:var(--cb-line-strong)!important}
 .tox.tox-tinymce .tox-tbtn--select{background:var(--cb-input)}

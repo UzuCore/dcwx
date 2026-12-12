@@ -6,13 +6,13 @@ export type FrameGroup={id:number;name:string;sort_order:number};
 export type Setting={key:string;value:string};
 export const settingsSql='SELECT key,value FROM settings';
 export const navSql='WITH actor AS (SELECT ? AS lvl,? AS admin,? AS uid) SELECT navb.id,navb.slug,navb.group_id,navb.name,navb.description FROM boards navb CROSS JOIN actor WHERE (navb.enabled=1 AND navb.list_level<=actor.lvl AND '+groupGate('navb.group_id','actor.uid','actor.admin=1')+') OR '+publishedArchiveNav('navb','max(1,actor.lvl)')+' ORDER BY navb.sort_order,navb.id LIMIT 100';
-export const groupsSql='SELECT id,name,sort_order FROM board_groups g WHERE '+groupGate('g.id','?','?=1')+' ORDER BY sort_order,id LIMIT 100';
+export const groupsSql='WITH actor AS (SELECT ? AS admin,? AS uid,? AS lvl) SELECT g.id,g.name,g.sort_order FROM board_groups g CROSS JOIN actor WHERE '+groupGate('g.id','actor.uid','actor.admin=1')+' OR EXISTS(SELECT 1 FROM boards navb WHERE navb.group_id=g.id AND '+publishedArchiveNav('navb','max(1,actor.lvl)')+') ORDER BY g.sort_order,g.id LIMIT 100';
 export const boardSql='SELECT b.* FROM boards b WHERE slug=? AND (enabled=1 OR ?=1) AND '+groupGate('b.group_id','?','?=1');
 export const asSettings=(rows:Setting[])=>Object.fromEntries(rows.map(x=>[x.key,x.value]));
 // One D1 transport round trip; all reads remain on the primary.
 export async function loadPageFrame(db:D1Database,level:number,admin:boolean,home=false,slug?:string,uid=0){
  const statements=[db.prepare(settingsSql),db.prepare(navSql).bind(level,admin?1:0,uid)];
- if(home)statements.push(db.prepare(groupsSql).bind(admin?1:0,uid));
+ if(home)statements.push(db.prepare(groupsSql).bind(admin?1:0,uid,level));
  if(slug!==undefined)statements.push(db.prepare(boardSql).bind(slug,admin?1:0,admin?1:0,uid));
  const result=await db.batch(statements);
  return {settings:asSettings(result[0].results as Setting[]),boards:result[1].results as NavBoard[],groups:home?result[2].results as FrameGroup[]:[],board:slug===undefined?null:(result[home?3:2].results[0] as Board|undefined)??null};
