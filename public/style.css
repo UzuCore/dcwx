@@ -100,6 +100,27 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .form-grid,.metrics,.admin-metrics,.cards,.admin-shortcuts,.site-banners{display:grid;gap:12px}
 .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:5px 16px}
 .form-grid>*{min-width:0}
+/* Native choices: consistent controls, visible options and keyboard focus.
+   Long/dynamic option lists still use the ordinary select element. */
+.choice-field{min-inline-size:0;max-width:100%;border:0;padding:0;margin:11px 0;color:var(--cb-text)}
+.choice-field legend{max-width:100%;padding:0;margin-bottom:6px;font-size:12px;font-weight:630;overflow-wrap:anywhere}
+.choice-options{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch;min-width:0}
+.radio-option,.check-option{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;padding:9px 11px;border:1px solid var(--cb-line-strong);background:var(--cb-input);border-radius:var(--cb-control-radius);cursor:pointer;font-size:13px;font-weight:500;line-height:1.4;overflow-wrap:anywhere}
+.choice-options .radio-option{margin:0}
+.radio-option:hover,.check-option:hover{border-color:var(--cb-control-hover);background:var(--cb-raised)}
+.radio-option:has(input:checked),.check-option:has(input:checked){border-color:var(--cb-accent);background:var(--cb-selected);font-weight:600}
+.radio-option:focus-within,.check-option:focus-within{outline:2px solid var(--cb-focus-ring);outline-offset:2px}
+.radio-option input[type=radio],.check-option input[type=checkbox]{width:16px;height:16px;min-width:16px;min-height:16px;flex:0 0 16px;margin:0;padding:0;cursor:pointer}
+.radio-option span,.check-option span{min-width:0;overflow-wrap:anywhere}
+.check-option small{display:block;color:var(--cb-muted);font-size:11px;font-weight:400;margin-top:3px}
+.check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px;margin:10px 0}
+.check-grid .check-option{margin:0}
+.board-search-form{display:grid;gap:10px}
+.board-search-form .form-grid{gap:8px 14px}
+.board-search-form .search-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.board-search-form label:not(.radio-option){margin-block:0}
+.board-search-form .choice-field{margin-block:0}
+@media(max-width:420px){.choice-options{gap:5px}.radio-option,.check-option{padding:9px}.board-search-form .search-actions button{width:100%}}
 .metrics,.admin-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
 .metric{position:relative;overflow:hidden;min-width:0;overflow-wrap:anywhere;border:1px solid var(--cb-line);border-radius:var(--cb-radius);padding:16px 17px 21px;background:linear-gradient(150deg,var(--cb-surface-hover) 0%,var(--cb-card) 76%);color:var(--cb-muted);font-size:12px;font-weight:600}
 .metric::after{content:"";position:absolute;bottom:0;left:0;right:0;height:2px;background:linear-gradient(90deg,#3499c0,#5fc5ed33,transparent)}

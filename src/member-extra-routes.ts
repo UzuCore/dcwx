@@ -1,7 +1,7 @@
 import type {Hono} from 'hono';
 import type {C,Bindings,Vars} from './index.ts';
 import {escapeHtml as e} from './security.ts';
-import {input,area,select,button,form,link,table,fmtDate} from './views.ts';
+import {checkOption,input,area,select,button,form,link,table,fmtDate} from './views.ts';
 import {approvedTerm,termAdminSql,searchDay,SEARCH_DAILY_CAP,type PopularTerm} from './popular-search.ts';
 import {registrationPolicyInput,type RegistrationPolicy} from './registration-policy.ts';
 import {decodePhoto,photoPutSql,photoReadSql,photoMarkup,PHOTO_COUNT,PHOTO_BYTES} from './profile-photo.ts';
@@ -50,7 +50,7 @@ export function mountMemberExtraRoutes(app:Hono<{Bindings:Bindings;Variables:Var
  app.get('/admin/registration-policy',async c=>{
   const [rows,current]=await Promise.all([all<RegistrationPolicy>(c,'SELECT id,notice,agreement_required,profile_choice,created_at FROM registration_policies ORDER BY id DESC LIMIT 100'),one<{value:string}>(c,"SELECT value FROM settings WHERE key='registration_policy_id'")]);
   const p=rows.find(r=>String(r.id)===current?.value);
-  return page(c,'회원가입 정책','<p class="muted">현재 '+(p?'정책 #'+p.id:'기본 가입 방식')+' · 기존 회원의 가입 기록은 변경하지 않습니다.</p>'+form('/admin/registration-policy',token(c),area('가입 안내 (운영자가 작성, 일반 텍스트)','notice',p?.notice??'','maxlength="4000"')+select('가입 안내 동의 필수','agreement_required',[[0,'선택하지 않음'],[1,'동의 필수']],p?.agreement_required??0)+select('가입 시 공개 프로필 선택','profile_choice',[[0,'항상 비공개로 시작'],[1,'회원이 직접 선택 (기본 비공개)']],p?.profile_choice??0)+button('새 정책 활성화'))+form('/admin/registration-policy/disable',token(c),button('기본 가입 방식으로 복귀'))+'<p class="muted">내용 변경 시 새 버전을 생성하며 이전 동의 기록을 보존합니다. 최대 100개 버전. 가입 동의 기능이 개인정보·법률 요건 충족을 보장하지는 않습니다.</p>'+table(['버전','동의 필수','공개 선택','등록일'],rows.map(r=>[link('/admin/registration-policy/'+r.id,'#'+r.id+(p?.id===r.id?' (현재)':'')),r.agreement_required?'예':'아니오',r.profile_choice?'예':'아니오',fmtDate(r.created_at)])),200,true);
+  return page(c,'회원가입 정책','<p class="muted">현재 '+(p?'정책 #'+p.id:'기본 가입 방식')+' · 기존 회원의 가입 기록은 변경하지 않습니다.</p>'+form('/admin/registration-policy',token(c),area('가입 안내 (운영자가 작성, 일반 텍스트)','notice',p?.notice??'','maxlength="4000"')+checkOption('가입 안내 동의 필수','agreement_required',p?.agreement_required??0)+checkOption('가입 시 공개 프로필 선택 허용','profile_choice',p?.profile_choice??0)+button('새 정책 활성화'))+form('/admin/registration-policy/disable',token(c),button('기본 가입 방식으로 복귀'))+'<p class="muted">내용 변경 시 새 버전을 생성하며 이전 동의 기록을 보존합니다. 최대 100개 버전. 가입 동의 기능이 개인정보·법률 요건 충족을 보장하지는 않습니다.</p>'+table(['버전','동의 필수','공개 선택','등록일'],rows.map(r=>[link('/admin/registration-policy/'+r.id,'#'+r.id+(p?.id===r.id?' (현재)':'')),r.agreement_required?'예':'아니오',r.profile_choice?'예':'아니오',fmtDate(r.created_at)])),200,true);
  });
  app.get('/admin/registration-policy/:id',async c=>{
   const p=await one<RegistrationPolicy>(c,'SELECT * FROM registration_policies WHERE id=?',idOf(c.req.param('id')));
@@ -73,7 +73,7 @@ export function mountMemberExtraRoutes(app:Hono<{Bindings:Bindings;Variables:Var
  });
  app.get('/admin/popular-search',async c=>{
   const day=searchDay(now()),[rows,s,q]=await Promise.all([all<PopularTerm>(c,termAdminSql,day-6,day),one<{value:string}>(c,"SELECT value FROM settings WHERE key='popular_search_enabled'"),one<{day:number;hits:number}>(c,'SELECT day,hits FROM search_daily_quota WHERE id=1')]);
-  return page(c,'인기 검색어 관리',form('/admin/popular-search/switch',token(c),select('공개 검색어 집계','enabled',[[0,'중지'],[1,'사용']],s?.value??'0')+button('저장'))+'<p class="muted">관리자가 등록한 공개 키워드와 정확히 일치하는 첫 통합 검색만 집계합니다. 등록하지 않은 검색어, 이용자 ID, IP, 검색 기록은 저장하지 않습니다. 5분 내 마지막 동일 검색은 근사 중복 제외, UTC 하루 '+SEARCH_DAILY_CAP+'회 성공 집계 상한, 30일 보존. 오늘 '+e(q?.day===day?q.hits:0)+'회.</p>'+table(['공개 검색어','최근 7일','상태'],rows.map(r=>[e(r.term),e(r.hits),form('/admin/popular-search/'+r.id,token(c),'<input type="hidden" name="enabled" value="'+(r.enabled?0:1)+'">'+button(r.enabled?'숨김':'사용'))]))+'<h2>공개 검색어 추가</h2>'+form('/admin/popular-search',token(c),input('공개 검색어 (2~40자)','term','','text','required minlength="2" maxlength="40"')+button('추가'))+'<p class="muted">개인 이름·연락처 등 민감한 검색어는 등록하지 마세요. 최대 100개. 숨김 처리하면 순위와 집계에서 제외됩니다.</p>',200,true);
+  return page(c,'인기 검색어 관리',form('/admin/popular-search/switch',token(c),checkOption('공개 검색어 집계 사용','enabled',s?.value??'0')+button('저장'))+'<p class="muted">관리자가 등록한 공개 키워드와 정확히 일치하는 첫 통합 검색만 집계합니다. 등록하지 않은 검색어, 이용자 ID, IP, 검색 기록은 저장하지 않습니다. 5분 내 마지막 동일 검색은 근사 중복 제외, UTC 하루 '+SEARCH_DAILY_CAP+'회 성공 집계 상한, 30일 보존. 오늘 '+e(q?.day===day?q.hits:0)+'회.</p>'+table(['공개 검색어','최근 7일','상태'],rows.map(r=>[e(r.term),e(r.hits),form('/admin/popular-search/'+r.id,token(c),'<input type="hidden" name="enabled" value="'+(r.enabled?0:1)+'">'+button(r.enabled?'숨김':'사용'))]))+'<h2>공개 검색어 추가</h2>'+form('/admin/popular-search',token(c),input('공개 검색어 (2~40자)','term','','text','required minlength="2" maxlength="40"')+button('추가'))+'<p class="muted">개인 이름·연락처 등 민감한 검색어는 등록하지 마세요. 최대 100개. 숨김 처리하면 순위와 집계에서 제외됩니다.</p>',200,true);
  });
  app.post('/admin/popular-search/switch',async c=>{
   const enabled=field(c,'enabled');if(!['0','1'].includes(enabled))return error(c,'설정을 확인하세요.');

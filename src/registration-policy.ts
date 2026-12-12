@@ -1,5 +1,5 @@
 import {escapeHtml as e} from './security.ts';
-import {select} from './views.ts';
+import {radioOptions,select} from './views.ts';
 export type RegistrationPolicy={id:number;notice:string;agreement_required:number;profile_choice:number;created_at:number};
 export function registrationPolicyInput(raw:Record<string,string>){
  const notice=(raw.notice||'').trim(),required=raw.agreement_required,choice=raw.profile_choice;
@@ -17,7 +17,7 @@ export function registrationFields(p:RegistrationPolicy|null){
  if(!p)return '';
  return '<input type="hidden" name="signup_policy" value="'+p.id+'">'+(p.notice?'<div class="registration-notice"><h2>가입 안내</h2><div class="post-body">'+e(p.notice)+'</div></div>':'')+
  (p.agreement_required?'<label><input type="checkbox" name="signup_agree" value="1" required> 위 가입 안내 내용을 확인하고 동의합니다.</label>':'')+
- (p.profile_choice?select('공개 프로필','signup_public',[[0,'비공개 (기본값)'],[1,'닉네임·자기소개·등록한 사진 공개']],0):'');
+ (p.profile_choice?radioOptions('공개 프로필','signup_public',[[0,'비공개 (기본값)'],[1,'닉네임·자기소개·등록한 사진 공개']],0):'');
 }
 export function signupChoice(p:RegistrationPolicy|null,fields:Record<string,string>,ts:number){
  if(!p)return fields.signup_policy&&fields.signup_policy!=='0'?null:{id:null,agreed:null,public:0};

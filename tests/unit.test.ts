@@ -1,3 +1,33 @@
+import {checkOption,radioOptions,adminSections,adminActiveSection,layout} from '../src/views.ts';
+import {parseFragment} from 'parse5';
+test('native choice controls preserve boolean and enum form semantics, labels and escaping',()=>{
+ const markup=checkOption('Use <unsafe>','enabled',1,'Hint <x>');
+ assert.match(markup,/type="hidden" name="enabled" value="0"/);
+ assert.match(markup,/type="checkbox" name="enabled" value="1" checked/);
+ assert.match(markup,/Use &lt;unsafe&gt;/);assert.ok(!markup.includes('<unsafe>'));
+ assert.ok(!checkOption('Use','enabled',0).includes(' checked'));
+ assert.equal(Object.fromEntries(new URLSearchParams('enabled=0&enabled=1')).enabled,'1');
+ assert.equal(Object.fromEntries(new URLSearchParams('enabled=0')).enabled,'0');
+ const r=radioOptions('Mode','mode',[[0,'Off'],[1,'On'],[2,'Only']],2);
+ assert.equal((r.match(/type="radio"/g)||[]).length,3);assert.equal((r.match(/ checked/g)||[]).length,1);assert.match(r,/value="2" checked/);
+ assert.match(r,/<fieldset class="choice-field"><legend>Mode<\/legend>/);
+ assert.match(radioOptions('Mode','mode',[[0,'Off'],[1,'On']],undefined),/value="0" checked/);
+ assert.equal(parseFragment(r).childNodes.length,1);
+});
+test('admin navigation has unique paths and opens only the current section without affecting public layout',()=>{
+ const urls=adminSections.flatMap(([, ,items])=>items.map(([url])=>url));
+ assert.equal(new Set(urls).size,urls.length);
+ assert.equal(adminActiveSection('/admin/boards/2/clone')?.[0],'boards');
+ assert.equal(adminActiveSection('/admin/posts',true)?.[0],'boards');
+ assert.equal(adminActiveSection('/admin/staff-board-display')?.[0],'access');
+ assert.equal(adminActiveSection('/staff/inquiries/3')?.[0],'content');
+ assert.equal(adminActiveSection('/admin'),null);
+ const admin={id:1,username:'admin',display_name:'Admin',role:'admin' as const,level:10,active:1};
+ const html=layout('Board','',admin,'token','CloudBoard',[],true,'/admin/boards/2');
+ assert.equal((html.match(/class="admin-nav-group" open/g)||[]).length,1);
+ for(const url of urls)assert.ok(html.includes('href="'+url+'"'),url);
+ assert.ok(!layout('Public','',admin,'token','CloudBoard',[],false,'/').includes('admin-nav-group'));
+});
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {escapeHtml,randomToken,digest,hashPassword,verifyPassword,validPassword,validUsername,validSlug,validEmail,canAccess,sameOrigin,escapeLike,intRange,equal} from '../src/security.ts';

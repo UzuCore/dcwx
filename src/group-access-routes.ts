@@ -1,7 +1,7 @@
 import type {Hono} from 'hono';
 import type {C,Bindings,Vars} from './index.ts';
 import {escapeHtml as e} from './security.ts';
-import {input,select,button,form,link,table,fmtDate} from './views.ts';
+import {radioOptions,input,select,button,form,link,table,fmtDate} from './views.ts';
 import {groupMemberInput,GROUP_MEMBER_LIMIT} from './group-access.ts';
 export const MENU_LABELS={storage:'저장소 사용량',stats:'방문 집계',polls:'설문 운영 현황',content:'사이트 콘텐츠 현황'} as const;
 export type StaffMenu=keyof typeof MENU_LABELS;
@@ -31,7 +31,7 @@ export function mountGroupAccessRoutes(app:Hono<{Bindings:Bindings;Variables:Var
   if(!g)return error(c,'그룹이 없습니다.',404);
   const rows=await all<{user_id:number;username:string;display_name:string}>(c,'SELECT m.user_id,u.username,u.display_name FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=? ORDER BY m.user_id LIMIT '+GROUP_MEMBER_LIMIT,id);
   const path='/admin/group-access/'+id;
-  return page(c,g.name+' 접근 설정',form(path,token(c),'<input type="hidden" name="previous" value="'+g.members_only+'">'+select('그룹 접근 범위','members_only',[[0,'기존 등급 정책'],[1,'등록 회원과 최고관리자만']],g.members_only)+'<label><input type="checkbox" name="confirm" value="1" required> 변경하면 기존 글의 공개 범위가 달라질 수 있음을 확인했습니다.</label>'+button('접근 범위 변경'))+'<p class="muted">제한 그룹의 글은 홈 피드·최신 댓글·공개 프로필 최근 글·공개 메뉴/배너·공개 썸네일에서 제외됩니다. 허용 회원은 게시판 및 통합 검색을 이용할 수 있습니다. 제한 그룹을 넘는 게시판 이동/글 이동/복제는 차단합니다.</p><h2>허용 회원 '+rows.length+' / '+GROUP_MEMBER_LIMIT+'</h2>'+table(['회원 번호','아이디','닉네임','관리'],rows.map(r=>[e(r.user_id),e(r.username),e(r.display_name),form(path+'/revoke',token(c),'<input type="hidden" name="user_id" value="'+r.user_id+'">'+button('허용 해제'))]))+form(path+'/grant',token(c),input('허용할 일반 회원 번호','user_id','','number','required min="1"')+button('허용 추가'))+'<p class="muted">차단·탈퇴 등 비활성화 시 그룹 허용을 자동 회수합니다. 기존 글과 스크랩은 보존합니다. 그룹을 공개로 되돌리면 원래 게시판 등급 정책을 사용합니다.</p>'+link('/admin/group-access','목록','btn secondary'),200,true);
+  return page(c,g.name+' 접근 설정',form(path,token(c),'<input type="hidden" name="previous" value="'+g.members_only+'">'+radioOptions('그룹 접근 범위','members_only',[[0,'기존 등급 정책'],[1,'등록 회원과 최고관리자만']],g.members_only)+'<label><input type="checkbox" name="confirm" value="1" required> 변경하면 기존 글의 공개 범위가 달라질 수 있음을 확인했습니다.</label>'+button('접근 범위 변경'))+'<p class="muted">제한 그룹의 글은 홈 피드·최신 댓글·공개 프로필 최근 글·공개 메뉴/배너·공개 썸네일에서 제외됩니다. 허용 회원은 게시판 및 통합 검색을 이용할 수 있습니다. 제한 그룹을 넘는 게시판 이동/글 이동/복제는 차단합니다.</p><h2>허용 회원 '+rows.length+' / '+GROUP_MEMBER_LIMIT+'</h2>'+table(['회원 번호','아이디','닉네임','관리'],rows.map(r=>[e(r.user_id),e(r.username),e(r.display_name),form(path+'/revoke',token(c),'<input type="hidden" name="user_id" value="'+r.user_id+'">'+button('허용 해제'))]))+form(path+'/grant',token(c),input('허용할 일반 회원 번호','user_id','','number','required min="1"')+button('허용 추가'))+'<p class="muted">차단·탈퇴 등 비활성화 시 그룹 허용을 자동 회수합니다. 기존 글과 스크랩은 보존합니다. 그룹을 공개로 되돌리면 원래 게시판 등급 정책을 사용합니다.</p>'+link('/admin/group-access','목록','btn secondary'),200,true);
  });
  app.post('/admin/group-access/:id',async c=>{
   const id=idOf(c.req.param('id')),next=field(c,'members_only'),previous=field(c,'previous');

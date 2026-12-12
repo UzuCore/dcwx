@@ -17,7 +17,15 @@ html[data-ui="admin"] .sidebar-links a{font-size:13px;font-weight:500;border-rad
 html[data-ui="admin"] .sidebar-links a.active{font-weight:650;color:var(--cb-text);box-shadow:inset 2px 0 var(--admin-mint)}
 html[data-ui="admin"] .admin-nav-label{font-size:11px;font-weight:600;color:var(--cb-muted);letter-spacing:.05px}
 html[data-ui="admin"] .section-title{font-size:13px;font-weight:700}
-html[data-ui="admin"] .admin-nav-group{margin-bottom:12px}
+html[data-ui="admin"] .admin-nav-group{margin:4px 0;padding:0;border:0}
+html[data-ui="admin"] .admin-nav-label{display:flex;align-items:center;justify-content:space-between;gap:6px;list-style:none;cursor:pointer;min-height:37px;padding:8px 10px;border-radius:7px;color:var(--cb-text);font-size:13px;font-weight:600;overflow-wrap:anywhere}
+html[data-ui="admin"] .admin-nav-label::-webkit-details-marker{display:none}
+html[data-ui="admin"] .admin-nav-label::after{content:"";flex:0 0 7px;height:7px;border-right:1.5px solid var(--cb-muted);border-bottom:1.5px solid var(--cb-muted);transform:rotate(-45deg);margin-right:3px}
+html[data-ui="admin"] .admin-nav-group[open]>.admin-nav-label{background:var(--cb-raised);color:var(--admin-mint)}
+html[data-ui="admin"] .admin-nav-group[open]>.admin-nav-label::after{transform:rotate(45deg)}
+html[data-ui="admin"] .admin-nav-label:hover{background:var(--cb-raised)}
+html[data-ui="admin"] .admin-nav-items{border-inline-start:1px solid var(--admin-line);margin:5px 0 6px 10px;padding-inline-start:5px;min-width:0}
+html[data-ui="admin"] .admin-nav-items a{min-height:34px}
 html[data-ui="admin"] .shell aside,html[data-ui="admin"] .shell main{box-shadow:var(--admin-shadow)}
 html[data-ui="admin"] .crumb{font-size:12px;font-weight:500;line-height:1.4}
 html[data-ui="admin"] h1{font-size:clamp(22px,1.65vw,28px);font-weight:700;letter-spacing:-.65px;margin:5px 0 18px;padding-bottom:13px;color:var(--admin-heading)}
@@ -28,6 +36,19 @@ html[data-ui="admin"] label{font-size:13px;font-weight:550;line-height:1.4;margi
 html[data-ui="admin"] input:not([type=checkbox]):not([type=radio]):not([type=hidden]),html[data-ui="admin"] select,html[data-ui="admin"] textarea{font-family:var(--admin-font);font-size:13px;padding:9px 11px;border-radius:7px}
 html[data-ui="admin"] button,html[data-ui="admin"] .btn{font-weight:600;font-size:13px}
 html[data-ui="admin"] main>form:has(label){box-shadow:var(--admin-shadow);padding:clamp(14px,1.5vw,22px)}
+html[data-ui="admin"] .choice-field legend{font-size:13px;font-weight:550}
+html[data-ui="admin"] .radio-option,html[data-ui="admin"] .check-option{font-weight:500;line-height:1.4}
+html[data-ui="admin"] .radio-option:has(input:checked),html[data-ui="admin"] .check-option:has(input:checked){font-weight:600}
+html[data-ui="admin"] .choice-options .radio-option,html[data-ui="admin"] .check-grid .check-option{margin:0}
+html[data-ui="admin"] .settings-jump{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0;margin:0 0 10px;min-width:0;overflow:visible}
+html[data-ui="admin"] .settings-jump a{padding:8px 12px;border:1px solid var(--cb-line-strong);border-radius:7px;background:var(--cb-card);color:var(--cb-text);font-weight:550;overflow-wrap:anywhere}
+html[data-ui="admin"] .settings-jump a:hover{background:var(--cb-selected);border-color:var(--admin-mint);text-decoration:none}
+html[data-ui="admin"] .settings-section{padding:0 0 18px;margin:0 0 18px;border-bottom:1px solid var(--admin-line);min-width:0;scroll-margin-top:135px}
+html[data-ui="admin"] .settings-section h2{font-size:15px;margin:0 0 10px}
+html[data-ui="admin"] .settings-section:target{border-bottom-color:var(--admin-mint)}
+html[data-ui="admin"] .settings-section>p.muted{margin:0 0 10px}
+html[data-ui="admin"] .settings-section .form-grid{align-items:start}
+html[data-ui="admin"] .settings-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;padding-top:2px}
 html[data-ui="admin"] th{font-size:12px;font-weight:600;padding-block:10px}
 html[data-ui="admin"] td{font-size:13px;padding-block:10px;font-variant-numeric:tabular-nums}
 html[data-ui="admin"] .table-wrap{box-shadow:var(--admin-shadow)}
@@ -108,5 +129,21 @@ html[data-ui="admin"] .admin-shortcuts .card:hover .ui-icon{color:var(--admin-mi
 @media(max-width:1180px){html[data-ui="admin"] .dashboard-grid{grid-template-columns:1fr}}
 @media(max-width:1050px){html[data-ui="admin"] .dashboard-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1000px){html[data-ui="admin"] .sidebar-links a.active{box-shadow:inset 0 -2px var(--admin-mint)}html[data-ui="admin"] .admin-nav-group{margin-bottom:0}}
+@media(max-width:1000px){
+ html[data-ui="admin"] .shell aside{overflow:visible;padding:8px}
+ html[data-ui="admin"] .sidebar-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:4px;width:100%;min-width:0}
+ html[data-ui="admin"] .admin-nav-group{display:block;min-width:0;margin:0}
+ html[data-ui="admin"] .admin-nav-group[open]{grid-column:1/-1}
+ html[data-ui="admin"] .admin-nav-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:3px;margin:5px 0 0;padding:0;border:0}
+ html[data-ui="admin"] .sidebar-links a{white-space:normal;overflow-wrap:anywhere;min-height:36px}
+ html[data-ui="admin"] .sidebar-links a span{overflow-wrap:anywhere}
+}
+@media(max-width:420px){
+ html[data-ui="admin"] .sidebar-links{grid-template-columns:repeat(2,minmax(0,1fr))}
+ html[data-ui="admin"] .admin-nav-items{grid-template-columns:repeat(2,minmax(0,1fr))}
+ html[data-ui="admin"] .admin-nav-label{padding:8px;font-size:12px}
+ html[data-ui="admin"] .sidebar-links a{font-size:12px;padding:7px}
+ html[data-ui="admin"] .settings-actions>*{flex:1 1 auto}
+}
 @media(max-width:720px){html[data-ui="admin"] input:not([type=checkbox]):not([type=radio]):not([type=hidden]),html[data-ui="admin"] select,html[data-ui="admin"] textarea{font-size:16px}html[data-ui="admin"] .metric{padding:12px}html[data-ui="admin"] .metric-top{font-size:12px}html[data-ui="admin"] .nav-pill a{font-size:12px}html[data-ui="admin"] .quota-ring{max-width:145px}}
 @media(max-width:360px){html[data-ui="admin"] .dashboard-kpis{grid-template-columns:1fr}html[data-ui="admin"] .quota-layout{grid-template-columns:1fr}html[data-ui="admin"] .quota-info{text-align:center}}

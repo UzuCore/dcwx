@@ -1,7 +1,7 @@
 import type {Hono} from 'hono';
 import type {C,Bindings,Vars} from './index.ts';
 import {escapeHtml as e} from './security.ts';
-import {input,area,select,button,form,link,table} from './views.ts';
+import {radioOptions,input,area,select,button,form,link,table} from './views.ts';
 import {groupMemberInput} from './group-access.ts';
 import {itemRevision} from './staff-item-access.ts';
 import {PRESENTATION_GRANT_CAP,presentationPermission,presentationEligible,presentationInput,presentationListSql,presentationDetailSql,presentationGrantSql,presentationRevokeSql,presentationWriteSql,type PresentationRow,type PresentationPermission} from './board-presentation.ts';
@@ -21,7 +21,7 @@ const notice='<p class="muted">공개·무료 열람 게시판의 설명 및 목
 export function mountBoardPresentationRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{page,error,rate}:Services){
  app.get(admin,async c=>{
   const [grants,boards]=await Promise.all([all<{user_id:number;username:string;board_id:number;permission:PresentationPermission}>(c,'SELECT g.*,u.username FROM staff_board_presentation_grants g JOIN users u ON u.id=g.user_id ORDER BY g.user_id,g.board_id,g.permission LIMIT 500'),all<{id:number;name:string}>(c,'SELECT b.id,b.name FROM boards b WHERE '+presentationEligible()+' ORDER BY b.id LIMIT 100')]);
-  return page(c,'게시판 표시 설정 위임',notice+'<h2>권한 '+grants.length+' / '+PRESENTATION_GRANT_CAP+'</h2>'+table(['회원','게시판 번호','권한','관리'],grants.map(g=>[e(g.username)+' (#'+g.user_id+')',e(g.board_id),e(label(g.permission)),form(admin+'/revoke',token(c),hidden('user_id',g.user_id)+hidden('board_id',g.board_id)+hidden('permission',g.permission)+button('회수'))]))+form(admin,token(c),'<div class="form-grid">'+input('회원 번호','user_id','','number','required min="1"')+input('게시판 번호','board_id','','number','required min="1"')+select('권한','permission',[['read','조회'],['write','설명·목록 수 수정']],'read')+'</div>'+confirm('지정 회원과 게시판에만 권한을 부여합니다.')+button('권한 부여'))+'<h2>위임 가능 게시판</h2>'+table(['번호','이름'],boards.map(b=>[e(b.id),e(b.name)]))+link('/admin/staff-items','항목별 위임','btn secondary'),200,true);
+  return page(c,'게시판 표시 설정 위임',notice+'<h2>권한 '+grants.length+' / '+PRESENTATION_GRANT_CAP+'</h2>'+table(['회원','게시판 번호','권한','관리'],grants.map(g=>[e(g.username)+' (#'+g.user_id+')',e(g.board_id),e(label(g.permission)),form(admin+'/revoke',token(c),hidden('user_id',g.user_id)+hidden('board_id',g.board_id)+hidden('permission',g.permission)+button('회수'))]))+form(admin,token(c),'<div class="form-grid">'+input('회원 번호','user_id','','number','required min="1"')+input('게시판 번호','board_id','','number','required min="1"')+radioOptions('권한','permission',[['read','조회'],['write','설명·목록 수 수정']],'read')+'</div>'+confirm('지정 회원과 게시판에만 권한을 부여합니다.')+button('권한 부여'))+'<h2>위임 가능 게시판</h2>'+table(['번호','이름'],boards.map(b=>[e(b.id),e(b.name)]))+link('/admin/staff-items','항목별 위임','btn secondary'),200,true);
  });
  const grantChange=async(c:C,revoke:boolean)=>{
   const user=groupMemberInput(field(c,'user_id')),board=groupMemberInput(field(c,'board_id')),permission=presentationPermission(field(c,'permission'));

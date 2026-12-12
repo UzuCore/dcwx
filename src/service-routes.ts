@@ -4,7 +4,7 @@ import {escapeHtml as e} from './security.ts';
 import {staffMenuListSql} from './group-access-routes.ts';
 import {itemAnySql} from './staff-item-access.ts';
 import {presentationAnySql} from './board-presentation.ts';
-import {input,area,select,button,form,link,table,fmtDate,type Board} from './views.ts';
+import {radioOptions,input,area,select,button,form,link,table,fmtDate,type Board} from './views.ts';
 import {grantInput,inquiryStaffGate,boardStaffGate,staffBoardListSql,staffPostListSql,staffPinSql,inquiryAnswerSql,inquiryList,inquiryDetail,pollInput,pollVoteSql,pollDetail,pollCounts,authorPolicy,authorPolicyForm,authorPolicyFields,defaultAuthorPolicy,selectedBoards,type Inquiry,type Grant,type Poll} from './community-services.ts';
 
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>};
@@ -108,7 +108,7 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
  app.get('/admin/staff',async c=>{
   const grants=await all<Grant&{username:string}>(c,'SELECT g.*,u.username FROM staff_grants g JOIN users u ON u.id=g.user_id ORDER BY g.user_id,g.capability,g.scope_id LIMIT 500');
   const label=(k:string)=>k==='inquiry'?'문의 답변':k==='board'?'게시판 공지':'그룹 공지';
-  return page(c,'위임 권한 관리',table(['회원','권한','범위 ID','관리'],grants.map(g=>[e(g.username),e(label(g.capability)),e(g.scope_id),form('/admin/staff/revoke',token(c),'<input type="hidden" name="user_id" value="'+g.user_id+'"><input type="hidden" name="capability" value="'+e(g.capability)+'"><input type="hidden" name="scope_id" value="'+g.scope_id+'">'+button('회수'))]))+'<h2>권한 추가</h2>'+form('/admin/staff',token(c),'<div class="form-grid">'+input('회원 ID','user_id','','number','required min="1"')+select('권한','capability',[['inquiry','문의 답변'],['board','게시판 공지'],['group','그룹 공지']],'inquiry')+input('범위 ID (문의는 0)','scope_id',0,'number','required min="0"')+'</div>'+button('위임'))+'<p class="muted">최고관리자 권한은 위임하지 않습니다. 게시판·그룹 권한은 공개 글 공지 설정·해제로 제한합니다.</p>'+link('/staff','위임 관리 화면','btn secondary'),200,true);
+  return page(c,'위임 권한 관리',table(['회원','권한','범위 ID','관리'],grants.map(g=>[e(g.username),e(label(g.capability)),e(g.scope_id),form('/admin/staff/revoke',token(c),'<input type="hidden" name="user_id" value="'+g.user_id+'"><input type="hidden" name="capability" value="'+e(g.capability)+'"><input type="hidden" name="scope_id" value="'+g.scope_id+'">'+button('회수'))]))+'<h2>권한 추가</h2>'+form('/admin/staff',token(c),'<div class="form-grid">'+input('회원 ID','user_id','','number','required min="1"')+radioOptions('권한','capability',[['inquiry','문의 답변'],['board','게시판 공지'],['group','그룹 공지']],'inquiry')+input('범위 ID (문의는 0)','scope_id',0,'number','required min="0"')+'</div>'+button('위임'))+'<p class="muted">최고관리자 권한은 위임하지 않습니다. 게시판·그룹 권한은 공개 글 공지 설정·해제로 제한합니다.</p>'+link('/staff','위임 관리 화면','btn secondary'),200,true);
  });
  app.post('/admin/staff',async c=>{
   const user=idOf(field(c,'user_id')),scope=Number(field(c,'scope_id')),kind=grantInput(field(c,'capability'),scope);

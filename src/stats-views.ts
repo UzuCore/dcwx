@@ -1,10 +1,10 @@
 import {escapeHtml as e} from './security';
-import {form,select,button,link,table,fmtDate} from './views';
+import {checkOption,form,select,button,link,table,fmtDate} from './views';
 import {trendChart,activitySeries,visitSeries,operationMeter} from './admin-charts';
 import {VISIT_CAP,VISIT_SECONDS,ACTIVITY_LIMIT,dayStart,type loadStats,type OperationStatus} from './stats';
 export function statsMarkup(data:Awaited<ReturnType<typeof loadStats>>,enabled:boolean,csrf:string,days:7|30){
  const t=data.rows[0],num=(n:number)=>e(n.toLocaleString('ko-KR')),peak=Math.max(1,...data.boards.map(b=>b.n));
- return form('/admin/stats',csrf,select('방문 집계','enabled',[[0,'중지'],[1,'사용']],enabled?'1':'0')+button('저장'))+
+ return form('/admin/stats',csrf,checkOption('방문 집계 사용','enabled',enabled?'1':'0')+button('저장'))+
  '<p class="muted">정확한 개인 수나 동시 접속자 수가 아닙니다. 식별자 없이 5분 구간만 기억하는 쿠키를 사용합니다. 브라우저·기기·쿠키 초기화·동시 요청·자동화 트래픽에 따라 차이가 있습니다. IP, 사용자 ID, 방문 경로 및 검색어는 저장하지 않습니다. 구간당 최대 '+VISIT_CAP+'건, 일 최대 '+(86400/VISIT_SECONDS*VISIT_CAP).toLocaleString('ko-KR')+'건의 성공 집계로 제한합니다. 비동기 수집 실패 시 서비스는 계속되며 누락될 수 있습니다. 31일 보존.</p>'+
  '<div class="metrics"><div class="metric">오늘 첫 방문 브라우저(근사)<strong>'+num(t.first_visits)+'</strong></div><div class="metric">최근 3개 5분 구간 활동<strong>'+num(data.recent.guests+data.recent.members)+'</strong></div><div class="metric">최근 비회원 / 회원 활동<strong>'+num(data.recent.guests)+' / '+num(data.recent.members)+'</strong></div></div>'+
  '<p class="muted">집계 '+(enabled?'사용 중':'중지')+' · 최근 구간 상한 도달 '+num(data.recent.capped)+'개. 중지 기간은 미수집이며 0은 방문이 없었다는 뜻이 아닙니다.</p>'+
