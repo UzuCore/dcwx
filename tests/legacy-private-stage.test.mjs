@@ -14,6 +14,7 @@ import {loadPackage,scopeIntakePlan,runIntake} from '../scripts/legacy-attachmen
 import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehearsal} from '../scripts/legacy-review-images.mjs';
 import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
 import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
+import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
 const schema=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort().map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
@@ -369,6 +370,60 @@ test('verified editor image package binds each original image occurrence to held
 });
 
 
+
+
+test('unavailable original image references are visibly preserved only in approved private previews',()=>{
+ const sha=hash('local image'),manifest=hash('manifest');
+ const urls=['https://remote.invalid/old.png','/data/editor/a/one.png','/data/editor/a/missing.png'];
+ const raw='<p>Keep text <img src="'+urls[0]+'" alt="External"><img src="'+urls[1]+'" alt="Local"><img src="'+urls[2]+'" alt="Missing &amp; original"></p>';
+ const refs=urls.map((url,i)=>({source_post:'free-5',ordinal:i+1,source_url_sha256:hash(url),sha256:i===1?sha:null,bytes:i===1?100:null,status:['unresolved_image','copied_hash_verified','missing'][i],kind:i===0?'unresolved_image':'local_editor',alt:['External','Local','Missing & original'][i]}));
+ const objects=new Map([[sha,{mime:'image/png',bytes:100,width:1,height:1}]]);
+ assert.equal(convertInlineImages(raw,refs,objects,manifest,{presentation:true}),null);
+ assert.equal(convertInlineImages(raw,refs,objects,manifest,{unavailableImages:true}),null);
+ const opts={presentation:true,unavailableImages:true},converted=convertInlineImages(raw,refs,objects,manifest,opts);
+ assert.ok(converted&&converted.text.includes('Keep text')&&converted.text.includes('Missing & original'));
+ assert.equal(converted.requirements.length,1);assert.equal(converted.requirements[0].ordinal,2);
+ assert.deepEqual(converted.unavailable.map(r=>r.ordinal),[1,3]);
+ assert.ok(!converted.html.includes('remote.invalid')&&!converted.html.includes('/data/editor/'));
+ const rendered=renderImageRehearsal(converted.html,converted.requirements,5,new Map([[2,123]]));
+ assert.ok(rendered.html.includes('/media/5/123'));assert.equal((rendered.html.match(/\[Legacy image unavailable /g)||[]).length,2);
+ assert.equal(convertInlineImages(raw.replace('alt="External"','alt="External" onerror="bad()"'),refs,objects,manifest,opts),null);
+ assert.equal(convertInlineImages(raw.replace('old.png','changed.png'),refs,objects,manifest,opts),null);
+ assert.equal(convertInlineImages(raw,refs,new Map(),manifest,opts),null);
+ assert.equal(convertInlineImages(raw,refs.map((r,i)=>i===2?{...r,status:'unsafe_or_unreadable'}:r),objects,manifest,opts),null);
+});
+test('empty G5 attachment slots are accepted only with the sealed manifest adjustment and matching reviewed rows',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'legacy-empty-slots-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const raw=fixture(true),payload=Buffer.from('present ordinary file'),fileSha=hash(payload),post=raw.content.writes.find(w=>w.row.wr_id===5).row;
+ post.wr_file=2;raw.content.boards[0].row.bo_download_level=1;
+ raw.content.attachments.push({source_board:'free',source_id:5,slot:0,status:'verified_local',sha256:fileSha,bytes:payload.length},{source_board:'free',source_id:5,slot:1,status:'empty_slot',sha256:null,bytes:null});
+ const am=JSON.parse(raw.attachmentManifest);
+ am.boards.free.policy.bo_download_level=1;
+ am.files.push({...am.files[0],source_id:5,source_post_id:5,source_path:'free/ordinary.bin',original_name:'Ordinary.bin',restricted_thread:false,sha256:fileSha,bytes:payload.length,blob:'objects/'+fileSha+'.blob',above_ordinary_limit:false});
+ am.count_adjustments=[{source_board:'free',source_id:5,declared_slots:2,actual_files:1,empty_slots:1}];
+ Object.assign(am.summary,{files:2,unique_objects:2,logical_bytes:20000001+payload.length,unique_bytes:20000001+payload.length});
+ raw.attachmentManifest=bytes(am);raw.attachmentSha=hash(raw.attachmentManifest);
+ raw.attachmentComplete=bytes({format:'cloudboard-private-attachment-complete-v1',manifest_sha256:raw.attachmentSha,files:2,unique_objects:2,unique_bytes:am.summary.unique_bytes,remote_uploaded:false});
+ raw.reviewSha=hash(bytes(reviewContent(raw.content)));
+ const im=JSON.parse(raw.imageManifest);im.review_sha256=raw.reviewSha;raw.imageManifest=bytes(im);raw.imageSha=hash(raw.imageManifest);
+ const ic=JSON.parse(raw.imageComplete);ic.manifest_sha256=raw.imageSha;raw.imageComplete=bytes(ic);
+ const staged=normalizePrivateStage(raw),review=dbFixture(),target=dbFixture();t.after(()=>{review.close();target.close()});
+ applyPrivateStage(review,staged,1);
+ const settings={archiveMembers:true,attachments:true,deepComments:true};
+ assert.equal(buildMaterialization(review,source,staged.digest,540,undefined,settings).summary.ready_posts,0);
+ const path=join(dir,'manifest.json');writeFileSync(path,raw.attachmentManifest,{mode:0o600});
+ assert.throws(()=>loadEmptySlotProof(review,source,dir,'f'.repeat(64)),/empty_slot_manifest_identity/);
+ const proof=loadEmptySlotProof(review,source,dir,raw.attachmentSha);
+ assert.equal(proof.adjustments,1);
+ const result=buildMaterialization(review,source,staged.digest,540,undefined,{...settings,emptySlotProof:proof});
+ assert.equal(result.summary.ready_posts,1);assert.equal(result.summary.required_files,1);
+ assert.throws(()=>buildMaterialization(review,source,staged.digest,540,undefined,{...settings,emptySlotProof:{...proof}}),/empty_slot_proof_context/);
+ assert.throws(()=>applyImport(target,result.plan,1,review,{archiveMembers:true,reviewedAttachments:true}),/reviewed_attachment_required/);
+ assert.equal(applyImport(target,result.plan,1,review,{archiveMembers:true,reviewedAttachments:true,emptySlotProof:proof}).posts,1);
+ verifyDatabase(target);
+ writeFileSync(path,bytes({...am,count_adjustments:[]}));
+ assert.throws(()=>loadEmptySlotProof(review,source,dir,raw.attachmentSha),/empty_slot_manifest_hash/);
+});
 test('inactive historical roster preserves authors without granting accounts, privileges, or points',t=>{
  const review=dbFixture(),target=dbFixture();t.after(()=>{review.close();target.close()});
  const staged=normalizePrivateStage(fixture(true));applyPrivateStage(review,staged,1);

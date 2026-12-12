@@ -21,7 +21,7 @@ function localDirectory(p){
  if(process.platform!=='win32')check(s.uid===process.getuid()&&(s.mode&0o777)===0o700,'private_directory_required');
  return path
 }
-export function planImageIntake(db,review,source,batchSha,actor,handle){
+export function planImageIntake(db,review,source,batchSha,actor,handle,unavailableImages=false){
  check(admin(db,actor),'active_admin_required');
  const batch=db.prepare('SELECT x.digest,s.* FROM legacy_import_batches x JOIN legacy_review_service_stages s ON s.source=x.source WHERE x.source=?').get(source);
  const original=review.prepare('SELECT digest FROM legacy_review_batches WHERE source=?').get(source);
@@ -43,7 +43,7 @@ export function planImageIntake(db,review,source,batchSha,actor,handle){
  for(const [postId,rows] of groups){
   const p=db.prepare('SELECT body,body_html FROM posts WHERE id=?').get(postId),r=find.get(source,rows[0].source_post);
   check(p&&r&&r.secret===0&&!db.prepare('SELECT 1 FROM attachments WHERE post_id=?').get(postId),'image_intake_post');
-  const meta=JSON.parse(r.preview_json),opts={autoBreak:meta.source_format==='html2',presentation:true};
+  const meta=JSON.parse(r.preview_json),opts={autoBreak:meta.source_format==='html2',presentation:true,unavailableImages};
   check(['html1','html2'].includes(meta.source_format),'image_intake_format');
   const rich=reviewedInlineRich(review,source,handle,rows[0].source_post,r.source_body,opts);
   check(rich&&rich.html===p.body_html&&rich.text===p.body&&imageRequirementDigest(rich.requirements)===imageRequirementDigest(rows),'image_intake_source_proof');
@@ -68,14 +68,15 @@ function saveMarker(path,value){
  const fd=openSync(path,'wx',0o600);
  try{writeFileSync(fd,JSON.stringify(value)+'\n');fsyncSync(fd)}finally{closeSync(fd)}
 }
-export async function runImageIntake({snapshot,snapshotSha,review,reviewSha,packagePath,manifestSha,source,batchSha,actor,output,confirm}){
+export async function runImageIntake({snapshot,snapshotSha,review,reviewSha,packagePath,manifestSha,source,batchSha,actor,output,confirm,unavailableImages}){
+ check(unavailableImages===undefined||unavailableImages==='placeholder','reviewed_unavailable_image_option');
  check(!!output===!!confirm&&(!confirm||confirm==='stage-local-images'),'image_intake_confirmation');
  const origin=openReview(review,reviewSha);
  try{
   const base=openReview(snapshot,snapshotSha);
   try{
    const handle=loadReviewedImages(origin,source,packagePath,manifestSha);
-   const plan=planImageIntake(base,origin,source,batchSha,actor,handle);
+   const plan=planImageIntake(base,origin,source,batchSha,actor,handle,unavailableImages==='placeholder');
    if(!output)return {...plan.summary,mode:'preview',output_written:false};
    check(isAbsolute(output)&&!/^[/\\]{2}/.test(output),'new_private_output_required');
    const dest=resolve(output);localDirectory(dirname(dest));check(!existsSync(dest),'new_private_output_required');
@@ -139,9 +140,9 @@ export async function runImageIntake({snapshot,snapshotSha,review,reviewSha,pack
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  try{
   const args=process.argv.slice(2);
-  if(args.length===1&&args[0]==='--help')console.log('Offline local R2 only: --snapshot=PRIVATE_SERVICE.sqlite --snapshot-sha=SHA256 --review=SOURCE_REVIEW.sqlite --review-sha=SHA256 --package=EDITOR_PACKAGE_DIR --manifest-sha=SHA256 --source=SOURCE --batch-sha=TARGET_BATCH_SHA256 --actor=ADMIN_ID [--output=NEW_PRIVATE_DIR --confirm=stage-local-images]');
+  if(args.length===1&&args[0]==='--help')console.log('Offline local R2 only: --snapshot=PRIVATE_SERVICE.sqlite --snapshot-sha=SHA256 --review=SOURCE_REVIEW.sqlite --review-sha=SHA256 --package=EDITOR_PACKAGE_DIR --manifest-sha=SHA256 --source=SOURCE --batch-sha=TARGET_BATCH_SHA256 --actor=ADMIN_ID [--unavailable-images=placeholder] [--output=NEW_PRIVATE_DIR --confirm=stage-local-images]');
   else{
-   const flags={},names=new Map([['snapshot','snapshot'],['snapshot-sha','snapshotSha'],['review','review'],['review-sha','reviewSha'],['package','packagePath'],['manifest-sha','manifestSha'],['source','source'],['batch-sha','batchSha'],['actor','actor'],['output','output'],['confirm','confirm']]);
+   const flags={},names=new Map([['snapshot','snapshot'],['snapshot-sha','snapshotSha'],['review','review'],['review-sha','reviewSha'],['package','packagePath'],['manifest-sha','manifestSha'],['source','source'],['batch-sha','batchSha'],['actor','actor'],['output','output'],['confirm','confirm'],['unavailable-images','unavailableImages']]);
    for(const a of args){const i=a.indexOf('='),k=names.get(a.slice(2,i));check(a.startsWith('--')&&i>2&&k&&a.slice(i+1)&&!Object.hasOwn(flags,k),'invalid_argument');flags[k]=a.slice(i+1)}
    check([...names.values()].slice(0,9).every(k=>Object.hasOwn(flags,k)),'missing_argument');flags.actor=Number(flags.actor);
    console.log(JSON.stringify(await runImageIntake(flags)));

@@ -17,6 +17,7 @@ const controls=/[\u0000-\u001f\u007f]/;
 const unicode=/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
 const markerPrefix='[Legacy image pending ';
+const unavailablePrefix='[Legacy image unavailable ';
 const loadedPackages=new WeakMap();
 const allowedTags=new Set('p br div strong b em i u s del sub sup blockquote pre code h1 h2 h3 h4 ul ol li table thead tbody tfoot tr th td a hr span img'.split(' '));
 function privatePath(p,dir=false){
@@ -124,24 +125,26 @@ export function reviewedInlineRich(db,source,handle,postId,raw,options){
  const refs=p.groups.get(postId);
  return refs?convertInlineImages(raw,refs,p.verified,p.manifestSha,options):null;
 }
-export function convertInlineImages(raw,refs,verified,manifestSha,{autoBreak=false,presentation=false}={}){
- if(typeof raw!=='string'||raw.length>MAX_RICH_LENGTH||!Array.isArray(refs)||refs.length<1||refs.length>10||!hex(manifestSha)||raw.includes(markerPrefix)||/<!|<\?|<\/?(?:html|head|body)\b/i.test(raw))return null;
+export function convertInlineImages(raw,refs,verified,manifestSha,{autoBreak=false,presentation=false,unavailableImages=false}={}){
+ if(typeof raw!=='string'||raw.length>MAX_RICH_LENGTH||!Array.isArray(refs)||refs.length<1||refs.length>10||!hex(manifestSha)||raw.includes(markerPrefix)||raw.includes(unavailablePrefix)||/<!|<\?|<\/?(?:html|head|body)\b/i.test(raw))return null;
  if(autoBreak&&/[\r\n]/.test(raw))return null;
  for(const m of raw.matchAll(/<\/?([A-Za-z][A-Za-z0-9:_-]*)\b/g))if(!allowedTags.has(m[1].toLowerCase()))return null;
  let failed=false,count=0,ordinal=0;
- const tree=parseFragment(raw,{scriptingEnabled:true,onParseError:()=>{failed=true}}),requirements=[],changes=new Set(['inline-image-local-mapping']);
+ const tree=parseFragment(raw,{scriptingEnabled:true,onParseError:()=>{failed=true}}),requirements=[],unavailable=[],changes=new Set();
  function walk(n,depth){
   if(failed||++count>4000||depth>48){failed=true;return}
   if(n.nodeName==='#text'){
-   if(n.value.includes(markerPrefix)||unicode.test(n.value)){failed=true;return}
+   if(n.value.includes(markerPrefix)||n.value.includes(unavailablePrefix)||unicode.test(n.value)){failed=true;return}
    return
   }
   if(!n.tagName||n.namespaceURI!==ns||!allowedTags.has(n.tagName)){failed=true;return}
   if(n.tagName==='img'){
    const ref=refs[ordinal++],a=Object.fromEntries(n.attrs.map(x=>[x.name,x.value]));
-   if(!ref||ref.ordinal!==ordinal||ref.status!=='copied_hash_verified'||ref.kind!=='local_editor'||typeof a.src!=='string'||hash(a.src)!==ref.source_url_sha256||typeof ref.alt!=='string'||(a.alt||'')!==ref.alt||ref.alt.length>160||controls.test(ref.alt)||unicode.test(ref.alt)){failed=true;return}
-   const info=verified.get(ref.sha256);
-   if(!info||info.bytes!==ref.bytes){failed=true;return}
+   if(!ref||ref.ordinal!==ordinal||typeof a.src!=='string'||hash(a.src)!==ref.source_url_sha256||typeof ref.alt!=='string'||(a.alt||'')!==ref.alt||ref.alt.length>160||controls.test(ref.alt)||unicode.test(ref.alt)){failed=true;return}
+   const local=ref.status==='copied_hash_verified'&&ref.kind==='local_editor';
+   const info=local?verified.get(ref.sha256):null;
+   const missing=unavailableImages&&presentation&&((ref.status==='missing'&&ref.kind==='local_editor')||(ref.status==='unresolved_image'&&ref.kind==='unresolved_image'));
+   if(local?(!info||info.bytes!==ref.bytes):!missing){failed=true;return}
    for(const attr of n.attrs){
     if(attr.namespace||!['src','alt','width','height','loading','decoding'].includes(attr.name)||controls.test(attr.value)||unicode.test(attr.value)){failed=true;return}
     if(['width','height'].includes(attr.name)){
@@ -150,11 +153,13 @@ export function convertInlineImages(raw,refs,verified,manifestSha,{autoBreak=fal
     }
     if(attr.name==='loading'&&attr.value!=='lazy'||attr.name==='decoding'&&attr.value!=='async'){failed=true;return}
    }
-   const marker=markerPrefix+hash(JSON.stringify([ref.source_post,ordinal,ref.source_url_sha256,ref.sha256])).slice(0,32)+']';
+   const marker=(missing?unavailablePrefix:markerPrefix)+hash(JSON.stringify([ref.source_post,ordinal,ref.source_url_sha256,ref.sha256])).slice(0,32)+']';
    const replacement={nodeName:'span',tagName:'span',attrs:[],namespaceURI:ns,childNodes:[],parentNode:n.parentNode};
-   replacement.childNodes.push({nodeName:'#text',value:marker,parentNode:replacement});
+   replacement.childNodes.push({nodeName:'#text',value:marker+(missing&&ref.alt?' '+ref.alt:''),parentNode:replacement});
    const siblings=n.parentNode.childNodes; siblings[siblings.indexOf(n)]=replacement;
-   requirements.push({source_post:ref.source_post,ordinal,manifest_sha256:manifestSha,source_url_sha256:ref.source_url_sha256,sha256:ref.sha256,bytes:ref.bytes,...info,alt:ref.alt,marker});return;
+   if(missing){changes.add('inline-image-unavailable-placeholder');unavailable.push({ordinal,status:ref.status,source_url_sha256:ref.source_url_sha256})}
+   else{changes.add('inline-image-local-mapping');requirements.push({source_post:ref.source_post,ordinal,manifest_sha256:manifestSha,source_url_sha256:ref.source_url_sha256,sha256:ref.sha256,bytes:ref.bytes,...info,alt:ref.alt,marker})}
+   return;
   }
   for(const c of [...(n.childNodes||[])])walk(c,depth+1);
  }
@@ -166,9 +171,10 @@ export function convertInlineImages(raw,refs,verified,manifestSha,{autoBreak=fal
  if(!safe)return null;
  for(const r of requirements)if(safe.html.split('<span>'+r.marker+'</span>').length!==2)return null;
  // Detect an unrenderable replacement before counting a thread as compatible.
- try{renderImageRehearsal(safe.html,requirements,1,new Map(requirements.map(r=>[r.ordinal,r.ordinal])))}catch{return null}
+ if(requirements.length)try{renderImageRehearsal(safe.html,requirements,1,new Map(requirements.map(r=>[r.ordinal,r.ordinal])))}catch{return null}
+ if((safe.html.match(/\[Legacy image unavailable /g)||[]).length!==unavailable.length)return null;
  for(const c of safe.changes||[])changes.add(c);
- return {...safe,changes:[...changes].sort(),requirements};
+ return {...safe,changes:[...changes].sort(),requirements,unavailable};
 }
 // Offline-only rendering rehearsal for a verified, explicitly supplied set of
 // real target attachment IDs. No database rows or runtime media scope created.
@@ -176,9 +182,11 @@ export function renderImageRehearsal(html,requirements,postId,ids){
  check(int(postId,1,Number.MAX_SAFE_INTEGER)&&requirements.length>=1&&requirements.length<=10&&ids instanceof Map&&ids.size===requirements.length,'image_render_scope');
  check(legacyRich(html)?.html===html,'image_render_template');
  let out=html;const scope=new Set();
- for(const [index,r] of requirements.entries()){
+ let previous=0;
+ for(const r of requirements){
   const id=ids.get(r.ordinal);
-  check(r.ordinal===index+1&&typeof r.alt==='string'&&r.alt.length<=160&&!controls.test(r.alt)&&!unicode.test(r.alt)&&typeof r.marker==='string'&&/^\[Legacy image pending [0-9a-f]{32}\]$/.test(r.marker)&&int(id,1,Number.MAX_SAFE_INTEGER)&&!scope.has(id)&&out.split('<span>'+r.marker+'</span>').length===2,'image_render_mapping');
+  check(int(r.ordinal,previous+1,10)&&typeof r.alt==='string'&&r.alt.length<=160&&!controls.test(r.alt)&&!unicode.test(r.alt)&&typeof r.marker==='string'&&/^\[Legacy image pending [0-9a-f]{32}\]$/.test(r.marker)&&int(id,1,Number.MAX_SAFE_INTEGER)&&!scope.has(id)&&out.split('<span>'+r.marker+'</span>').length===2,'image_render_mapping');
+  previous=r.ordinal;
   scope.add(id);out=out.replace('<span>'+r.marker+'</span>','<img src="/media/'+postId+'/'+id+'" alt="'+esc(r.alt)+'">');
  }
  const safe=sanitizeRich(out,{postId,ids:scope});

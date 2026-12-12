@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {checkCurrentSchema,normalizeImport,applyImport,reviewedContentProof} from './legacy-import.mjs';
 import {restoreTrustedDump,verifyDatabase} from './backup-verify.mjs';
 import {convertGnuboard5,boardCols,groupCols,sourceTime} from './gnuboard5-convert.mjs';
-import {reviewFileGroups,requiredReviewFiles} from './legacy-review-files.mjs';
+import {reviewFileGroups,requiredReviewFiles,loadEmptySlotProof} from './legacy-review-files.mjs';
 import {loadReviewedImages,reviewedInlineRich} from './legacy-review-images.mjs';
 import {archivedRoster} from './legacy-archived-members.mjs';
 const check=(ok,code)=>{if(!ok)throw Error(code)};
@@ -112,9 +112,9 @@ export function buildMaterialization(reviewDb,source,digest,offset,now=Math.floo
  }
  const dump=[mysqlTable('g5_board',boardCols,boardRows),mysqlTable('g5_group',groupCols,groups),mysqlTable('g5_board_file',['bo_table','wr_id'],fileRows),...dumps].join('\n');
  check(Buffer.byteLength(dump)<=64*1024**2,'review_dump_size');
- const fileGroups=reviewFileGroups(reviewDb,source);
+ const fileGroups=reviewFileGroups(reviewDb,source,options.emptySlotProof??null);
  const attachmentPosts=new Set(options.attachments?[...fileGroups].filter(([,g])=>g.eligible).map(([id])=>id):[]);
- const {legacy,report}=convertGnuboard5(dump,{format:'cloudboard-gnuboard5-v1',source,prefix:'g5_',timezone_offset_minutes:offset,boards:selected,html_mode:'safe',notice_mode:'preserve'},now,{attachmentPosts,presentation:options.presentation===true,deepComments:options.deepComments===true,inlineRich:options.imagePackage?(id,raw,settings)=>reviewedInlineRich(reviewDb,source,options.imagePackage,id,raw,settings):undefined});
+ const {legacy,report}=convertGnuboard5(dump,{format:'cloudboard-gnuboard5-v1',source,prefix:'g5_',timezone_offset_minutes:offset,boards:selected,html_mode:'safe',notice_mode:'preserve'},now,{attachmentPosts,presentation:options.presentation===true,deepComments:options.deepComments===true,inlineRich:options.imagePackage?(id,raw,settings)=>reviewedInlineRich(reviewDb,source,options.imagePackage,id,raw,{...settings,unavailableImages:options.unavailableImages===true}):undefined});
  const grouped=new Map();for(const c of legacy.comments){if(!grouped.has(c.post_id))grouped.set(c.post_id,[]);grouped.get(c.post_id).push(c)}
  const archived=options.archiveMembers===true?archivedRoster(reviewDb,source):[];
  const mapped=new Map(archived.length?archived.map(r=>[r.source_id,{user_id:r.source_no}]):links(reviewDb,source).map(r=>[r.source_id,r]));
@@ -137,9 +137,9 @@ export function buildMaterialization(reviewDb,source,digest,offset,now=Math.floo
  const eligible={...legacy,boards:legacy.boards.filter(b=>boardIds.has(b.id)),posts:ready,comments};
  const mapping={format:'cloudboard-author-map-v1',source,authors:[...needed].sort().map(source_id=>({source_id,user_id:mapped.get(source_id).user_id}))};
  const plan=ready.length?normalizeImport(eligible,mapping,now,{deepComments:options.deepComments===true}):null;
- const dependencies=requiredReviewFiles(reviewDb,source,ready,options.attachments===true);
- const proof=plan?reviewedContentProof(reviewDb,plan,options.presentation===true,options.imagePackage??null,options.deepComments===true):{changed:[],images:[],receipt:{normalized_posts:0,presentation_approval_sha256:null,image_posts:0,expected_images:0,expected_image_bytes:0,image_manifest_sha256:null,image_requirements_sha256:null}};
- return {plan,dependencies,proof,summary:{source,posts:b.post_count,comments:b.comment_count,boards:b.board_count,...reportLinks(reviewDb,source),archived_members:archived.length,attribution_mode:archived.length?'inactive-archive':'verified-identities',content_compatible_posts:contentPosts,content_compatible_comments:contentComments,content_held_posts:b.post_count-contentPosts,content_held_comments:b.comment_count-contentComments,compatible_attachment_posts:compatibleAttachmentPosts,compatible_files:compatibleFiles,compatible_file_bytes:compatibleBytes,presentation_normalized_posts:normalizedPosts,compatible_inline_posts:inlinePosts,compatible_inline_images:inlineImages,compatible_inline_bytes:inlineBytes,ready_normalized_posts:proof.receipt.normalized_posts,presentation_approval_sha256:proof.receipt.presentation_approval_sha256,identity_held_posts:identityHeldPosts,identity_held_comments:identityHeldComments,ready_posts:ready.length,ready_comments:comments.length,ready_boards:eligible.boards.length,required_files:dependencies.receipt.expected_files,required_file_bytes:dependencies.receipt.expected_bytes,required_images:proof.receipt.expected_images,required_image_bytes:proof.receipt.expected_image_bytes,complete:ready.length===b.post_count&&comments.length===b.comment_count&&eligible.boards.length===b.board_count},converter_reasons:report.reasons,presentation_normalizations:report.presentation_normalizations};
+ const dependencies=requiredReviewFiles(reviewDb,source,ready,options.attachments===true,options.emptySlotProof??null);
+ const proof=plan?reviewedContentProof(reviewDb,plan,options.presentation===true,options.imagePackage??null,options.deepComments===true,options.unavailableImages===true):{changed:[],images:[],unavailable:[],receipt:{normalized_posts:0,presentation_approval_sha256:null,image_posts:0,expected_images:0,expected_image_bytes:0,image_manifest_sha256:null,image_requirements_sha256:null}};
+ return {plan,dependencies,proof,summary:{source,posts:b.post_count,comments:b.comment_count,boards:b.board_count,...reportLinks(reviewDb,source),archived_members:archived.length,attribution_mode:archived.length?'inactive-archive':'verified-identities',content_compatible_posts:contentPosts,content_compatible_comments:contentComments,content_held_posts:b.post_count-contentPosts,content_held_comments:b.comment_count-contentComments,compatible_attachment_posts:compatibleAttachmentPosts,compatible_files:compatibleFiles,compatible_file_bytes:compatibleBytes,presentation_normalized_posts:normalizedPosts,compatible_inline_posts:inlinePosts,compatible_inline_images:inlineImages,compatible_inline_bytes:inlineBytes,ready_normalized_posts:proof.receipt.normalized_posts,presentation_approval_sha256:proof.receipt.presentation_approval_sha256,identity_held_posts:identityHeldPosts,identity_held_comments:identityHeldComments,ready_posts:ready.length,ready_comments:comments.length,ready_boards:eligible.boards.length,required_files:dependencies.receipt.expected_files,required_file_bytes:dependencies.receipt.expected_bytes,required_images:proof.receipt.expected_images,required_image_bytes:proof.receipt.expected_image_bytes,unavailable_images:proof.unavailable.length,unavailable_image_posts:new Set(proof.unavailable.map(r=>r.post_id)).size,complete:proof.unavailable.length===0&&ready.length===b.post_count&&comments.length===b.comment_count&&eligible.boards.length===b.board_count},converter_reasons:report.reasons,presentation_normalizations:report.presentation_normalizations};
 }
 function privateFile(path,limit,expected){
  check(isAbsolute(path)&&!/^[/\\]{2}/.test(path),'local_absolute_path_required');
@@ -201,7 +201,7 @@ export async function runReconcile({review,reviewSha,mapping,mappingSha,actor,ou
   }finally{db.close()}
  }finally{original.close();rmSync(dir,{recursive:true,force:true})}
 }
-export async function runMaterialize({review,reviewSha,source,batchSha,offset,actor,snapshot,output,confirm,media,presentation,presentationSha,imagePackage,imageManifestSha,deepComments,archiveMembers}){
+export async function runMaterialize({review,reviewSha,source,batchSha,offset,actor,snapshot,output,confirm,media,presentation,presentationSha,imagePackage,imageManifestSha,deepComments,archiveMembers,filePackage,fileManifestSha,unavailableImages}){
  const db=openReview(review,reviewSha);
  try{
   check(admin(db,actor),'active_admin_required');
@@ -211,7 +211,10 @@ export async function runMaterialize({review,reviewSha,source,batchSha,offset,ac
   const verifiedImages=imagePackage?loadReviewedImages(db,source,imagePackage,imageManifestSha):null;
   check(deepComments===undefined||deepComments==='preserve','reviewed_comment_option');
   check(archiveMembers===undefined||archiveMembers==='inactive','reviewed_archive_member_option');
-  const options={attachments:media==='reviewed-attachments',presentation:presentation==='reviewed-normalization',imagePackage:verifiedImages,deepComments:deepComments==='preserve',archiveMembers:archiveMembers==='inactive'};
+  check(!!filePackage===!!fileManifestSha&&(!filePackage||media==='reviewed-attachments'),'reviewed_file_package_option');
+  const emptySlotProof=filePackage?loadEmptySlotProof(db,source,filePackage,fileManifestSha):null;
+  check(unavailableImages===undefined||unavailableImages==='placeholder'&&verifiedImages&&presentation==='reviewed-normalization','reviewed_unavailable_image_option');
+  const options={attachments:media==='reviewed-attachments',presentation:presentation==='reviewed-normalization',imagePackage:verifiedImages,deepComments:deepComments==='preserve',archiveMembers:archiveMembers==='inactive',emptySlotProof,unavailableImages:unavailableImages==='placeholder'};
   const result=buildMaterialization(db,source,batchSha,offset,Math.floor(Date.now()/1000),options);
   if(!output&&!snapshot){check(!confirm&&!presentationSha,'preview_confirmation');return {...result.summary,image_package:verifiedImages?.summary??null,reasons:result.converter_reasons,presentation_normalizations:result.proof.changed,mode:'preview',output_written:false}}
   check(snapshot&&(!output?!confirm:confirm==='stage-private-complete'||confirm==='stage-private-subset'),'materialization_confirmation');
@@ -220,7 +223,7 @@ export async function runMaterialize({review,reviewSha,source,batchSha,offset,ac
   try{
    checkCurrentSchema(target);verifyDatabase(target);
    check(!target.prepare('SELECT 1 FROM legacy_review_batches WHERE source=?').get(source),'use_original_target_backup');
-   const staged=applyImport(target,result.plan,actor,db,{reviewedAttachments:options.attachments,reviewedPresentation:options.presentation,presentationApproval:presentationSha,imagePackage:verifiedImages,deepComments:options.deepComments,archiveMembers:options.archiveMembers});
+   const staged=applyImport(target,result.plan,actor,db,{reviewedAttachments:options.attachments,reviewedPresentation:options.presentation,presentationApproval:presentationSha,imagePackage:verifiedImages,deepComments:options.deepComments,archiveMembers:options.archiveMembers,emptySlotProof,unavailableImages:options.unavailableImages});
    verifyDatabase(target);
    if(output)await save(target,output);
    return {...result.summary,applied_posts:staged.posts,applied_comments:staged.comments,applied_archived_members:staged.archived_members,files_uploaded:0,images_uploaded:0,mode:output?'private_service_stage':'service_preview',public:false,output_written:!!output}
@@ -230,10 +233,10 @@ export async function runMaterialize({review,reviewSha,source,batchSha,offset,ac
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  try{
   const [command,...args]=process.argv.slice(2);
-  if(command==='--help')console.log('Offline: upgrade --review=0032_TO_0037_REVIEW.sqlite --review-sha=SHA256 --output=NEW.sqlite --confirm=stage-private\nidentity --review=REVIEW.sqlite --review-sha=SHA256 --mapping=APPROVED.json --mapping-sha=SHA256 --actor=ADMIN [--output=NEW.sqlite --confirm=stage-private]\nmaterialize --review=REVIEW.sqlite --review-sha=SHA256 --source=SOURCE --batch-sha=SHA256 --offset=540 --actor=ADMIN [--media=reviewed-attachments] [--presentation=reviewed-normalization] [--deep-comments=preserve] [--archive-members=inactive] [--image-package=PRIVATE_DIR --image-manifest-sha=SHA256] [--snapshot=TRUSTED_TARGET.sql [--output=NEW.sqlite --confirm=stage-private-complete|stage-private-subset] [--presentation-sha=APPROVED_SHA256]]');
+  if(command==='--help')console.log('Offline: upgrade --review=0032_TO_0037_REVIEW.sqlite --review-sha=SHA256 --output=NEW.sqlite --confirm=stage-private\nidentity --review=REVIEW.sqlite --review-sha=SHA256 --mapping=APPROVED.json --mapping-sha=SHA256 --actor=ADMIN [--output=NEW.sqlite --confirm=stage-private]\nmaterialize --review=REVIEW.sqlite --review-sha=SHA256 --source=SOURCE --batch-sha=SHA256 --offset=540 --actor=ADMIN [--media=reviewed-attachments] [--presentation=reviewed-normalization] [--deep-comments=preserve] [--archive-members=inactive] [--image-package=PRIVATE_DIR --image-manifest-sha=SHA256] [--file-package=DIR --file-manifest-sha=SHA256] [--unavailable-images=placeholder] [--snapshot=TRUSTED_TARGET.sql [--output=NEW.sqlite --confirm=stage-private-complete|stage-private-subset] [--presentation-sha=APPROVED_SHA256]]');
   else{
    check(['upgrade','identity','materialize'].includes(command),'invalid_command');
-   const keys=command==='upgrade'?['review','reviewSha','output','confirm']:command==='identity'?['review','reviewSha','mapping','mappingSha','actor','output','confirm']:['review','reviewSha','source','batchSha','offset','actor','snapshot','output','confirm','media','presentation','presentationSha','imagePackage','imageManifestSha','deepComments','archiveMembers'];
+   const keys=command==='upgrade'?['review','reviewSha','output','confirm']:command==='identity'?['review','reviewSha','mapping','mappingSha','actor','output','confirm']:['review','reviewSha','source','batchSha','offset','actor','snapshot','output','confirm','media','presentation','presentationSha','imagePackage','imageManifestSha','deepComments','archiveMembers','filePackage','fileManifestSha','unavailableImages'];
    const names=new Map(keys.map(k=>['--'+k.replace(/[A-Z]/g,c=>'-'+c.toLowerCase()),k])),flags={};
    for(const arg of args){const i=arg.indexOf('='),k=names.get(arg.slice(0,i)),v=arg.slice(i+1);check(i>2&&k&&v&&!Object.hasOwn(flags,k),'invalid_argument');flags[k]=v}
    check(keys.slice(0,command==='upgrade'?4:command==='identity'?5:6).every(k=>Object.hasOwn(flags,k))&&!!flags.output===!!flags.confirm,'missing_argument');

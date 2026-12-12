@@ -116,12 +116,12 @@ export function reviewedAuthorRoles(db,reviewDb,plan,actor,archiveMembers=false)
 }
 // Independent proof of source identity and body conversion, before writing any
 // service rows. Formatting changes require approval of the exact ready set.
-export function reviewedContentProof(db,plan,allowPresentation=false,imagePackage=null,deepComments=false){
+export function reviewedContentProof(db,plan,allowPresentation=false,imagePackage=null,deepComments=false,unavailableImages=false){
  const batch=db.prepare('SELECT digest FROM legacy_review_batches WHERE source=?').get(plan.source);
  check(batch,'review_batch_required');
  const find=db.prepare('SELECT p.*,b.source_id AS source_board,b.policy_json FROM legacy_review_posts p JOIN legacy_review_boards b ON b.source=p.source AND b.board_id=p.board_id WHERE p.source=? AND p.external_id=?');
  const findComments=db.prepare('SELECT c.*,parent.external_id AS parent_external_id FROM legacy_review_comments c LEFT JOIN legacy_review_comments parent ON parent.source=c.source AND parent.id=c.parent_id WHERE c.source=? AND c.post_id=? ORDER BY c.id');
- const children=new Map(),changed=[],images=[];
+ const children=new Map(),changed=[],images=[],unavailable=[];
  for(const c of plan.comments){if(!children.has(c.post_id))children.set(c.post_id,new Map());children.get(c.post_id).set(c.id,c)}
  for(const p of plan.posts){
   const r=find.get(plan.source,p.id);check(r&&r.source_author===p.author&&r.source_board===p.board_id&&r.secret===0,'reviewed_content_identity');
@@ -133,11 +133,12 @@ export function reviewedContentProof(db,plan,allowPresentation=false,imagePackag
    check(['html1','html2'].includes(meta.source_format)&&p.format==='html','reviewed_content_format');
    const autoBreak=meta.source_format==='html2';
    let rich=legacyRich(r.source_body,{autoBreak});
-   if(!rich&&imagePackage)rich=reviewedInlineRich(db,plan.source,imagePackage,p.id,r.source_body,{autoBreak,presentation:allowPresentation});
+   if(!rich&&imagePackage)rich=reviewedInlineRich(db,plan.source,imagePackage,p.id,r.source_body,{autoBreak,presentation:allowPresentation,unavailableImages});
    if(!rich&&allowPresentation)rich=legacyRichPresentation(r.source_body,{autoBreak});
    check(rich&&rich.html===p.body_html&&rich.text===p.body,'reviewed_content_body');
    if(rich.changes?.length)changed.push({post_id:p.id,source_sha256:r.source_body_sha256,converted_sha256:createHash('sha256').update(JSON.stringify([rich.html,rich.text])).digest('hex'),changes:rich.changes});
    if(rich.requirements)images.push(...rich.requirements);
+   if(rich.unavailable?.length)unavailable.push(...rich.unavailable.map(r=>({...r,post_id:p.id})));
   }
   const expected=findComments.all(plan.source,r.id),actual=children.get(p.id)||new Map();
   check(expected.length===actual.size,'reviewed_comment_count');
@@ -150,17 +151,17 @@ export function reviewedContentProof(db,plan,allowPresentation=false,imagePackag
  const imageBytes=images.reduce((n,r)=>n+r.bytes,0),imageDigest=images.length?imageRequirementDigest(images):null;
  check(images.length<=2000&&imageBytes<=512*1024**2,'review_image_limit');
  const approval=changed.length?createHash('sha256').update(JSON.stringify(imageDigest?[plan.source,batch.digest,changed,imageDigest]:[plan.source,batch.digest,changed])).digest('hex'):null;
- return {changed,images,receipt:{normalized_posts:changed.length,presentation_approval_sha256:approval,image_posts:new Set(images.map(r=>r.source_post)).size,expected_images:images.length,expected_image_bytes:imageBytes,image_manifest_sha256:images.length?images[0].manifest_sha256:null,image_requirements_sha256:imageDigest}};
+ return {changed,images,unavailable,receipt:{normalized_posts:changed.length,presentation_approval_sha256:approval,image_posts:new Set(images.map(r=>r.source_post)).size,expected_images:images.length,expected_image_bytes:imageBytes,image_manifest_sha256:images.length?images[0].manifest_sha256:null,image_requirements_sha256:imageDigest}};
 }
 export function applyImport(db,plan,actor,reviewDb=null,options={}){
  check(id(actor)&&!!db.prepare("SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin' AND withdrawn_at IS NULL").get(actor),'active_admin_required');
- check((!options.reviewedAttachments&&!options.reviewedPresentation&&!options.imagePackage&&!options.deepComments&&!options.archiveMembers)||reviewDb,'reviewed_attachment_context');
+ check((!options.reviewedAttachments&&!options.reviewedPresentation&&!options.imagePackage&&!options.deepComments&&!options.archiveMembers&&!options.emptySlotProof&&!options.unavailableImages)||reviewDb,'reviewed_attachment_context');
  const depths=commentDepths(plan.comments,!!reviewDb&&options.deepComments===true);
  const deep=[...depths.values()].some(n=>n>1);
  const reviewed=reviewDb?reviewedAuthorRoles(db,reviewDb,plan,actor,options.archiveMembers===true):null,roles=reviewed?.roles;
  const archived=reviewed?.roster??[];
- const dependencies=reviewed?requiredReviewFiles(reviewDb,plan.source,plan.posts,options.reviewedAttachments===true):null;
- const presentation=reviewed?reviewedContentProof(reviewDb,plan,options.reviewedPresentation===true,options.imagePackage??null,options.deepComments===true):null;
+ const dependencies=reviewed?requiredReviewFiles(reviewDb,plan.source,plan.posts,options.reviewedAttachments===true,options.emptySlotProof??null):null;
+ const presentation=reviewed?reviewedContentProof(reviewDb,plan,options.reviewedPresentation===true,options.imagePackage??null,options.deepComments===true,options.unavailableImages===true):null;
  if(reviewed){
   check((options.presentationApproval??null)===presentation.receipt.presentation_approval_sha256,'presentation_approval_required');
   Object.assign(reviewed.receipt,dependencies.receipt,presentation.receipt);
