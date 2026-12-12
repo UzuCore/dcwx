@@ -88,7 +88,7 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
  const legacy={format:'cloudboard-public-text-v1',source:c.source,boards:[],posts:[],comments:[]};
  const report={format:'cloudboard-gnuboard5-report-v1',source:c.source,decoded_utf8_sha256:createHash('sha256').update(dump).digest('hex'),timezone_offset_minutes:c.timezone_offset_minutes,retained_source_rows:retained,sql_statements:statements,boards:[],included:{boards:0,posts:0,comments:0,authors:0},held:{boards:0,posts:0,comments:0},reasons:{},held_records:[],notes:['Original group layout, categories, counters, reactions, account credentials, points, custom settings and files are not migrated.','wr_datetime is preserved; wr_last is activity, not an edit timestamp. updated_at equals created_at.','Public access and ownership require original-site and custom-plugin review.']};
  const authors=new Set();let richPosts=0,pinnedPosts=0;
- if(reviewed){report.reviewed_attachment_posts=[];report.presentation_normalizations=[]}
+ if(reviewed){report.reviewed_attachment_posts=[];report.presentation_normalizations=[];report.reviewed_inline_posts=[]}
  for(const b of c.boards){
   const info=boards.get(b.table);check(info,'missing_board_metadata');
   const rows=tables.get(p+'write_'+b.table),indexed=unique(rows,'wr_id'),posts=[],comments=[],byPost=new Map(),families=new Map(),attached=files.get(b.table)||new Set();
@@ -122,7 +122,7 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
    const reviewedAttachment=!!reviewed?.attachmentPosts.has(external(post.wr_id))&&attached.has(post.wr_id)&&post.wr_file!=='0';
    let hold=rowReason(post,true,attached,notices,c.timezone_offset_minutes,now,c.html_mode==='safe',c.notice_mode==='preserve',reviewedAttachment),rich=null;
    const html=c.html_mode==='safe'&&htmlOption(post.wr_option);
-   if(!hold&&html){rich=legacyRich(post.wr_content,{autoBreak:html==='html2'});if(!rich&&reviewed?.presentation)rich=legacyRichPresentation(post.wr_content,{autoBreak:html==='html2'});if(!rich)hold='unsupported_html';}
+   if(!hold&&html){rich=legacyRich(post.wr_content,{autoBreak:html==='html2'});if(!rich&&reviewed?.inlineRich)rich=reviewed.inlineRich(external(post.wr_id),post.wr_content,{autoBreak:html==='html2',presentation:reviewed.presentation});if(!rich&&reviewed?.presentation)rich=legacyRichPresentation(post.wr_content,{autoBreak:html==='html2'});if(!rich)hold='unsupported_html';}
    if(!hold&&(families.get(post.wr_num).length!==1||post.wr_reply!==''))hold='post_reply_tree';
    if(!hold&&integer(post.wr_comment)!==children.length)hold='post_comment_count_mismatch';
    const roots=new Map(),positions=new Set();
@@ -144,6 +144,7 @@ export function convertGnuboard5(dump,config,now=Math.floor(Date.now()/1000),rev
    if(hold){reason(hold,post.wr_id,children.length);report.held.posts++;report.held.comments+=children.length;continue}
    const pinned=c.notice_mode==='preserve'&&notices.has(post.wr_id);
    if(reviewedAttachment)report.reviewed_attachment_posts.push(external(post.wr_id));
+   if(rich?.requirements?.length)report.reviewed_inline_posts.push({post_id:external(post.wr_id),count:rich.requirements.length,bytes:rich.requirements.reduce((n,r)=>n+r.bytes,0)});
    if(rich?.changes?.length)report.presentation_normalizations.push({post_id:external(post.wr_id),changes:rich.changes});
    legacy.posts.push({id:external(post.wr_id),board_id:b.table,author:post.mb_id,title:post.wr_subject,body:rich?rich.text:post.wr_content,created_at:created,updated_at:created,visibility:'public',format:rich?'html':'text',attachment_count:0,pinned,...(rich?{body_html:rich.html}:{})});
    if(rich)richPosts++;

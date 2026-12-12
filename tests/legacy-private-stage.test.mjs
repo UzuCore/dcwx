@@ -11,6 +11,7 @@ import {verifyDatabase} from '../scripts/backup-verify.mjs';
 import {applyImport} from '../scripts/legacy-import.mjs';
 import {reconcileIdentities,buildMaterialization,runMaterialize,runReconcile,upgradeReview} from '../scripts/legacy-review-activate.mjs';
 import {loadPackage,scopeIntakePlan,runIntake} from '../scripts/legacy-attachment-intake.mjs';
+import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehearsal} from '../scripts/legacy-review-images.mjs';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
 const schema=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort().map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
@@ -238,6 +239,63 @@ test('explicit reviewed attachment and presentation conversion produces exact pr
  const cancelled=new DatabaseSync(join(mirror,'review.sqlite'),{readOnly:true});
  try{verifyDatabase(cancelled);assert.equal(cancelled.prepare('SELECT used_bytes FROM storage_quota').get().used_bytes,0);assert.equal(cancelled.prepare('SELECT COUNT(*) AS n FROM legacy_service_file_requirements').get().n,1)}finally{cancelled.close()}
  assert.equal(hash(readFileSync(input)),originalHash);
+});
+
+test('verified editor image package binds each original image occurrence to held service posts and a scoped rendering rehearsal',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'legacy-inline-images-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const raw=fixture(true),data=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jk0sAAAAASUVORK5CYII=','base64'),sha=hash(data);
+ const sourcePost=raw.content.writes.find(w=>w.row.wr_id===5).row;
+ sourcePost.wr_content='<p>Safe <img src="/data/editor/a/one.png" alt="One &amp; two" width="100"> <img src="https://example.invalid/data/editor/a/one.png" alt="Repeated"></p>';
+ raw.reviewSha=hash(bytes(reviewContent(raw.content)));
+ const im=JSON.parse(raw.imageManifest);
+ im.review_sha256=raw.reviewSha;
+ Object.assign(im.files[0],{references:3,sha256:sha,bytes:data.length,blob:'objects/'+sha+'.blob'});
+ Object.assign(im.summary,{local_references:4,verified_bytes:data.length,unique_bytes:data.length});
+ raw.imageManifest=bytes(im);raw.imageSha=hash(raw.imageManifest);
+ const ic=JSON.parse(raw.imageComplete);ic.manifest_sha256=raw.imageSha;raw.imageComplete=bytes(ic);
+ const plan=normalizePrivateStage(raw);
+ const pkg=join(dir,'images'),objects=join(pkg,'objects');
+ mkdirSync(pkg,{mode:0o700});mkdirSync(objects,{mode:0o700});
+ writeFileSync(join(pkg,'manifest.json'),raw.imageManifest,{mode:0o600});
+ writeFileSync(join(pkg,'complete.json'),raw.imageComplete,{mode:0o600});
+ const blob=join(objects,sha+'.blob');writeFileSync(blob,data,{mode:0o600});
+ const review=dbFixture(),target=dbFixture();t.after(()=>{review.close();target.close()});
+ applyPrivateStage(review,plan,1);
+ const approved={format:'cloudboard-reviewed-identities-v1',source,review_digest:plan.digest,operations:[{action:'link',source_id:'writer',user_id:2,kind:'member',evidence_sha256:'a'.repeat(64)},{action:'link',source_id:'old_admin',user_id:1,kind:'admin',evidence_sha256:'b'.repeat(64)}]};
+ reconcileIdentities(review,approved,1);
+ const handle=loadReviewedImages(review,source,pkg,raw.imageSha);
+ assert.deepEqual(handle.summary,{objects:1,verified_objects:1,unsupported_objects:0,bytes:data.length});
+ assert.equal(buildMaterialization(review,source,plan.digest,540).summary.ready_posts,0);
+ assert.equal(buildMaterialization(review,source,plan.digest,540,undefined,{imagePackage:handle}).summary.ready_posts,0);
+ const result=buildMaterialization(review,source,plan.digest,540,undefined,{imagePackage:handle,presentation:true});
+ assert.equal(result.summary.ready_posts,1);assert.equal(result.summary.ready_comments,1);assert.equal(result.summary.compatible_inline_posts,1);assert.equal(result.summary.required_images,2);assert.equal(result.summary.required_image_bytes,2*data.length);
+ assert.equal(result.proof.images.length,2);assert.equal(result.proof.images[0].sha256,sha);assert.equal(result.proof.images[0].alt,'One & two');
+ assert.notEqual(result.proof.images[0].marker,result.proof.images[1].marker);
+ assert.throws(()=>applyImport(target,result.plan,1,review,{reviewedPresentation:true}),/reviewed_content_body/);
+ assert.throws(()=>applyImport(target,result.plan,1,review,{reviewedPresentation:true,imagePackage:handle}),/presentation_approval_required/);
+ const opts={reviewedPresentation:true,imagePackage:handle,presentationApproval:result.summary.presentation_approval_sha256};
+ assert.equal(applyImport(target,result.plan,1,review,opts).posts,1);
+ assert.equal(applyImport(target,result.plan,1,review,opts).status,'already_imported');
+ const rows=target.prepare('SELECT * FROM legacy_service_image_requirements ORDER BY ordinal').all();
+ const post=target.prepare('SELECT p.* FROM posts p JOIN boards b ON b.id=p.board_id WHERE b.slug=?').get('patch');
+ assert.equal(rows.length,2);assert.ok(rows.every(r=>r.post_id===post.id&&r.mime==='image/png'&&r.width===1&&r.height===1));
+ assert.ok(!post.body_html.includes('<img ')&&!post.body_html.includes('/data/editor/'));
+ assert.equal(target.prepare('SELECT COUNT(*) AS n FROM attachments').get().n,0);
+ const rendered=renderImageRehearsal(post.body_html,rows,post.id,new Map([[1,501],[2,502]]));
+ assert.ok(rendered.html.includes('src="/media/'+post.id+'/501" alt="One &amp; two"'));assert.ok(rendered.html.includes('src="/media/'+post.id+'/502"'));assert.ok(!rendered.html.includes('[Legacy image pending'));
+ assert.throws(()=>renderImageRehearsal(post.body_html,rows,post.id,new Map([[1,501],[2,501]])),/image_render_mapping/);
+ assert.throws(()=>target.prepare('DELETE FROM legacy_service_image_requirements').run(),/legacy_review_private_hold/);
+ assert.throws(()=>target.prepare('UPDATE legacy_service_image_requirements SET width=2').run(),/legacy_review_immutable/);
+ verifyDatabase(target);
+ const sourceRows=imageReviewRows(review,source).groups.get('free-5'),verified=new Map([[sha,{mime:'image/png',bytes:data.length,width:1,height:1}]]);
+ for(const changed of [sourcePost.wr_content.replace('width="100"','onerror="bad()"'),sourcePost.wr_content.replace('one.png','two.png'),sourcePost.wr_content.replace('One &amp; two','changed'),sourcePost.wr_content.replace('width="100"','srcset="https://bad.invalid/x 2x"'),'<svg>'+sourcePost.wr_content+'</svg>',sourcePost.wr_content+'<img src="/data/editor/a/one.png">']){
+  assert.equal(convertInlineImages(changed,sourceRows,verified,raw.imageSha,{presentation:true}),null);
+ }
+ assert.equal(convertInlineImages(sourcePost.wr_content,[...sourceRows,...Array(9).fill(sourceRows[0])],verified,raw.imageSha,{presentation:true}),null);
+ const secret=imageReviewRows(review,source).groups.get('free-1');
+ assert.equal(convertInlineImages(raw.content.writes[0].row.wr_content,secret,verified,raw.imageSha,{presentation:true}),null);
+ assert.throws(()=>loadReviewedImages(review,source,pkg,'f'.repeat(64)),/editor_manifest_identity/);
+ writeFileSync(blob,Buffer.alloc(data.length,0));assert.throws(()=>loadReviewedImages(review,source,pkg,raw.imageSha),/editor_object_hash/);
 });
 test('offline snapshot preview and new SQLite output are verified and never overwrite',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'private-stage-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));

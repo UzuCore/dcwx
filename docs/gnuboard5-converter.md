@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (9차)
+# 그누보드5 전용 오프라인 컨버터 (10차)
 
 ## 범위
 
@@ -291,6 +291,20 @@ node scripts/legacy-attachment-intake.mjs --snapshot=D:/private/service-review.s
 ```
 
 출력 및 확인 인수를 생략하면 미리보기합니다. 대상 배치 해시는 검토 원본 배치 해시가 아니라 새 대상의 `legacy_import_batches.digest`입니다. 같은 인수에 `--resume=yes` 또는 `--cancel=yes`를 붙여 재개/취소합니다. 취소는 새 로컬 미러와 예약만 정리하고 서비스 게시글의 요구 행은 남겨 누락 상태를 확인할 수 있도록 합니다. 운영 R2/D1에 실제 전송하지 않으며 기존 사이트에는 공개하지 않습니다.
+
+### 인라인 이미지 요구 행 (0035)
+
+기존 0032~0034 검토 DB는 upgrade로 새 0035 파일을 생성합니다. materialize에 `--image-package=ABSOLUTE_PRIVATE_DIR --image-manifest-sha=ORIGINAL_APPROVED_SHA256`를 함께 지정하면 원본 에디터 패키지의 매니페스트·완료 표식과 검토 DB의 참조를 대조하고 모든 고유 객체의 SHA-256을 재검증합니다. 현재 일반 에디터의 PNG/JPEG/WebP 검사기(개별5MB, 가로·세로4096px, 애니메이션 제외)를 그대로 사용합니다. 패키지 최대2000참조/512MiB, 객체 하나씩 읽고 동일 해시는 한 번 검사합니다. 검사는 파일 구조·크기 검사이며 전체 디코딩 및 악성코드 검사는 아닙니다.
+
+```powershell
+pnpm reconcile:legacy materialize --review=D:/private/linked-review.sqlite --review-sha=REVIEWED_FILE_SHA256 --source=g5-old-site --batch-sha=REVIEWED_BATCH_SHA256 --offset=540 --actor=1 --media=reviewed-attachments --presentation=reviewed-normalization --image-package=D:/private/editor-images-package --image-manifest-sha=ORIGINAL_APPROVED_SHA256
+```
+
+원본 게시글의 실제 이미지 태그 및 URL 해시·참조 순서·alt와 검증된 객체가 정확히 일치해야 합니다. 글당 최대10개이며 누락·외부·위험한 속성·미지원 서식은 스레드 전체를 보류합니다. 폭/높이 표시 속성 제거는 서식 정규화 옵션이 필요합니다. 같은 파일을 여러 번 사용하는 경우 각각의 순서를 보존합니다.
+
+비공개 일반 posts/comments 적용 시 이미지가 들어갈 위치에는 충돌 방지 대기 표식을 넣고 `legacy_service_image_requirements`에 실제 대상 게시글 ID, 순서, 원본 URL/파일 SHA, 크기·MIME·alt, 매니페스트 해시 및 표식을 불변 행으로 기록합니다. 적용 엔진은 이를 독립 재계산하며 `--presentation-sha` 승인은 이미지 요구 목록의 해시까지 포함합니다. 저장된 대상의 일반 글/댓글/그룹은 계속 비공개이며 원본 이미지 URL을 출력하지 않습니다. 백업 검증은 대상 글 대응·수량·바이트·해시·표식 및 기존 sanitizer를 이용한 같은 글 이미지 ID 렌더링 모의 검사를 수행합니다. 모의 ID는 실제 DB 파일 ID가 아닙니다.
+
+이 단계는 실제 이미지 저장 용량 예약, 일반 attachments 행 등록, R2 전송, 운영 미디어 URL 발급 또는 공개 승격을 하지 않습니다. 본체와 실제 ID 연결·실패 복구·최종 승인 절차가 필요하며 일반 에디터의 10이미지/5MB와 파일 업로드20MB 정책은 변경하지 않습니다.
 
 ### 검증 및 남은 범위
 

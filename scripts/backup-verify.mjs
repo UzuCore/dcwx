@@ -3,6 +3,7 @@ import {DatabaseSync,constants} from 'node:sqlite';
 import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileRequirementDigest} from './legacy-review-files.mjs';
+import {imageRequirementDigest,renderImageRehearsal} from './legacy-review-images.mjs';
 export const MAX_DUMP_BYTES=64*1024*1024;
 export function restoreTrustedDump(file){
  const bytes=statSync(file).size;
@@ -113,6 +114,19 @@ export function verifyDatabase(db){
      const badRequirement=db.prepare("SELECT 1 FROM legacy_service_file_requirements f JOIN posts p ON p.id=f.post_id JOIN boards b ON b.id=p.board_id JOIN legacy_import_batches x ON x.source=f.source WHERE x.group_id IS NOT b.group_id OR p.deleted<>0 OR p.secret<>0 OR NOT EXISTS(SELECT 1 FROM legacy_import_items i WHERE i.source=f.source AND i.kind='post' AND i.external_id=f.source_post AND i.target_id=f.post_id) OR NOT EXISTS(SELECT 1 FROM legacy_import_items i WHERE i.source=f.source AND i.kind='board' AND i.external_id=f.source_board AND i.target_id=b.id) LIMIT 1").get();
      const badIntake=db.prepare("SELECT 1 FROM legacy_attachment_intake a JOIN legacy_review_service_stages s ON s.source=a.source WHERE NOT EXISTS(SELECT 1 FROM legacy_service_file_requirements f WHERE f.source=a.source AND f.source_board=a.source_board AND f.source_post=a.source_post AND f.source_slot=a.source_slot AND f.post_id=a.post_id AND f.manifest_sha256=a.manifest_sha256 AND f.sha256=a.sha256 AND f.object_key=a.object_key AND f.name=a.name AND f.bytes=a.bytes) LIMIT 1").get();
      if(badRequirement||badIntake||db.prepare('SELECT 1 FROM legacy_service_file_requirements GROUP BY post_id HAVING COUNT(*)>10 LIMIT 1').get())throw Error('Reviewed service attachment invariant failed');
+    }
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_requirements'").get()){
+     for(const s of db.prepare('SELECT s.source,s.image_posts,s.expected_images,s.expected_image_bytes,s.image_manifest_sha256,s.image_requirements_sha256,x.post_count FROM legacy_review_service_stages s JOIN legacy_import_batches x ON x.source=s.source').iterate()){
+      const images=db.prepare('SELECT * FROM legacy_service_image_requirements WHERE source=? ORDER BY source_post,ordinal LIMIT 2001').all(s.source);
+      if(images.length!==s.expected_images||new Set(images.map(r=>r.source_post)).size!==s.image_posts||s.image_posts>s.post_count||images.reduce((n,r)=>n+r.bytes,0)!==s.expected_image_bytes||images.some(r=>r.manifest_sha256!==s.image_manifest_sha256)||(images.length?imageRequirementDigest(images)!==s.image_requirements_sha256:s.image_manifest_sha256!==null||s.image_requirements_sha256!==null))throw Error('Reviewed service image requirement mismatch');
+      const groups=new Map();
+      for(const r of images){if(!groups.has(r.post_id))groups.set(r.post_id,[]);groups.get(r.post_id).push(r)}
+      for(const [postId,rows] of groups){
+       const p=db.prepare("SELECT p.body_html FROM posts p JOIN legacy_import_items i ON i.target_id=p.id AND i.kind='post' AND i.source=? AND i.external_id=? JOIN legacy_import_batches x ON x.source=i.source JOIN boards b ON b.id=p.board_id WHERE p.id=? AND p.secret=0 AND p.deleted=0 AND b.group_id=x.group_id").get(s.source,rows[0].source_post,postId);
+       if(!p||rows.some(r=>r.source_post!==rows[0].source_post))throw Error('Reviewed service image target mismatch');
+       renderImageRehearsal(p.body_html,rows,postId,new Map(rows.map(r=>[r.ordinal,r.ordinal])));
+      }
+     }
     }
    }
   }
