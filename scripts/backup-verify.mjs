@@ -41,6 +41,11 @@ export function verifyDatabase(db){
   const hasComplete=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_complete_objects'").get();
   const hasLiveRelease=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_live_releases'").get();
   const unreleased=(source)=>hasLiveRelease?"NOT EXISTS(SELECT 1 FROM legacy_live_releases lr WHERE lr.source="+source+")":"1";
+  const hasServiceFiles=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_file_edits'").get();
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='post_drafts'").get()){
+   const drafts=db.prepare("SELECT used_bytes,(SELECT COALESCE(SUM(length(CAST(payload AS BLOB))+512),0) FROM post_drafts) AS expected FROM draft_storage WHERE id=1").get();
+   if(!drafts||drafts.used_bytes!==drafts.expected)throw Error('Draft reservation mismatch');
+  }
   const hasClaims=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_content_claims'").get();
   const immutableService=(source)=>hasClaims?unreleased(source):'1';
   const q=db.prepare('SELECT used_bytes,(SELECT COALESCE(SUM(bytes),0) FROM attachments)'+(hasLegacyAttachments?' +(SELECT COALESCE(SUM(bytes),0) FROM legacy_attachment_intake)':'')+(hasComplete?' +(SELECT COALESCE(SUM(bytes),0) FROM legacy_complete_objects)':'')+' AS expected FROM storage_quota WHERE id=1').get();
@@ -48,7 +53,7 @@ export function verifyDatabase(db){
   if(hasLegacyAttachments){
    const invalid=db.prepare("SELECT 1 FROM legacy_attachment_intake a LEFT JOIN legacy_import_batches x ON x.source=a.source LEFT JOIN legacy_import_items pi ON pi.source=a.source AND pi.kind='post' AND pi.external_id=a.source_post LEFT JOIN posts p ON p.id=a.post_id LEFT JOIN boards b ON b.id=p.board_id LEFT JOIN board_groups g ON g.id=b.group_id LEFT JOIN legacy_import_items bi ON bi.source=a.source AND bi.kind='board' AND bi.external_id=a.source_board WHERE pi.target_id IS NOT a.post_id OR bi.target_id IS NOT b.id OR x.group_id IS NOT g.id OR ("+immutableService('a.source')+" AND p.deleted<>0) OR p.secret<>0 OR ("+unreleased('a.source')+" AND (b.enabled<>0 OR b.list_level<>10 OR b.read_level<>10 OR b.download_level<>10 OR b.upload_count<>0 OR g.members_only<>1 OR EXISTS(SELECT 1 FROM group_members WHERE group_id=g.id))) LIMIT 1").get();
    const boundImages=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_bindings'").get();
-   if(invalid||db.prepare("SELECT 1 FROM legacy_attachment_intake a WHERE EXISTS(SELECT 1 FROM attachments f WHERE f.post_id=a.post_id"+(boundImages?" AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l JOIN legacy_service_image_renderings r ON r.post_id=l.post_id WHERE l.attachment_id=f.id AND l.source=a.source AND f.state='active')":"")+") LIMIT 1").get()||db.prepare("SELECT 1 FROM legacy_attachment_intake GROUP BY post_id HAVING COUNT(*)>10 LIMIT 1").get()||db.prepare("SELECT 1 FROM legacy_attachment_intake GROUP BY source HAVING COUNT(*)>20000 OR COUNT(DISTINCT manifest_sha256)>1 LIMIT 1").get())throw Error('Private legacy attachment invariant failed');
+   if(invalid||db.prepare("SELECT 1 FROM legacy_attachment_intake a WHERE "+(hasServiceFiles?unreleased('a.source')+" AND ":"")+"EXISTS(SELECT 1 FROM attachments f WHERE f.post_id=a.post_id"+(boundImages?" AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l JOIN legacy_service_image_renderings r ON r.post_id=l.post_id WHERE l.attachment_id=f.id AND l.source=a.source AND f.state='active')":"")+") LIMIT 1").get()||db.prepare("SELECT 1 FROM legacy_attachment_intake GROUP BY post_id HAVING COUNT(*)>10 LIMIT 1").get()||db.prepare("SELECT 1 FROM legacy_attachment_intake GROUP BY source HAVING COUNT(*)>20000 OR COUNT(DISTINCT manifest_sha256)>1 LIMIT 1").get())throw Error('Private legacy attachment invariant failed');
   }
   const ledger=db.prepare('SELECT 1 FROM users u WHERE u.point_balance<>COALESCE((SELECT SUM(delta) FROM point_ledger l WHERE l.user_id=u.id),0) LIMIT 1').get();
   if(ledger)throw Error('Point ledger balance mismatch');
@@ -204,7 +209,7 @@ export function verifyDatabase(db){
        }
       }
      }
-     if(hasBindings&&db.prepare("SELECT 1 FROM attachments a JOIN posts p ON p.id=a.post_id JOIN boards b ON b.id=p.board_id JOIN legacy_import_batches x ON x.group_id=b.group_id JOIN legacy_review_service_stages s ON s.source=x.source WHERE ("+unreleased('x.source')+" OR EXISTS(SELECT 1 FROM legacy_import_items i WHERE i.source=x.source AND i.kind='post' AND i.target_id=p.id)) AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l WHERE l.attachment_id=a.id AND l.source=x.source AND l.post_id=p.id) LIMIT 1").get())throw Error('Unexpected private service attachment');
+     if(hasBindings&&db.prepare("SELECT 1 FROM attachments a JOIN posts p ON p.id=a.post_id JOIN boards b ON b.id=p.board_id JOIN legacy_import_batches x ON x.group_id=b.group_id JOIN legacy_review_service_stages s ON s.source=x.source WHERE ("+unreleased('x.source')+(hasServiceFiles?"":" OR EXISTS(SELECT 1 FROM legacy_import_items i WHERE i.source=x.source AND i.kind='post' AND i.target_id=p.id)")+") AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l WHERE l.attachment_id=a.id AND l.source=x.source AND l.post_id=p.id) LIMIT 1").get())throw Error('Unexpected private service attachment');
      if(hasBindings&&db.prepare('SELECT 1 FROM legacy_service_image_renderings r WHERE NOT EXISTS(SELECT 1 FROM legacy_service_image_requirements i WHERE i.post_id=r.post_id AND i.source=r.source AND i.source_post=r.source_post) LIMIT 1').get())throw Error('Unexpected private image rendering');
     }
    }

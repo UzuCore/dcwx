@@ -72,7 +72,7 @@
     }});
    }
    editor.on('init',()=>{
-    editor.setContent(originalFormat==='html'?original:plainToHtml(original));
+    editor.setContent(format.value==='html'?textarea.value:plainToHtml(textarea.value));
     textarea.removeAttribute('required');textarea.maxLength=50000;
     format.value='html';ready=true;
     status.textContent='TinyMCE 8.11.1 · '+(images?'본문 이미지 또는 첨부 이미지 메뉴를 이용하세요.':'본문 이미지는 글을 저장한 뒤 수정 화면에서 삽입할 수 있습니다.');
@@ -80,6 +80,6 @@
   }
  };
  window.tinymce.init(config).catch(()=>{
-  if(!ready){textarea.value=original;format.value=originalFormat;status.textContent='에디터를 불러오지 못했습니다. 직접 입력할 수 있습니다.';}
+  if(!ready){status.textContent='에디터를 불러오지 못했습니다. 직접 입력할 수 있습니다.';}
  });
 })();

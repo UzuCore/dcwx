@@ -11,6 +11,9 @@ import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mail
 import { editorEnabled, editorField, editorImageScope, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
 import {privateEditorAsset} from './editor-assets';
 import {downloadReadSql,type DownloadRow} from './file-read';
+import {DRAFT_TTL,draftId,draftRevision,draftPayload,draftListSql,draftLoadSql,draftInsertSql,draftUpdateSql,draftDeleteSql,draftPruneSql,draftTools} from './drafts';
+import {rssBoardSql,rssPostsSql,renderRss,shareTools,type FeedPost} from './community-feed';
+import {legacyFileEditSql} from './legacy-archive';
 import {tryRecoverLegacyMember} from './legacy-member-recovery';
 import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImagesSql, type PostImageRow, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
@@ -184,6 +187,15 @@ app.get('/vendor/tinymce-8.11.1/*',async c=>{
  return new Response(asset.body,{status:200,headers});
 });
 app.get('/robots.txt',c=>c.text(c.env.DEVELOPMENT_PREVIEW==='1'?'User-agent: *\nDisallow: /\n':'User-agent: *\nDisallow: /admin\nDisallow: /account\n'));
+async function rss(c:C,slug?:string){
+ const b=slug?await one<{id:number;name:string;slug:string}>(c,rssBoardSql,slug):null;
+ if(slug&&!b)return c.text('Not found',404);
+ const rows=await all<FeedPost>(c,rssPostsSql(!!b),...(b?[b.id]:[]));
+ const title=b?.name||(await settings(c)).site_name||'CloudBoard';
+ return c.body(renderRss(new URL(c.req.url).origin,title,b?'/board/'+b.slug:'/',rows),200,{'Content-Type':'application/rss+xml; charset=UTF-8','Cache-Control':'private, no-store'});
+}
+app.get('/rss',c=>rss(c));
+app.get('/board/:slug/rss',c=>rss(c,c.req.param('slug')));
 app.get('/',async c=>{
  const {groups,boards,settings:s}=await pageFrame(c,true);
  const enabled=s.site_content_enabled==='1',config=homeConfig(s);
@@ -389,7 +401,7 @@ app.get('/board/:slug',async c=>{
  const list=b.skin==='gallery'?'<div class="cards">'+rows.map(x=>'<div class="card">'+preview(x.id)+(x.pinned?'<span class="notice">공지</span> ':'')+'<strong>'+title(x)+'</strong><span class="muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div>').join('')+'</div>':table(['번호','제목','작성자','날짜'],rows.map(x=>[x.pinned?'<span class="notice">공지</span>':String(x.id),(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]));
  const categories=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
  const search='<form method="get" action="'+e(url)+'" class="board-search-form"><div class="form-grid">'+select('분류','category',[['','전체'],...categories.map(x=>[x,x] as [string,string])],cat)+input('검색','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+radioOptions('정렬','sort',bodyAllowed?[['latest','최신순'],['popular','추천순'],['comments','댓글순'],...(showViews?[['views','조회순'] as [string,string]]:[])]:[['latest','최신순']],order)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form>';
- return page(c,b.name,'<p class="muted">'+e(b.description)+'</p>'+(order==='latest'?'':'<p class="muted">최근 '+DISCOVERY_WINDOW+'개 게시 기록 내 정렬 · 공지 우선 · 새 활동에 따라 순위가 달라질 수 있습니다.</p>')+'<div class="toolbar">'+search+(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c)?link(url+'/write','글쓰기','btn'):'')+'</div>'+list+'<div class="pagination">'+(p>1||cursor?link(firstLink,'처음'):'')+(hasPrevious?link(qlink(p-1,'p',rows[0]),'이전'):'')+'<strong>'+p+'</strong>'+(hasNext?link(qlink(p+1,'n',rows[rows.length-1]),'다음'):'')+'</div>');
+ return page(c,b.name,'<p class="muted">'+e(b.description)+'</p>'+(order==='latest'?'':'<p class="muted">최근 '+DISCOVERY_WINDOW+'개 게시 기록 내 정렬 · 공지 우선 · 새 활동에 따라 순위가 달라질 수 있습니다.</p>')+'<div class="toolbar">'+search+(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c)?link(url+'/write','글쓰기','btn'):'')+(b.list_level===0&&b.read_level===0?link(url+'/rss','RSS','btn secondary'):'')+'</div>'+list+'<div class="pagination">'+(p>1||cursor?link(firstLink,'처음'):'')+(hasPrevious?link(qlink(p-1,'p',rows[0]),'이전'):'')+'<strong>'+p+'</strong>'+(hasNext?link(qlink(p+1,'n',rows[rows.length-1]),'다음'):'')+'</div>');
 });
 function editor(b:Board,csrf:string,p?:Post,admin=false,rich=false,images?:EditorImages,reply?:ReplyLink){
  const cats=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
@@ -401,7 +413,45 @@ app.get('/board/:slug/write',async c=>{
  const parent=replyId(c.req.query('reply_to')||'');if(parent===undefined)return error(c,'답글 대상을 확인하세요.');
  const reply=parent?await one<ReplyLink>(c,replyRootSql,parent,b.id,level(c),level(c),isAdmin(c)?1:0,viewer(c)?.id??0):null;
  if(parent&&!reply)return error(c,'답글을 작성할 수 없는 게시글입니다.',403);
- return page(c,b.name+(reply?' 답글 작성':' 글쓰기'),editor(b,token(c),undefined,isAdmin(c),editorEnabled(c.env,isAdmin(c)),undefined,reply??undefined));
+ const markup=editor(b,token(c),undefined,isAdmin(c),editorEnabled(c.env,isAdmin(c)),undefined,reply??undefined);
+ return page(c,b.name+(reply?' 답글 작성':' 글쓰기'),markup.replace(/<\/form>$/,draftTools(b.slug,parent||0,randomToken().slice(0,32))+'</form>'));
+});
+async function draftContext(c:C,raw:string){
+ const b=await findBoard(c,c.req.param('slug')||''),v=viewer(c),parent=replyId(raw);
+ if(!b||!v||parent===undefined||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return null;
+ if(parent&&!await one<ReplyLink>(c,replyRootSql,parent,b.id,level(c),level(c),isAdmin(c)?1:0,v.id))return null;
+ return {b,v,parent:parent||0};
+}
+app.get('/board/:slug/drafts',async c=>{
+ const ctx=await draftContext(c,c.req.query('reply_to')==='0'?'':c.req.query('reply_to')||'');
+ if(!ctx)return c.json({ok:false},403);
+ const {b,v,parent}=ctx,op=c.req.query('op');
+ if(op==='list')return c.json({drafts:await all(c,draftListSql,v.id,b.id,parent,now()-DRAFT_TTL)});
+ const id=draftId(c.req.query('id')||'');
+ if(op!=='load'||!id)return c.json({ok:false},400);
+ const row=await one<{id:string;payload:string;revision:number;updated_at:number}>(c,draftLoadSql,id,v.id,b.id,parent,now()-DRAFT_TTL);
+ if(!row)return c.json({ok:false},404);
+ return c.json({...row,payload:JSON.parse(row.payload)});
+});
+app.post('/board/:slug/drafts',async c=>{
+ const ctx=await draftContext(c,field(c,'reply_to')==='0'?'':field(c,'reply_to'));
+ if(!ctx)return c.json({ok:false},403);
+ const {b,v,parent}=ctx,id=draftId(field(c,'id')),revision=draftRevision(field(c,'revision')),op=field(c,'op');
+ if(!id||revision===null)return c.json({ok:false},400);
+ if(!await rate(c,'draft:'+v.id,180,3600))return c.json({ok:false},429);
+ if(op==='delete'){
+  const row=await one(c,draftDeleteSql,id,v.id,b.id,parent,revision);
+  return c.json({ok:!!row},row?200:409);
+ }
+ if(op!=='save')return c.json({ok:false},400);
+ const payload=draftPayload(c.get('fields'));
+ if(!payload)return c.json({ok:false},400);
+ try{
+  const data=JSON.stringify(payload),title=payload.title||'';
+  if(revision===0)await run(c,draftPruneSql,now()-DRAFT_TTL);
+  const row=revision===0?await one(c,draftInsertSql,id,v.id,b.id,parent,title,data):await one(c,draftUpdateSql,title,data,id,v.id,b.id,parent,revision,now()-DRAFT_TTL);
+  return row?c.json(row):c.json({ok:false},409);
+ }catch(err){if(String(err).includes('draft_storage_full'))return c.json({ok:false},409);throw err;}
 });
 const postFields=(c:C,b:Board,scope?:ImageScope)=>{
  const title=cut(field(c,'title'),150),raw=field(c,'body').trim(),category=cut(field(c,'category'),50),format=field(c,'body_format');
@@ -421,6 +471,8 @@ app.post('/board/:slug/write',async c=>{
  let row:{id:number}|null;
  try{row=await one<{id:number}>(c,'INSERT INTO posts(board_id,author_id,title,body,body_html,category,pinned,secret,parent_post_id,extra_label_1,extra_label_2,extra_value_1,extra_value_2) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE '+policyGuard+' RETURNING id',b.id,v.id,p.title,p.body,p.bodyHtml,p.category,!parent&&isAdmin(c)&&field(c,'pinned')==='1'?1:0,parent?0:newSecret(b.secret_mode,field(c,'secret')),parent,extra.extra_label_1,extra.extra_label_2,extra.extra_value_1,extra.extra_value_2,policy.revision);}catch(err){if(String(err).includes('post_extra_invalid'))return error(c,'추가 항목 설정이 변경되었습니다. 다시 작성하세요.',409);if(String(err).includes('post_reply_denied'))return error(c,'답글 대상 또는 게시판 정책이 변경되었습니다.',409);if(String(err).includes('board_body_policy'))return error(c,'게시판 글자 수 제한이 변경되었습니다.',409);const moderation=moderationFailure(err);if(moderation)return error(c,moderation,429);const msg=writeFailure(err);if(msg)return error(c,msg,409);throw err;}
  if(!row)return error(c,'작성 정책이 변경되었습니다. 다시 시도하세요.',409);
+ const savedId=draftId(field(c,'draft_id')),savedRevision=draftRevision(field(c,'draft_revision'));
+ if(savedId&&savedRevision)await run(c,draftDeleteSql,savedId,v.id,b.id,parent||0,savedRevision).catch(()=>console.warn('CloudBoard draft cleanup deferred'));
  return redir(c,'/board/'+b.slug+'/post/'+row!.id);
 });
 app.get('/board/:slug/post/:id',async c=>{
@@ -445,7 +497,8 @@ app.get('/board/:slug/post/:id',async c=>{
  const interaction=interactions[0]??null,archiveSource=sources[0]??null;
  const replies=replyOn?replyMarkup(b.slug,p,roots[0]??null,children,!!viewer(c)&&allow(c,b.write_level)):'';
  const originalFiles=archiveFilesOnly(archiveMedia);
- const archiveFiles=originalFiles.length?'<h2>첨부파일</h2><ul>'+originalFiles.map(f=>'<li>'+(f.available?link(b.enabled===0&&isAdmin(c)?'/admin/legacy-archive/'+p.id+'/'+f.id:url+'/archive/'+f.id,f.name):e(f.name)+' · 원본 미확보')+(f.bytes?' · '+e(f.bytes.toLocaleString('ko-KR'))+' B':'')+'</li>').join('')+'</ul>':'';
+ const canEditOriginal=p.legacy_live&&canManage(c,p)&&allow(c,b.write_level);
+ const archiveFiles=originalFiles.length?'<h2>기존 첨부파일</h2><ul>'+originalFiles.map(f=>'<li>'+(f.hidden?e(f.name)+' · 삭제됨':f.available?link(b.enabled===0&&isAdmin(c)?'/admin/legacy-archive/'+p.id+'/'+f.id:url+'/archive/'+f.id,f.name):e(f.name)+' · 원본 미확보')+(f.bytes?' · '+e(f.bytes.toLocaleString('ko-KR'))+' B':'')+(f.description?'<p class="muted">'+e(f.description)+'</p>':'')+(canEditOriginal?(f.hidden?form(url+'/archive/'+f.id+'/restore',token(c),button('복원')):'<details><summary>설명 수정</summary>'+form(url+'/archive/'+f.id+'/description',token(c),input('설명','description',f.description||'','text','maxlength="200"')+button('저장'))+'</details>'+form(url+'/archive/'+f.id+'/delete',token(c),button('삭제'))):'')+'</li>').join('')+'</ul>':'';
  const archiveImages=archiveMedia.filter(f=>f.kind==='image'&&f.available&&rasterMime(f.image_mime));
  const imageScope:ImageScope|undefined=p.legacy_original?{postId:p.id,ids:new Set([...archiveImages.flatMap(f=>f.inline_id?[f.inline_id]:[]),...(allow(c,b.download_level)&&p.download_unlocked?files.filter(f=>rasterMime(f.image_mime)).map(f=>f.id):[])]),archiveIds:new Set(archiveImages.map(f=>f.id)),legacy:true}:p.body_html&&p.body_html.includes('<img ')&&allow(c,b.download_level)&&p.download_unlocked?{postId:p.id,ids:new Set(files.filter(f=>rasterMime(f.image_mime)).map(f=>f.id))}:undefined;
  const comments=commentRows.slice(0,30);if(before)comments.reverse();
@@ -455,7 +508,7 @@ app.get('/board/:slug/post/:id',async c=>{
  const canComment=!!viewer(c)&&b.comments_enabled===1&&allow(c,b.comment_level);
  const list=comments.map(x=>'<div id="comment-'+x.id+'" class="comment'+(x.parent_id?' reply':'')+'">'+(x.parent_id?'<p class="muted">답글 · 댓글 #'+e(x.parent_id)+'</p>':'')+'<strong>'+authorLink(x)+'</strong> <span class="muted">'+fmtDate(x.created_at)+(x.edited_at?' · 수정됨':'')+'</span><div class="comment-body">'+e(x.body)+'</div><div class="inline">'+(canManage(c,x)&&allow(c,b.comment_level)?link(url+'/comment/'+x.id+'/edit','댓글 수정','btn secondary')+form(url+'/comment/'+x.id+'/delete',token(c),button('댓글 삭제')):'')+'</div>'+reportLinks(url+'/comment/'+x.id,x.author_id,viewer(c)?.id??0,isAdmin(c))+(canComment&&!x.parent_id?'<details><summary>답글 작성</summary>'+form(url+'/comment',token(c),'<input type="hidden" name="parent_id" value="'+x.id+'">'+area('답글','body','','required maxlength="3000"')+button('답글 등록'))+'</details>':'')+'</div>').join('');
  if(showViews&&c.req.method==='GET'){const event=viewEvent(p.id,now(),getCookie(c,'cb_post_view')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''));if(event){cookie(c,'cb_post_view',event,300);c.executionCtx.waitUntil(recordView(c.env.DB,p.id,b.id).catch(()=>console.warn('CloudBoard view aggregation failed')));}}
- return page(c,p.title,'<div class="muted">'+authorLink(p)+' · '+fmtDate(p.created_at)+(showViews?' · 조회 '+e(p.view_count):'')+'</div>'+extraMarkup(p)+'<div class="post-body'+(p.body_html||archiveSource&&archiveSource.source_format!=='text'?' rich-body':'')+'">'+(archiveSource?await renderArchivePresentation(p,archiveMedia,archiveSource):renderBody(p,imageScope))+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+actions+replies+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c))+interactionSection(c,b,p,url,interaction)+(p.legacy_original?archiveFiles+(!p.download_unlocked?purchaseForm(c,url,'download',p.download_cost):''):fileSection(c,b,p,url,files))+'<h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+(canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+button('등록')):'')+link('/board/'+b.slug,'목록','btn secondary'));
+ return page(c,p.title,'<div class="muted">'+authorLink(p)+' · '+fmtDate(p.created_at)+(showViews?' · 조회 '+e(p.view_count):'')+'</div>'+extraMarkup(p)+'<div class="post-body'+(p.body_html||archiveSource&&archiveSource.source_format!=='text'?' rich-body':'')+'">'+(archiveSource?await renderArchivePresentation(p,archiveMedia,archiveSource):renderBody(p,imageScope))+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'') +actions+(!p.secret&&b.list_level===0&&b.read_level===0&&p.read_cost===0?shareTools(url):'')+replies+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c))+interactionSection(c,b,p,url,interaction)+(p.legacy_original?archiveFiles+(!p.download_unlocked?purchaseForm(c,url,'download',p.download_cost):'')+(p.legacy_live?fileSection(c,b,p,url,files):''):fileSection(c,b,p,url,files))+'<h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+(canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+button('등록')):'')+link('/board/'+b.slug,'목록','btn secondary'));
 });
 async function historicalEdit(c:C,b:Board,p:Post){
  const [items,media,sources]=await readBundle<[PostImageRow,ArchiveMediaRow,LegacySourceBody]>(c,[
@@ -479,7 +532,7 @@ app.get('/board/:slug/post/:id/edit',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
  const p=await findPost(c,b,idOf(c.req.param('id')));if(!p||!canManage(c,p))return error(c,'수정 권한이 없습니다.',403);
  const rich=editorEnabled(c.env,isAdmin(c)),historical=await historicalEdit(c,b,p);
- const images:EditorImages={...historical.images,...(!p.legacy_original&&rich&&allow(c,b.upload_level)&&allow(c,b.download_level)&&b.upload_count>0?{uploadUrl:'/board/'+b.slug+'/post/'+p.id+'/attachments'}:{})};
+ const images:EditorImages={...historical.images,...((!p.legacy_original||p.legacy_live)&&rich&&allow(c,b.upload_level)&&allow(c,b.download_level)&&b.upload_count>0?{uploadUrl:'/board/'+b.slug+'/post/'+p.id+'/attachments'}:{})};
  return page(c,'글 수정',editor(b,token(c),historical.shown,isAdmin(c),rich,images));
 });
 app.post('/board/:slug/post/:id/edit',async c=>{
@@ -761,19 +814,32 @@ app.get('/board/:slug/post/:id/archive/:mid',async c=>{
  if(!object||object.size!==f.bytes){if(object)await object.body.cancel();return c.text('Not found',404);}
  return new Response(object.body,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':disposition(f.name),'Content-Length':String(f.bytes),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox",'X-Frame-Options':'DENY'}});
 });
+app.post('/board/:slug/post/:id/archive/:mid/:action',async c=>{
+ const b=await findBoard(c,c.req.param('slug')),v=viewer(c),action=c.req.param('action'),description=field(c,'description').trim();
+ if(!['description','delete','restore'].includes(action)||description.length>200)return error(c,'첨부 파일 정보를 확인하세요.',400);
+ if(!b||!v||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
+ const p=await findPost(c,b,idOf(c.req.param('id')));
+ if(!p||!p.legacy_live||!canManage(c,p))return error(c,'수정 권한이 없습니다.',403);
+ if(!await rate(c,'archive-file-edit:'+v.id,60,3600))return error(c,'요청이 너무 많습니다.',429);
+ try{
+  const r=await one(c,legacyFileEditSql,v.id,description,action==='delete'?1:0,idOf(c.req.param('mid')),p.id,action==='description'?1:0,action==='description'?0:1);
+  if(!r)return error(c,'첨부파일이 없습니다.',404);
+ }catch(err){if(String(err).includes('legacy_file_edit_denied'))return error(c,'수정 권한이 없습니다.',403);throw err;}
+ return redir(c,'/board/'+b.slug+'/post/'+p.id);
+});
 app.post('/board/:slug/post/:id/attachments/:aid/description',async c=>{
  const b=await findBoard(c,c.req.param('slug')),v=viewer(c),description=field(c,'description').trim();
  if(!b||!v||description.length>200||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'첨부 설명 수정 조건을 확인하세요.',403);
  const p=await findPost(c,b,idOf(c.req.param('id')));if(!p||!canManage(c,p))return error(c,'수정 권한이 없습니다.',403);
  if(!await rate(c,'attachment-description:'+v.id,60,3600))return error(c,'요청이 너무 많습니다.',429);
- const r=await one(c,"UPDATE attachments SET description=? WHERE id=? AND post_id=? AND state='active' AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=? WHERE p.id=attachments.post_id AND p.board_id=? AND p.deleted=0 AND u.active=1 AND (u.role='admin' OR (p.author_id=u.id AND b.enabled=1 AND "+groupGate('b.group_id','u.id',"u.role='admin'")+" AND u.level>=b.list_level AND u.level>=b.read_level AND u.level>=b.write_level))) RETURNING id",description,idOf(c.req.param('aid')),p.id,v.id,b.id);
+ const r=await one(c,"UPDATE attachments SET description=? WHERE id=? AND post_id=? AND state='active' AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l WHERE l.attachment_id=attachments.id) AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=? WHERE p.id=attachments.post_id AND p.board_id=? AND p.deleted=0 AND u.active=1 AND (u.role='admin' OR (p.author_id=u.id AND b.enabled=1 AND "+groupGate('b.group_id','u.id',"u.role='admin'")+" AND u.level>=b.list_level AND u.level>=b.read_level AND u.level>=b.write_level))) RETURNING id",description,idOf(c.req.param('aid')),p.id,v.id,b.id);
  if(!r)return error(c,'첨부파일을 수정할 수 없습니다.',409);
  return redir(c,'/board/'+b.slug+'/post/'+p.id);
 });
 app.post('/board/:slug/post/:id/attachments/:aid/delete',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'삭제 권한이 없습니다.',403);
  const p=await findPost(c,b,idOf(c.req.param('id')));if(!p||!canManage(c,p))return error(c,'삭제 권한이 없습니다.',403);
- const f=await one<Attachment>(c,"UPDATE attachments SET state='deleting',updated_at=unixepoch() WHERE id=? AND post_id=? AND state='active' AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id WHERE p.id=attachments.post_id AND "+groupGate('b.group_id','?','?=1')+") RETURNING *",idOf(c.req.param('aid')),p.id,isAdmin(c)?1:0,viewer(c)!.id);
+ const f=await one<Attachment>(c,"UPDATE attachments SET state='deleting',updated_at=unixepoch() WHERE id=? AND post_id=? AND state='active' AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l WHERE l.attachment_id=attachments.id) AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id WHERE p.id=attachments.post_id AND "+groupGate('b.group_id','?','?=1')+") RETURNING *",idOf(c.req.param('aid')),p.id,isAdmin(c)?1:0,viewer(c)!.id);
  if(!f)return error(c,'첨부파일이 없습니다.',404);
  try{await deleteAttachment(c.env.DB,c.env.FILES,f.id,f.object_key);}catch{console.warn('CloudBoard attachment deletion queued for retry');}
  return redir(c,'/board/'+b.slug+'/post/'+p.id);

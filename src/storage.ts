@@ -30,7 +30,7 @@ export async function reserveOperation(db:D1Database,kind:'A'|'B',date=new Date(
 }
 export async function quota(db:D1Database){return db.prepare('SELECT used_bytes,max_bytes,warning_bytes FROM storage_quota WHERE id=1').first<StorageQuota>();}
 export type AttachmentListRow=Pick<Attachment,'id'|'name'|'bytes'|'image_mime'|'description'|'download_count'>;
-export const attachmentListSql="SELECT id,name,bytes,image_mime,description,download_count FROM attachments WHERE post_id=? AND state='active' ORDER BY id LIMIT 10";
+export const attachmentListSql="SELECT id,name,bytes,image_mime,description,download_count FROM attachments WHERE post_id=? AND state='active' AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l WHERE l.attachment_id=attachments.id) ORDER BY id LIMIT 10";
 export async function attachmentList(db:D1Database,post:number){return (await db.prepare(attachmentListSql).bind(post).all<AttachmentListRow>()).results;}
 export async function reserveAttachment(db:D1Database,post:number,uid:number,key:string,name:string,bytes:number,mime?:string){
  if(mime)return db.prepare('INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes,image_mime) VALUES (?,?,?,?,?,?) RETURNING id').bind(post,uid,key,name,bytes,mime).first<{id:number}>();

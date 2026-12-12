@@ -23,7 +23,7 @@ if(r.status!==0)throw Error('Worker bundle failed');
 const bundles=readdirSync(bundle).filter(f=>f.endsWith('.js'));
 if(bundles.length!==1)throw Error('Unexpected bundled modules: '+bundles.join(','));
 copyFileSync(join(bundle,bundles[0]),join(out,'_worker.js'));
-const assets=['style.css','upload.js','editor.js','site-popup.js','appearance.js','admin.css','profile-photo.js','raster-variant.js'];
+const assets=['style.css','upload.js','editor.js','site-popup.js','appearance.js','admin.css','profile-photo.js','raster-variant.js','drafts.js','share.js'];
 for(const file of assets)copyFileSync(join('public',file),join(out,file));
 if(editor){
  const source=resolve('.wrangler/editor-assets/vendor');

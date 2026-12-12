@@ -1,0 +1,77 @@
+// Disposable production snapshot review. No remote writes or real R2 calls.
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {createHash,randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {restoreTrustedDump,verifyDatabase} from './backup-verify.mjs';
+import {checkCurrentSchema} from './legacy-import.mjs';
+const root=process.env.CB_COMMUNITY_ROOT||'';
+assert.match(root,/CloudBoard-community-v45-[a-f0-9]{32}$/);
+const {db}=restoreTrustedDump(join(root,'review.sql'));
+const req=createRequire(import.meta.url),wr=createRequire(req.resolve('wrangler/package.json'));
+const {build}=wr('esbuild');
+const bundle=await build({entryPoints:['src/index.ts'],bundle:true,format:'esm',platform:'neutral',write:false});
+const worker=(await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))).default;
+let checks=0,gets=0;
+const check=(name,ok)=>{assert.ok(ok,name);checks++;console.log('PASS '+name)};
+function prepared(sql,args=[]){const run=()=>db.prepare(sql).all(...args);return {sql,args,bind(...a){return prepared(sql,a)},async all(){return {results:run(),success:true}},async first(){return run()[0]??null},async run(){const results=run();return {results,success:true,meta:{changes:0}}}}}
+const DB={prepare:prepared,async batch(stmts){return stmts.map(s=>({results:db.prepare(s.sql).all(...s.args),success:true,meta:{changes:0}}))}};
+const csrf='a'.repeat(64),guest='cb_csrf='+csrf;
+const session=id=>{const t=randomBytes(32).toString('hex');db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,unixepoch()+3600)').run(createHash('sha256').update(t).digest('hex'),id);return guest+'; cb_session='+t};
+const objects=new Map(),FILES={async get(key){gets++;const v=objects.get(key);return v===undefined?null:{size:v,body:new ReadableStream({start(c){c.close()}})}}};
+async function request(path,cookie=guest,fields){
+ const r=await worker.fetch(new Request('https://fixture.invalid'+path,{method:fields?'POST':'GET',headers:{Cookie:cookie,Origin:'https://fixture.invalid',...(fields?{'Content-Type':'application/x-www-form-urlencoded'}:{})},...(fields?{body:new URLSearchParams({...fields,csrf})}:{})}),{DB,FILES},{waitUntil(){}});
+ return {status:r.status,body:await r.text(),location:r.headers.get('location'),type:r.headers.get('content-type')};
+}
+try{
+ checkCurrentSchema(db,'0046_board_chronological_index.sql');
+ const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(x=>x.name);
+ const fingerprint=()=>tables.map(t=>createHash('sha256').update(JSON.stringify(db.prepare('SELECT * FROM "'+t.replaceAll('"','""')+'"').all())).digest('hex'));
+ const before=fingerprint();
+ for(const f of ['0047_community_drafts.sql','0048_legacy_service_files.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprint(),before);check('all existing table data unchanged by upgrade',true);
+ db.exec("UPDATE settings SET value='0' WHERE key IN('post_views_enabled','visit_stats_enabled','download_counts_enabled')");
+ const admin=session(1),owner=session(419);
+ const otherId=db.prepare("INSERT INTO users(username,email,display_name,password_hash,role,level,email_verified_at) VALUES('qa_community','qa-community@invalid.test','QA fixture','!fixture','member',2,unixepoch()) RETURNING id").get().id,other=session(otherId);
+ const post=db.prepare("SELECT p.id,b.slug,b.id board_id,m.id media_id,m.object_key,m.bytes,m.name FROM legacy_complete_media m JOIN posts p ON p.id=m.post_id JOIN boards b ON b.id=p.board_id WHERE m.kind='file' AND m.object_key IS NOT NULL AND p.author_id=419 AND p.deleted=0 AND p.secret=0 AND b.enabled=1 AND b.list_level=0 AND b.read_level=0 AND b.download_level=0 LIMIT 1").get();
+ assert.ok(post,'missing owned public original file');objects.set(post.object_key,post.bytes);
+ const base='/board/'+post.slug+'/post/'+post.id,archive=base+'/archive/'+post.media_id,drafts='/board/'+post.slug+'/drafts',write='/board/'+post.slug+'/write';
+ const view=await request(write,owner);
+ check('draft interface available to owner',view.status===200&&view.body.includes('data-draft-tools')&&view.body.includes('/drafts.js'));
+ const id=randomBytes(16).toString('hex'),data={op:'save',id,revision:'0',reply_to:'0',title:'QA unpublished draft',body:'QA private draft body',body_format:'text'};
+ check('guest cannot list drafts',(await request(drafts+'?op=list')).status===403);
+ check('owner draft insert',(await request(drafts,owner,data)).status===200);
+ check('owner draft list',JSON.parse((await request(drafts+'?op=list',owner)).body).drafts.some(x=>x.id===id));
+ check('other member list excludes draft',JSON.parse((await request(drafts+'?op=list',other)).body).drafts.length===0);
+ check('administrator cannot read personal draft',(await request(drafts+'?op=load&id='+id,admin)).status===404);
+ check('other member cannot load draft',(await request(drafts+'?op=load&id='+id,other)).status===404);
+ check('other member cannot update draft',(await request(drafts,other,{...data,revision:'1'})).status===409);
+ check('owner update revision',JSON.parse((await request(drafts,owner,{...data,revision:'1',body:'QA changed draft'})).body).revision===2);
+ check('stale update rejected',(await request(drafts,owner,{...data,revision:'1'})).status===409);
+ check('owner reload current draft',JSON.parse((await request(drafts+'?op=load&id='+id,owner)).body).payload.body==='QA changed draft');
+ check('draft excluded from public RSS',!(await request('/rss')).body.includes('QA unpublished draft'));
+ const submitted=await request(write,owner,{title:'QA draft published',body:'QA published body',body_format:'text',draft_id:id,draft_revision:'2'});
+ check('publish draft',submitted.status===303||submitted.status===302);
+ check('published draft consumed',(await request(drafts+'?op=load&id='+id,owner)).status===404);
+ check('public RSS includes new post',(await request('/rss')).body.includes('QA draft published'));
+ check('public board RSS returns XML',(await request('/board/'+post.slug+'/rss')).type?.includes('application/rss+xml'));
+ check('member-only RSS denied even admin',(await request('/board/membership/rss',admin)).status===404);
+ check('public post share tools',(await request(base)).body.includes('data-copy-link'));
+ check('original file initially downloadable',(await request(archive)).status===200);
+ check('other member cannot edit original file',(await request(archive+'/description',other,{description:'QA unauthorized'})).status===403);
+ check('owner changes original description',[302,303].includes((await request(archive+'/description',owner,{description:'QA original file description'})).status));
+ check('description visible in public detail',(await request(base)).body.includes('QA original file description'));
+ check('owner removes original file',[302,303].includes((await request(archive+'/delete',owner,{})).status));
+ gets=0;check('hidden archive file direct URL denied',(await request(archive)).status===404&&gets===0);
+ check('hidden description absent in guest view',!(await request(base)).body.includes('QA original file description'));
+ check('owner sees restore action',(await request(base,owner)).body.includes(archive+'/restore'));
+ check('owner restores file',[302,303].includes((await request(archive+'/restore',owner,{})).status));
+ check('restored download',(await request(archive)).status===200);
+ const normal=db.prepare("INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes,state) VALUES(?,419,'files/qa-v45','qa-v45.txt',8,'active') RETURNING id").get(post.id).id;
+ objects.set('files/qa-v45',8);
+ check('new attachment appears on original post',(await request(base,owner)).body.includes('qa-v45.txt'));
+ check('new attachment downloadable',(await request(base+'/attachments/'+normal)).status===200);
+ verifyDatabase(db);check('modified fixture backup invariants pass',true);
+ console.log(JSON.stringify({checks,previousTables:tables.length,foreignKeys:db.prepare('PRAGMA foreign_key_check').all().length}));
+}finally{db.close()}

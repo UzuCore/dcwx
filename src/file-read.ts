@@ -15,7 +15,7 @@ export const downloadReadSql=`WITH actor AS (SELECT ? AS uid,? AS admin,? AS lvl
  WHEN NOT ${accessGate('download')} THEN 'download'
  WHEN a.id IS NULL THEN 'file' END AS failure,
  a.id,a.post_id,a.object_key,a.name,a.bytes,
- CASE WHEN a.id IS NOT NULL AND p.secret=0 AND b.list_level=0 AND b.read_level=0 AND b.download_level=0
+ CASE WHEN a.id IS NOT NULL AND p.secret=0 AND b.list_level=0 AND b.read_level=0 AND b.download_level=0 AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l WHERE l.attachment_id=a.id)
  AND (SELECT value FROM settings WHERE key='download_counts_enabled')='1' THEN 1 ELSE 0 END AS count_download
  FROM actor
  LEFT JOIN boards b ON b.slug=? AND (b.enabled=1 OR actor.admin=1)

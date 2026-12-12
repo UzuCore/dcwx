@@ -26,6 +26,8 @@ try{
  db.exec(readFileSync(new URL('../migrations/0044_legacy_content_ownership.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0045_legacy_member_auto_recovery.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0046_board_chronological_index.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0047_community_drafts.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0048_legacy_service_files.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO legacy_content_claims(source,source_id,user_id,actor_id) VALUES(?,?,?,1)').run(source,sourceId,target);
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprint(),before);
  for(const p of posts)assert.equal(db.prepare('SELECT author_id FROM posts WHERE id=?').get(p.id).author_id,target);
