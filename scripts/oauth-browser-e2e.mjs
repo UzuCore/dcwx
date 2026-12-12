@@ -52,12 +52,22 @@ try{
   check(p+' native save returns settings',await ev("location.pathname==='/admin/social'&&!!document.querySelector('form[action=\""+formPath+"\"]')"));
   check(p+' secret not echoed',await ev("document.querySelector('form[action=\""+formPath+"\"]').elements.client_secret.value===''"));
  }
+ // An administrator must explicitly link the current local account, not
+ // silently obtain a privileged session based on an email address.
+ const adminLink='/admin/social/google/link';
+ await nav(adminLink);
+ check('admin Google linking form has no redundant consent checkbox',await ev("!!document.querySelector('form[action=\""+adminLink+"\"] input[name=google_email]')&&!document.querySelector('form[action=\""+adminLink+"\"] input[type=checkbox]')"));
+ const before=outbound.length;
+ await submit("(()=>{const f=document.querySelector('form[action=\""+adminLink+"\"]');f.elements.google_email.value='browser-admin@invalid.test';f.elements.password.value="+JSON.stringify(creds.password)+";f.requestSubmit()})()");
+ check('admin native link Origin is same-origin',posts.filter(x=>x.path===adminLink).at(-1)?.origin===base);
+ check('admin link reaches intercepted Google authorization',outbound.slice(before).some(x=>x.origin===providers.google.host&&x.callback===base+'/auth/google/callback'&&!x.referer));
  // Clear only this isolated browser's cookies (not a user's profile).
  await call('Network.clearBrowserCookies');
  for(const [p,c] of Object.entries(providers)){
-  await nav('/auth/'+p);
+  await nav('/login');
   const path='/auth/'+p;
-  await submit("(()=>{const f=document.querySelector('form[action=\""+path+"\"]');f.elements.confirm.checked=true;f.requestSubmit()})()");
+  check(p+' no login consent checkbox',await ev("!document.querySelector('form[action=\""+path+"\"] input[type=checkbox]')"));
+  await submit("(()=>{const f=document.querySelector('form[action=\""+path+"\"]');f.requestSubmit()})()");
   check(p+' native login Origin is same-origin',posts.filter(x=>x.path===path).at(-1)?.origin===base);
   check(p+' browser reaches intercepted authorization endpoint',outbound.some(x=>x.origin===c.host&&x.callback===base+path+'/callback'&&!x.referer));
  }

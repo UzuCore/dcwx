@@ -2,13 +2,16 @@ import type {Hono} from 'hono';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import type {C,Bindings,Vars} from './index.ts';
 import {digest,equal,randomToken,verifyPassword,validPassword,escapeHtml as e} from './security.ts';
-import {challengeMarkup} from './identity.ts';
+import {challengeMarkup,challengeMode} from './identity.ts';
+import {mailbox} from './mail.ts';
 import {form,input,button,link,fmtDate,checkOption,settingsSection,settingsNav} from './views.ts';
 import {flowSecrets,identityHash,socialMemberSql,socialLinkStatusSql,linkStartSql,loginStartSql,consumeSocialSql,createSocialLinkSql,socialSessionSql,unlinkSocialSql,pruneSocialSql,SOCIAL_MAX_LINKS,type SocialMember} from './social-login.ts';
 import {OAUTH_PROVIDERS,OAUTH_LABELS,isOAuthProvider,oauthSettingKey,loadOAuthEntries,oauthKeyReady,credentialShape,encryptOAuthConfig,saveOAuthConfigSql,type OAuthEntry,type OAuthProvider,type OAuthCredentials} from './oauth-config.ts';
 import {oauthCallback,beginProvider,exchangeProvider,providerClientHash} from './oauth-providers.ts';
+import {adminGoogleEmailHash,adminIdentityHash,socialAdminSql,adminLinkStatusSql,adminLinkStartSql,consumeAdminLinkSql,createAdminLinkSql,adminSocialSessionSql,unlinkAdminSocialSql,type SocialAdmin} from './social-login.ts';
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>;challenge:(c:C,action:'login')=>Promise<boolean>};
 const account='/account/social',admin='/admin/social',TTL=604800;
+const adminLink=admin+'/google/link';
 const auth=(p:OAuthProvider)=>'/auth/'+p;
 const uid=(c:C)=>c.get('viewer')?.id??0;
 const field=(c:C,k:string)=>c.get('fields')?.[k]??'';
@@ -29,7 +32,6 @@ const secretHeaders=(c:C)=>{c.header('Cache-Control','private, no-store');c.head
 // Preserve the exact Origin/CSRF checks. Same-origin still prevents sending
 // the local page URL to a provider; callback/redirect responses stay no-referrer.
 const formHeaders=(c:C)=>{c.header('Cache-Control','private, no-store');c.header('Referrer-Policy','same-origin');};
-const confirmation=(p:OAuthProvider)=>'<label><input type="checkbox" name="confirm" value="1" required> '+e(OAUTH_LABELS[p])+' 계정과 연결 또는 로그인에 동의합니다.</label>';
 const passwordInput=()=>input('현재 CloudBoard 비밀번호','password','','password','required maxlength="128" autocomplete="current-password"');
 const ip=(c:C)=>c.req.header('CF-Connecting-IP')||'local';
 const portals:Record<OAuthProvider,string>={google:'https://console.cloud.google.com/auth/clients',naver:'https://developers.naver.com/apps/#/list',kakao:'https://developers.kakao.com/console/app'};
@@ -37,11 +39,13 @@ const stateLabels={off:'미설정·중지',invalid:'설정 오류',ready:'설정
 const configGuard=" AND COALESCE((SELECT value FROM settings WHERE key=?),'')=?";
 const guardedLinkSql=createSocialLinkSql.replace(' ON CONFLICT',configGuard+' ON CONFLICT');
 const guardedSessionSql=socialSessionSql.replace(' RETURNING',configGuard+' RETURNING');
+const guardedAdminLinkSql=createAdminLinkSql.replace(' ON CONFLICT',configGuard+' ON CONFLICT');
+const guardedAdminSessionSql=adminSocialSessionSql.replace(' RETURNING',configGuard+' RETURNING');
 const guardArgs=(x:OAuthEntry)=>[oauthSettingKey(x.provider),x.stored??''];
 export async function socialLoginLinks(c:C){
  if(uid(c))return '';
  const rows=await entries(c);
- const links=rows.filter(x=>x.mode==='ready').map(x=>link(auth(x.provider),OAUTH_LABELS[x.provider]+' 로그인','btn secondary')).join('');
+ const links=rows.filter(x=>x.mode==='ready').map(x=>challengeMode(c.env)==='off'?form(auth(x.provider),csrf(c),button(OAUTH_LABELS[x.provider]+' 로그인')):link(auth(x.provider),OAUTH_LABELS[x.provider]+' 로그인','btn secondary')).join('');
  return links?'<div class="inline">'+links+'</div>':'';
 }
 export function oauthAdminCard(x:OAuthEntry,siteOrigin:string,csrfToken:string,keyReady:boolean){
@@ -57,7 +61,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   formHeaders(c);
   if(c.get('viewer')?.role!=='admin')return error(c,'관리자만 접근할 수 있습니다.',403);
   const [rows,counts]=await Promise.all([entries(c),one<{linked:number;pending:number}>(c,'SELECT (SELECT COUNT(*) FROM social_accounts) AS linked,(SELECT COUNT(*) FROM social_pending WHERE expires_at>unixepoch()) AS pending')]);
-  return page(c,'소셜 로그인 연동','<p class="muted">연동 설정을 저장해도 실제 제공자 인증은 테스트하지 않습니다. 각 제공자 콘솔에 정확한 Redirect URI를 등록하세요. 비밀키는 암호화하여 저장하며 화면에 다시 표시하지 않습니다.</p>'+settingsNav(OAUTH_PROVIDERS.map(p=>['oauth-'+p,OAUTH_LABELS[p]]))+rows.map(x=>oauthAdminCard(x,origin(c),csrf(c),oauthKeyReady(c.env))).join('')+'<p class="muted">연결 계정 '+e(counts?.linked??0)+' / '+SOCIAL_MAX_LINKS+' · 진행 중 요청 '+e(counts?.pending??0)+' / 1000. 기존 인증된 일반 회원이 비밀번호를 확인한 뒤 한 제공자 계정을 직접 연결합니다. 관리자 로그인, 자동 가입, 이메일만으로 자동 연결은 지원하지 않습니다.</p>',200,true);
+  return page(c,'소셜 로그인 연동','<p class="muted">각 제공자 콘솔에 정확한 Redirect URI를 등록하세요. 비밀키는 암호화하여 저장하며 다시 표시하지 않습니다.</p>'+settingsSection('oauth-admin','내 관리자 Google 계정','<p>서비스 연동 설정과 내 계정 연결은 별개입니다. 현재 관리자 비밀번호와 Google 본인 인증으로 한 번 연결하면 이후 Google 로그인을 이용할 수 있습니다.</p>'+link(adminLink,'내 Google 계정 연결·관리','btn secondary'))+settingsNav(OAUTH_PROVIDERS.map(p=>['oauth-'+p,OAUTH_LABELS[p]]))+rows.map(x=>oauthAdminCard(x,origin(c),csrf(c),oauthKeyReady(c.env))).join('')+'<p class="muted">연결 계정 '+e(counts?.linked??0)+' / '+SOCIAL_MAX_LINKS+' · 진행 중 요청 '+e(counts?.pending??0)+' / 1000. 기존 회원의 직접 연결만 지원합니다. 자동 가입, 이메일만으로 자동 연결, 원본 관리자 권한 자동 이전은 지원하지 않습니다.</p>',200,true);
  });
  app.post(admin+'/:provider',async c=>{
   secretHeaders(c);
@@ -81,6 +85,41 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
    return done(c,admin);
   }catch{return error(c,'설정을 안전하게 저장할 수 없습니다.',500);}
  });
+ app.get(adminLink,async c=>{
+  formHeaders(c);if(c.get('viewer')?.role!=='admin')return error(c,'관리자만 접근할 수 있습니다.',403);
+  const [x,binding]=await Promise.all([ready(c,'google'),one<{created_at:number;client_hash:string}>(c,adminLinkStatusSql,uid(c))]);
+  const note=c.req.query('result')==='failed'?'<p class="error">Google 연결을 완료하지 못했습니다. 입력한 이메일과 실제 Google 계정이 일치하는지, 인증 설정 및 로그인 세션을 확인하세요.</p>':'';
+  const action=binding?'<p>Google 계정 연결됨 · '+fmtDate(binding.created_at)+(x&&await providerClientHash('google',x.config)===binding.client_hash?'':' · 현재 설정과 다름 (재연결 필요)')+'</p>'+form(adminLink+'/unlink',csrf(c),passwordInput()+'<p class="muted">연결 해제 시 모든 관리자 로그인 세션이 종료됩니다.</p><label><input type="checkbox" name="confirm" value="1" required> 연결 해제 확인</label>'+button('Google 연결 해제')):x?form(adminLink,csrf(c),input('연결할 Google 이메일','google_email','','email','required maxlength="254" autocomplete="email"')+passwordInput()+button('Google 계정 연결')):'<p class="muted">먼저 Google Client ID / Secret을 등록하고 로그인 사용을 켜세요.</p>';
+  return page(c,'내 관리자 Google 계정',note+'<p>현재 관리자 계정과 Google 계정을 직접 연결합니다. 기존 아이디, 비밀번호, 권한, 회원 및 게시글은 유지됩니다. 이메일만으로 연결하지 않습니다.</p>'+action+link(admin,'소셜 로그인 설정','btn secondary'),200,true);
+ });
+ app.post(adminLink,async c=>{
+  const x=await ready(c,'google'),actor=uid(c);
+  if(!x||c.get('viewer')?.role!=='admin')return error(c,'관리자 Google 연결을 이용할 수 없습니다.',403);
+  const email=field(c,'google_email').trim().toLowerCase(),password=field(c,'password');
+  if(!mailbox(email)||!validPassword(password))return error(c,'Google 이메일 및 현재 비밀번호를 확인하세요.');
+  if(!await rate(c,'admin-google-link:'+actor,5,3600)||!await rate(c,'social-start-site',200,86400))return error(c,'요청이 너무 많습니다.',429);
+  secretHeaders(c);
+  const sh=await sessionHash(c),u=await one<SocialAdmin>(c,socialAdminSql,actor,sh);
+  if(!u||!await verifyPassword(password,u.password_hash))return error(c,'현재 비밀번호를 확인하세요.',403);
+  try{
+   const f=await beginProvider('google',x.config,origin(c),csrf(c)),ih=await adminIdentityHash(u),eh=await adminGoogleEmailHash(email);
+   const r=await c.env.DB.batch([stmt(c,pruneSocialSql,now()),stmt(c,'DELETE FROM social_pending WHERE browser_hash=? OR user_id=?',f.browserHash,actor),stmt(c,adminLinkStartSql,f.stateHash,f.browserHash,f.clientHash,sh,ih,eh,actor,u.password_hash,u.email,u.email_verified_at,sh)]);
+   if(!r[2].results.length)return failed(c,adminLink);
+   return c.redirect(f.url,303);
+  }catch{return failed(c,adminLink);}
+ });
+ app.post(adminLink+'/unlink',async c=>{
+  if(c.get('viewer')?.role!=='admin')return error(c,'관리자만 접근할 수 있습니다.',403);
+  if(field(c,'confirm')!=='1'||!validPassword(field(c,'password')))return error(c,'비밀번호와 해제 확인을 입력하세요.');
+  if(!await rate(c,'admin-google-unlink:'+uid(c),5,3600))return error(c,'요청이 너무 많습니다.',429);
+  secretHeaders(c);
+  const sh=await sessionHash(c),u=await one<SocialAdmin>(c,socialAdminSql,uid(c),sh);
+  if(!u||!await verifyPassword(field(c,'password'),u.password_hash))return error(c,'현재 비밀번호를 확인하세요.',403);
+  const r=await c.env.DB.batch([stmt(c,unlinkAdminSocialSql,uid(c),u.password_hash,sh),audit(c,uid(c),'social.admin.unlink')]);
+  if(!r[0].results.length)return error(c,'현재 연결 상태를 확인하세요.',409);
+  deleteCookie(c,'cb_session',{path:'/',secure:safeCookie(c).secure,sameSite:'Lax'});setCookie(c,'cb_csrf',randomToken(),safeCookie(c));
+  return done(c,'/login');
+ });
  app.get(account,async c=>{
   if(c.get('viewer')?.role!=='member')return error(c,'일반 회원만 이용할 수 있습니다.',403);
   formHeaders(c);
@@ -90,7 +129,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   let action='';
   if(row.created_at!==null)action='<p>소셜 계정 연결됨 · '+fmtDate(row.created_at)+'</p>'+form(account+'/unlink',csrf(c),passwordInput()+'<label><input type="checkbox" name="confirm" value="1" required> 연결을 해제하고 모든 로그인 세션을 종료합니다.</label>'+button('연결 해제'));
   else if(row.email_verified_at===null)action='<p>등록 이메일을 먼저 인증하세요.</p>'+link('/account/email','이메일 인증','btn secondary');
-  else {const rows=(await entries(c)).filter(x=>x.mode==='ready');action=rows.length?rows.map(x=>settingsSection('link-'+x.provider,OAUTH_LABELS[x.provider],form(account+'/link/'+x.provider,csrf(c),passwordInput()+confirmation(x.provider)+button(OAUTH_LABELS[x.provider]+' 계정 연결')))).join(''):'<p class="muted">소셜 로그인이 아직 활성화되지 않았습니다.</p>';}
+  else {const rows=(await entries(c)).filter(x=>x.mode==='ready');action=rows.length?rows.map(x=>settingsSection('link-'+x.provider,OAUTH_LABELS[x.provider],form(account+'/link/'+x.provider,csrf(c),passwordInput()+button(OAUTH_LABELS[x.provider]+' 계정 연결')))).join(''):'<p class="muted">소셜 로그인이 아직 활성화되지 않았습니다.</p>';}
   return page(c,'소셜 로그인 설정',note+'<p>CloudBoard에서 인증한 이메일과 일치하는 소셜 계정을 직접 연결할 수 있습니다. 한 계정에 하나의 제공자를 연결하며, 변경하려면 먼저 기존 연결을 해제하세요. 기존 계정·게시글·포인트는 유지됩니다.</p>'+action+link('/account','회원정보','btn secondary'));
  });
  for(const p of OAUTH_PROVIDERS){
@@ -98,11 +137,10 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   app.get(path,async c=>{
    if(uid(c)||!await ready(c,p))return error(c,'소셜 로그인을 이용할 수 없습니다.',403);
    formHeaders(c);
-   return page(c,OAUTH_LABELS[p]+' 로그인',(c.req.query('result')==='failed'?'<p class="error">로그인을 완료하지 못했습니다. 기존 계정에 먼저 연결했는지 확인하세요.</p>':'')+'<p>기존 CloudBoard 회원정보에서 직접 연결한 소셜 계정만 이용할 수 있습니다. 신규 계정을 자동으로 생성하지 않습니다.</p>'+form(path,csrf(c),confirmation(p)+challengeMarkup(c.env,'login')+button(OAUTH_LABELS[p]+'로 이동'))+link('/login','비밀번호 로그인','btn secondary'));
+   return page(c,OAUTH_LABELS[p]+' 로그인',(c.req.query('result')==='failed'?'<p class="error">로그인을 완료하지 못했습니다. 먼저 비밀번호로 로그인하여 '+(p==='google'?'관리자는 소셜 로그인 설정, 일반 회원은 회원정보에서':'회원정보에서')+' 해당 계정을 연결했는지 확인하세요.</p>':'')+form(path,csrf(c),challengeMarkup(c.env,'login')+button(OAUTH_LABELS[p]+' 로그인'))+link('/login','비밀번호 로그인','btn secondary'));
   });
   app.post(path,async c=>{
    const x=await ready(c,p);if(!x||uid(c))return error(c,'소셜 로그인을 이용할 수 없습니다.',403);
-   if(field(c,'confirm')!=='1')return error(c,'로그인 확인이 필요합니다.');
    if(!await rate(c,'social-login-ip:'+ip(c),20,900)||!await rate(c,'social-start-site',200,86400))return error(c,'요청이 너무 많습니다.',429);
    if(!await challenge(c,'login'))return error(c,'보안 인증에 실패했습니다.',403);
    secretHeaders(c);
@@ -115,7 +153,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   });
   const startLink=async(c:C)=>{
    const x=await ready(c,p);if(!x||c.get('viewer')?.role!=='member')return error(c,'소셜 계정 연결을 이용할 수 없습니다.',403);
-   if(field(c,'confirm')!=='1'||!validPassword(field(c,'password')))return error(c,'비밀번호와 연결 확인을 입력하세요.');
+   if(!validPassword(field(c,'password')))return error(c,'현재 비밀번호를 입력하세요.');
    if(!await rate(c,'social-link:'+uid(c),5,3600)||!await rate(c,'social-link-ip:'+ip(c),20,3600)||!await rate(c,'social-start-site',200,86400))return error(c,'요청이 너무 많습니다.',429);
    secretHeaders(c);
    const sh=await sessionHash(c),u=await one<SocialMember>(c,socialMemberSql,uid(c),sh);
@@ -135,9 +173,21 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
    const query=new URL(c.req.url).searchParams,state=query.get('state')||'',code=query.get('code')||'';
    if(query.getAll('state').length!==1||query.getAll('code').length>1||!/^[a-f0-9]{64}$/.test(state))return failed(c,path);
    if(!await rate(c,'social-callback-ip:'+ip(c),30,900))return error(c,'요청이 너무 많습니다.',429);
-   let target=path;
+   const isAdminLink=p==='google'&&c.get('viewer')?.role==='admin';
+   let target=isAdminLink?adminLink:path;
    try{
     const f=await flowSecrets(state,csrf(c),p),client=await providerClientHash(p,x.config),sh=await sessionHash(c),v=uid(c);
+    if(isAdminLink){
+     const pending=await one<{identity_hash:string;admin_email_hash:string}>(c,consumeAdminLinkSql,f.stateHash,f.browserHash,client,v,sh);
+     if(!pending||query.has('error')||!code)return failed(c,target);
+     const u=await one<SocialAdmin>(c,socialAdminSql,v,sh);
+     if(!u||!equal(await adminIdentityHash(u),pending.identity_hash))return failed(c,target);
+     const identity=await exchangeProvider(p,x.config,origin(c),code,state,f);
+     if(!identity||!equal(await adminGoogleEmailHash(identity.email),pending.admin_email_hash))return failed(c,target);
+     const r=await c.env.DB.batch([stmt(c,guardedAdminLinkSql,identity.subjectHash,client,pending.admin_email_hash,v,u.password_hash,u.email,u.email_verified_at,sh,...guardArgs(x)),audit(c,v,'social.admin.link')]);
+     if(!r[0].results.length)return failed(c,target);
+     return done(c,adminLink);
+    }
     const pending=await one<{mode:'link'|'login';user_id:number|null;session_hash:string|null;identity_hash:string|null}>(c,consumeSocialSql,f.stateHash,f.browserHash,client,v,v,sh);
     if(!pending)return failed(c,target);
     target=pending.mode==='link'?account:path;
@@ -155,10 +205,13 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
      if(!r[0].results.length)return failed(c,target);
      return done(c,account);
     }
-    const token=randomToken(),created=await one<{user_id:number}>(c,guardedSessionSql,await digest(token),now()+TTL,identity.subjectHash,client,identity.email,...guardArgs(x));
-    if(!created)return failed(c,target);
-    setCookie(c,'cb_session',token,safeCookie(c));setCookie(c,'cb_csrf',randomToken(),safeCookie(c));
-    return done(c,'/');
+    const token=randomToken(),tokenHash=await digest(token),args=[tokenHash,now()+TTL,identity.subjectHash,client];
+    const created=await one<{user_id:number}>(c,guardedSessionSql,...args,identity.email,...guardArgs(x));
+    // Keep the existing shorter administrator session lifetime.
+    const adminCreated=!created&&p==='google'?await one<{user_id:number}>(c,guardedAdminSessionSql,tokenHash,now()+43200,identity.subjectHash,client,await adminGoogleEmailHash(identity.email),...guardArgs(x)):null;
+    if(!created&&!adminCreated)return failed(c,target);
+    setCookie(c,'cb_session',token,{...safeCookie(c),maxAge:adminCreated?43200:TTL});setCookie(c,'cb_csrf',randomToken(),safeCookie(c));
+    return done(c,adminCreated?'/admin':'/');
    }catch{return failed(c,target);}
   });
  }

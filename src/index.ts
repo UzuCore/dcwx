@@ -133,7 +133,7 @@ app.use('*',async(c,next)=>{
  // Chromium also checks form-action against the destination of a POST
  // redirect. Permit only the fixed OAuth authorization hosts, only on
  // the corresponding consent forms; all other forms remain same-origin.
- const oauthForms:Record<string,string>={'/auth/google':' https://accounts.google.com','/auth/naver':' https://nid.naver.com','/auth/kakao':' https://kauth.kakao.com','/account/social':' https://accounts.google.com https://nid.naver.com https://kauth.kakao.com'};
+ const oauthForms:Record<string,string>={'/login':' https://accounts.google.com https://nid.naver.com https://kauth.kakao.com','/admin/social/google/link':' https://accounts.google.com','/auth/google':' https://accounts.google.com','/auth/naver':' https://nid.naver.com','/auth/kakao':' https://kauth.kakao.com','/account/social':' https://accounts.google.com https://nid.naver.com https://kauth.kakao.com'};
  const oauthRedirect=c.req.method==='GET'?(Object.hasOwn(oauthForms,c.req.path)?oauthForms[c.req.path]:''):'';
  c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'"+origin+"; style-src 'self'"+(richEditorPage?" 'unsafe-inline'":"")+"; img-src 'self' data:; frame-src "+(challengePage?"https://challenges.cloudflare.com":richEditorPage?"'self'":"'none'")+"; connect-src 'self'"+origin+"; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"+oauthRedirect);
  c.header('X-Frame-Options','DENY');

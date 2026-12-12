@@ -2,11 +2,15 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
-import {digest} from '../src/security.ts';
+import {digest,hashPassword,sameOrigin} from '../src/security.ts';
+import {Hono} from 'hono';
+import {getCookie} from 'hono/cookie';
 import {encryptOAuthConfig,decryptOAuthConfig,oauthEntries,oauthSettingKey,saveOAuthConfigSql,credentialShape,type OAuthCredentials,type OAuthProvider} from '../src/oauth-config.ts';
 import {beginProvider,exchangeProvider,providerIdentity,providerClientHash} from '../src/oauth-providers.ts';
-import {oauthAdminCard} from '../src/social-routes.ts';
+import {oauthAdminCard,mountSocialRoutes} from '../src/social-routes.ts';
+import type {Bindings,Vars} from '../src/index.ts';
 import {settingsSql} from '../src/page-data.ts';
+import {adminGoogleEmailHash,adminIdentityHash,socialAdminSql,adminLinkStatusSql,adminLinkStartSql,consumeAdminLinkSql,createAdminLinkSql,adminSocialSessionSql,unlinkAdminSocialSql,type SocialAdmin} from '../src/social-login.ts';
 import {socialMode,socialClientHash,beginGoogle,flowSecrets,base64url,verifyGoogleToken,exchangeGoogle,socialMemberSql,identityHash,linkStartSql,loginStartSql,consumeSocialSql,createSocialLinkSql,socialSessionSql,socialLinkStatusSql,unlinkSocialSql,pruneSocialSql} from '../src/social-login.ts';
 
 const origin='http://127.0.0.1:8794',client='1234567890-fixture.apps.googleusercontent.com';
@@ -112,6 +116,52 @@ function createLink(db:DatabaseSync,sub=subject,uid=2,mail=email,sh=session){
 }
 const consume=(db:DatabaseSync,st=state,bh=browser,ch=clientHash,uid=2,sh=session)=>db.prepare(consumeSocialSql).get(st,bh,ch,uid,uid,sh);
 const signIn=(db:DatabaseSync,sub=subject,ch=clientHash,mail=email,token='3'.repeat(64))=>db.prepare(socialSessionSql).get(token,time()+3600,sub,ch,mail);
+test('administrator Google connection is explicit, session-bound and does not auto-match email or change role',async()=>{
+ const db=fixture(),adminSession='1'.repeat(64),googleEmail='admin-google@invalid.test',eh=await adminGoogleEmailHash(googleEmail);
+ const u=db.prepare(socialAdminSql).get(1,adminSession) as SocialAdmin;
+ assert.ok(u);assert.equal(db.prepare(socialAdminSql).get(2,session),undefined);
+ const ih=await adminIdentityHash(u),start=db.prepare(adminLinkStartSql),consumeAdmin=db.prepare(consumeAdminLinkSql),create=db.prepare(createAdminLinkSql),login=db.prepare(adminSocialSessionSql);
+ const startArgs=[state,browser,clientHash,adminSession,ih,eh,1,u.password_hash,u.email,u.email_verified_at,adminSession];
+ const createArgs=[subject,clientHash,eh,1,u.password_hash,u.email,u.email_verified_at,adminSession];
+ const loginArgs=['4'.repeat(64),time()+3600,subject,clientHash,eh];
+ assert.equal(login.get(...loginArgs),undefined);
+ assert.equal(start.get(...startArgs.slice(0,-1),session),undefined);
+ assert.ok(start.get(...startArgs));
+ assert.equal(consume(db,state,browser,clientHash,1,adminSession),undefined);
+ assert.equal(consumeAdmin.get(state,browser,clientHash,2,session),undefined);
+ assert.equal(consumeAdmin.get(state,browser,clientHash,1,session),undefined);
+ assert.equal(consumeAdmin.get(state,'0'.repeat(64),clientHash,1,adminSession),undefined);
+ const pending=consumeAdmin.get(state,browser,clientHash,1,adminSession)!;
+ assert.equal(pending.identity_hash,ih);assert.equal(pending.admin_email_hash,eh);
+ assert.equal(consumeAdmin.get(state,browser,clientHash,1,adminSession),undefined);
+ assert.equal(create.get(...createArgs.slice(0,-1),session),undefined);
+ assert.equal(create.get(subject,clientHash,eh,2,'fixture',email,db.prepare('SELECT email_verified_at FROM users WHERE id=2').get()!.email_verified_at,session),undefined);
+ assert.ok(create.get(...createArgs));
+ assert.ok(db.prepare(adminLinkStatusSql).get(1));assert.equal(db.prepare(socialLinkStatusSql).get(1),undefined);
+ assert.equal(signIn(db,subject,clientHash,googleEmail),undefined);
+ assert.equal(login.get(...loginArgs.slice(0,-1),'0'.repeat(64)),undefined);
+ assert.equal(login.get(...loginArgs.slice(0,3),'0'.repeat(64),eh),undefined);
+ assert.equal(login.get(...loginArgs)!.user_id,1);
+ assert.equal(db.prepare('SELECT role FROM users WHERE id=1').get()!.role,'admin');
+ assert.equal(db.prepare('SELECT email FROM users WHERE id=1').get()!.email,u.email);
+ assert.equal(createLink(db),undefined); // subject cannot also belong to a member
+ db.exec("UPDATE users SET password_hash='changed' WHERE id=1");
+ assert.equal(count(db,'social_accounts'),0);assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id=1').get()!.n,0);
+ assert.equal(login.get(...loginArgs),undefined);
+ db.close();
+});
+test('administrator Google binding migration preserves member rows and rejects privileged generic links',()=>{
+ const db=fixture('0042');
+ assert.ok(createLink(db));const original=db.prepare('SELECT * FROM social_accounts').get();
+ db.exec(readFileSync(new URL('../migrations/0042_admin_google_link.sql',import.meta.url),'utf8'));
+ const migrated=db.prepare('SELECT * FROM social_accounts').get()!;
+ assert.deepEqual({...migrated},{...original,admin_email_hash:null});
+ assert.throws(()=>db.prepare('INSERT INTO social_accounts(user_id,subject_hash,client_hash) VALUES(?,?,?)').run(1,'8'.repeat(64),clientHash),/social_link_unavailable/);
+ assert.throws(()=>db.prepare('INSERT INTO social_accounts(user_id,subject_hash,client_hash,admin_email_hash) VALUES(?,?,?,?)').run(3,'8'.repeat(64),clientHash,'9'.repeat(64)),/social_link_unavailable/);
+ assert.throws(()=>db.prepare("INSERT INTO social_pending(state_hash,browser_hash,client_hash,mode,expires_at,admin_email_hash) VALUES(?,?,?,'login',?,?)").run(state,browser,clientHash,time()+60,'9'.repeat(64)),/social_pending_unavailable/);
+ assert.ok(signIn(db));
+ db.close();
+});
 const enc=(x:unknown)=>base64url(new TextEncoder().encode(JSON.stringify(x)));
 const keyPair=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
 const publicKey={...await crypto.subtle.exportKey('jwk',keyPair.publicKey),kid:'synthetic-rsa',alg:'RS256',use:'sig'};
@@ -121,6 +171,73 @@ async function signed(data:Record<string,unknown>,header:Record<string,unknown>=
  const message=enc(header)+'.'+enc(data);
  return message+'.'+base64url(new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keyPair.privateKey,new TextEncoder().encode(message))));
 }
+test('Google administrator link and subsequent login execute real routes with signed mock provider responses',async()=>{
+ const db=fixture(),password='fixture-admin-password',adminToken='9'.repeat(64),googleEmail='admin-google@invalid.test',link='/admin/social/google/link';
+ const pw=await hashPassword(password);
+ db.prepare('UPDATE users SET password_hash=? WHERE id=1').run(pw);
+ db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(await digest(adminToken),1,time()+3600);
+ const key=oauthSettingKey('google'),cipher=await encryptOAuthConfig(keyEnv,'google',credentials.google);
+ db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(key,cipher);
+ // SQLite adapter executes the very same SQL/transactions as the D1 routes.
+ // Provider responses are locally signed with a synthetic key; no network calls.
+ const adapter={prepare(sql:string){const bind=(...args:any[])=>({async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}}});return {...bind(),bind}},async batch(stmts:any[]){db.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await s.all());db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}};
+ const env={...keyEnv,DB:adapter} as unknown as Bindings,app=new Hono<{Bindings:Bindings;Variables:Vars}>();
+ app.use('*',async(c,next)=>{
+  const t=getCookie(c,'cb_session'),v=t?db.prepare('SELECT u.id,u.username,u.display_name,u.role,u.level,u.active FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires_at>unixepoch() AND u.active=1').get(await digest(t)):null;
+  c.set('viewer',v as Vars['viewer']);c.set('csrf',browser);
+  if(c.req.method==='POST'){if(!sameOrigin(c.req.header('Origin'),c.req.url))return c.text('origin',403);const fields=Object.fromEntries(new URLSearchParams(await c.req.text()));if(fields.csrf!==browser)return c.text('csrf',403);c.set('fields',fields)}
+  await next();
+ });
+ mountSocialRoutes(app,{page:async(c,title,body)=>c.html('<h1>'+title+'</h1>'+body),error:async(c,msg,status=400)=>c.text(msg,status),rate:async()=>true,challenge:async()=>true});
+ const request=(path:string,fields?:Record<string,string>,token?:string)=>app.request(origin+path,{method:fields?'POST':'GET',headers:{Origin:origin,Cookie:'cb_csrf='+browser+(token?'; cb_session='+token:''),...(fields?{'Content-Type':'application/x-www-form-urlencoded'}:{})},body:fields?new URLSearchParams({...fields,csrf:browser}):undefined},env);
+ const start=async(token?:string,fields?:Record<string,string>)=>{const r=await request(token?link:'/auth/google',fields??{},token);assert.equal(r.status,303);const url=new URL(r.headers.get('Location')!);assert.equal(url.origin,'https://accounts.google.com');return url};
+ const originalFetch=globalThis.fetch;
+ let tokenClaims:Record<string,unknown>={},providerCalls=0;
+ try{
+  globalThis.fetch=(async(url,init)=>{
+   providerCalls++;
+   if(String(url)==='https://oauth2.googleapis.com/token'){
+    const body=init?.body as URLSearchParams;
+    assert.equal(body.get('code'),'synthetic-code');assert.equal(body.get('client_secret'),credentials.google.secret);
+    return new Response(JSON.stringify({id_token:await signed(tokenClaims)}));
+   }
+   assert.equal(String(url),'https://www.googleapis.com/oauth2/v3/certs');
+   return new Response(JSON.stringify(keys));
+  }) as typeof fetch;
+  const callback=async(url:URL,mail:string,token?:string)=>{
+   tokenClaims={...claims(url.searchParams.get('nonce')!),email:mail};
+   return request('/auth/google/callback?'+new URLSearchParams({state:url.searchParams.get('state')!,code:'synthetic-code'}),undefined,token);
+  };
+  assert.equal((await request(link)).status,403);
+  const html=await (await request(link,undefined,adminToken)).text();assert.ok(html.includes('name="google_email"')&&!html.includes('name="confirm"'));
+  assert.equal((await request(link,{google_email:googleEmail,password:'wrong-password'},adminToken)).status,403);
+  // A verified Google email without a prior connection cannot log in.
+  let url=await start();let r=await callback(url,googleEmail);assert.equal(r.headers.get('Location'),'/auth/google?result=failed');
+  assert.equal(count(db,'social_accounts'),0);
+  url=await start(adminToken,{google_email:googleEmail,password});
+  r=await callback(url,'other@invalid.test',adminToken);assert.equal(r.headers.get('Location'),link+'?result=failed');
+  assert.equal(count(db,'social_accounts'),0);
+  url=await start(adminToken,{google_email:googleEmail,password});
+  r=await callback(url,googleEmail,adminToken);assert.equal(r.headers.get('Location'),link);
+  assert.equal(count(db,'social_accounts'),1);
+  assert.equal(db.prepare('SELECT admin_email_hash FROM social_accounts WHERE user_id=1').get()!.admin_email_hash,await adminGoogleEmailHash(googleEmail));
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='social.admin.link'").get()!.n,1);
+  assert.equal((await callback(url,googleEmail,adminToken)).headers.get('Location'),link+'?result=failed');
+  url=await start();r=await callback(url,googleEmail);
+  assert.equal(r.headers.get('Location'),'/admin');
+  const cookie=r.headers.getSetCookie().find(v=>v.startsWith('cb_session='))!;
+  assert.match(cookie,/Max-Age=43200/);
+  const token=cookie.split(';')[0].slice('cb_session='.length);
+  const row=db.prepare('SELECT user_id,expires_at FROM sessions WHERE token_hash=?').get(await digest(token))!;
+  assert.equal(row.user_id,1);assert.ok(Number(row.expires_at)>=time()+43195&&Number(row.expires_at)<=time()+43200);
+  assert.ok((await (await request(link,undefined,token)).text()).includes('Google 계정 연결됨'));
+  assert.equal(db.prepare('SELECT email FROM users WHERE id=1').get()!.email,'admin@invalid.test');
+  assert.equal((await request(link+'/unlink',{confirm:'1',password},token)).headers.get('Location'),'/login');
+  assert.equal(count(db,'social_accounts'),0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id=1').get()!.n,0);
+  assert.equal(providerCalls,8);
+ }finally{globalThis.fetch=originalFetch;db.close()}
+});
 test('Google configuration is opt-in and exact-origin bound; authorization requests use only OIDC email and PKCE',async()=>{
  assert.equal(socialMode({},origin),'off');
  assert.equal(socialMode(config,origin),'ready');

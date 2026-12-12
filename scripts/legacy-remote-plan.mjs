@@ -35,7 +35,7 @@ export function prepareRemoteReplay({snapshot,snapshotSha,archive,archiveSha,act
  check(Number.isSafeInteger(actor)&&actor>0&&typeof source==='string'&&/^[a-z][a-z0-9-]{1,29}$/.test(source),'replay_scope');
  const {db}=restoreTrustedDump(snapshot),origin=new DatabaseSync(archive,{readOnly:true,allowExtension:false});
  try{
-  checkCurrentSchema(origin,origin.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_archive_publications'").get()?null:'0040_legacy_complete_archive.sql');verifyDatabase(origin);
+  checkCurrentSchema(origin,origin.prepare("SELECT 1 FROM pragma_table_info('social_accounts') WHERE name='admin_email_hash'").get()?null:origin.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_archive_publications'").get()?'0041_legacy_archive_publication.sql':'0040_legacy_complete_archive.sql');verifyDatabase(origin);
   const applied=new Set(db.prepare('SELECT name FROM d1_migrations').all().map(r=>r.name));
   check([...applied].every(f=>migrations.includes(f)),'replay_migration_history');
   const ref=new DatabaseSync(':memory:');

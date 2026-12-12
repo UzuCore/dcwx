@@ -45,10 +45,10 @@ for(const p of Object.keys(providers)){
 }
 check('stale configuration rejected',(await req(admin,'/admin/social/google','POST',form('google','new'))).status===409);
 const login=await req(guest,'/login');
-check('three configured provider links',login.status===200&&Object.keys(providers).every(p=>login.body.includes('href="/auth/'+p+'"')));
+check('three configured provider buttons',login.status===200&&Object.keys(providers).every(p=>login.body.includes('action="/auth/'+p+'"')));
 for(const p of Object.keys(providers)){
- const entry=await req(guest,'/auth/'+p);check(p+' login page',entry.status===200&&entry.referrer==='same-origin');
- const start=await req(guest,'/auth/'+p,'POST',{confirm:'1'}),u=new URL(start.location||base);
+ const entry=await req(guest,'/auth/'+p);check(p+' login page without consent checkbox',entry.status===200&&entry.referrer==='same-origin'&&!entry.body.includes('name="confirm"'));
+ const start=await req(guest,'/auth/'+p,'POST'),u=new URL(start.location||base);
  check(p+' OAuth start',start.status===303&&start.referrer==='no-referrer'&&u.origin===providers[p].host&&u.searchParams.get('redirect_uri')===base+'/auth/'+p+'/callback'&&!u.href.includes(providers[p].secret));
  const callback='/auth/'+p+'/callback?'+new URLSearchParams({state:u.searchParams.get('state'),error:'access_denied'});
  const other=p==='google'?'naver':'google';
@@ -62,5 +62,5 @@ for(const p of Object.keys(providers)){
  check(p+' disabled login blocked',(await req(guest,'/auth/'+p)).status===403);
 }
 const off=await req(guest,'/login');
-check('disabled providers removed from public login',Object.keys(providers).every(p=>!off.body.includes('href="/auth/'+p+'"')));
+check('disabled providers removed from public login',Object.keys(providers).every(p=>!off.body.includes('href="/auth/'+p+'"')&&!off.body.includes('action="/auth/'+p+'"')));
 console.log('PASS '+count+' OAuth settings/HTTP checks (no real provider calls)');

@@ -99,3 +99,18 @@ export const socialSessionSql="INSERT INTO sessions(token_hash,user_id,expires_a
 export const unlinkSocialSql="DELETE FROM social_accounts WHERE user_id=? AND EXISTS(SELECT 1 FROM users u WHERE u.id=social_accounts.user_id AND u.active=1 AND u.role='member' AND u.withdrawn_at IS NULL AND u.password_hash=? AND "+liveSession+") RETURNING user_id";
 export const pruneSocialSql="DELETE FROM social_pending WHERE state_hash IN(SELECT state_hash FROM social_pending WHERE expires_at<=? ORDER BY expires_at,state_hash LIMIT 200)";
 export const pruneSocial=(db:D1Database,ts:number)=>db.prepare(pruneSocialSql).bind(ts).run();
+
+// Separate admin queries. Ordinary member linking still requires verified local
+// email; an admin instead proves current password + live session and a specific
+// Google identity. No automatic association by email or legacy profile.
+const adminEligible="u.active=1 AND u.role='admin' AND u.withdrawn_at IS NULL";
+export type SocialAdmin={password_hash:string;email:string;email_verified_at:number|null};
+export const adminIdentityHash=(u:SocialAdmin)=>digest('admin-google-link:'+JSON.stringify([u.password_hash,u.email,u.email_verified_at]));
+export const adminGoogleEmailHash=(email:string)=>digest('admin-google-email:'+email.toLowerCase());
+export const socialAdminSql="SELECT u.password_hash,u.email,u.email_verified_at FROM users u WHERE u.id=? AND "+adminEligible+" AND "+liveSession;
+export const adminLinkStatusSql="SELECT created_at,client_hash FROM social_accounts WHERE user_id=? AND admin_email_hash IS NOT NULL";
+export const adminLinkStartSql="INSERT INTO social_pending(state_hash,browser_hash,client_hash,mode,user_id,session_hash,identity_hash,expires_at,admin_email_hash) SELECT ?,?,?,'link',u.id,?,?,unixepoch()+300,? FROM users u WHERE u.id=? AND u.password_hash=? AND u.email=? AND u.email_verified_at IS ? AND "+adminEligible+" AND "+liveSession+" AND NOT EXISTS(SELECT 1 FROM social_accounts a WHERE a.user_id=u.id) RETURNING state_hash";
+export const consumeAdminLinkSql="DELETE FROM social_pending WHERE state_hash=? AND browser_hash=? AND client_hash=? AND expires_at>unixepoch() AND mode='link' AND admin_email_hash IS NOT NULL AND user_id=? AND session_hash=? AND EXISTS(SELECT 1 FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=social_pending.user_id AND "+adminEligible+" AND s.token_hash=social_pending.session_hash AND s.expires_at>unixepoch()) RETURNING identity_hash,admin_email_hash";
+export const createAdminLinkSql="INSERT INTO social_accounts(user_id,subject_hash,client_hash,admin_email_hash) SELECT u.id,?,?,? FROM users u WHERE u.id=? AND u.password_hash=? AND u.email=? AND u.email_verified_at IS ? AND "+adminEligible+" AND "+liveSession+" ON CONFLICT DO NOTHING RETURNING user_id";
+export const adminSocialSessionSql="INSERT INTO sessions(token_hash,user_id,expires_at) SELECT ?,u.id,? FROM social_accounts a JOIN users u ON u.id=a.user_id WHERE a.subject_hash=? AND a.client_hash=? AND a.admin_email_hash=? AND "+adminEligible+" RETURNING user_id";
+export const unlinkAdminSocialSql="DELETE FROM social_accounts WHERE user_id=? AND admin_email_hash IS NOT NULL AND EXISTS(SELECT 1 FROM users u WHERE u.id=social_accounts.user_id AND "+adminEligible+" AND u.password_hash=? AND "+liveSession+") RETURNING user_id";
