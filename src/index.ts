@@ -10,7 +10,7 @@ import { mailBox, mailCondition, messageFailure, type MailBox } from './communic
 import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mailReady, issueEmailChallenge, confirmEmailChallenge, memberState, type ChallengeConfig, type ChallengeAction, type MailConfig } from './identity';
 import { editorEnabled, editorField, editorImageScope, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
 import {privateEditorAsset} from './editor-assets';
-import {downloadReadSql,type DownloadRow} from './file-read';
+import {downloadReadSql,readStoredFile,type DownloadRow} from './file-read';
 import {DRAFT_TTL,draftId,draftRevision,draftPayload,draftListSql,draftLoadSql,draftInsertSql,draftUpdateSql,draftDeleteSql,draftPruneSql,draftTools} from './drafts';
 import {rssBoardSql,rssPostsSql,renderRss,shareTools,type FeedPost} from './community-feed';
 import {legacyFileEditSql} from './legacy-archive';
@@ -903,8 +903,8 @@ app.get('/media/:post/:aid',async c=>{
  if(!f)f=await one<Attachment>(c,archivePublicImageSql,archiveLevel(c),post,id);
  if(!f||!rasterMime(f.image_mime)||!c.env.FILES)return c.text('Not found',404);
  if(!await reserveOperation(c.env.DB,'B'))return c.text('Request limit',429);
- const object=await c.env.FILES.get(f.object_key);
- if(!object||object.size!==f.bytes||object.httpMetadata?.contentType!==f.image_mime){if(object)await object.body.cancel();return c.text('Not found',404);}
+ const object=await readStoredFile(c.env.FILES,f.object_key,f.bytes,c.req.method==='HEAD',f.image_mime!);
+ if(!object)return c.text('Not found',404);
  return new Response(object.body,{headers:{'Content-Type':f.image_mime,'Content-Length':String(f.bytes),'Content-Disposition':'inline','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox",'X-Frame-Options':'DENY'}});
 });
 app.get('/archive-image/:post/:mid',async c=>{
@@ -913,8 +913,8 @@ app.get('/archive-image/:post/:mid',async c=>{
  const f=await one<{object_key:string;bytes:number;image_mime:string}>(c,liveArchiveBodyImageSql,...liveArchiveArgs(c),post,mid)??await one<{object_key:string;bytes:number;image_mime:string}>(c,isAdmin(c)?archiveAdminBodyImageSql:archivePublicBodyImageSql,isAdmin(c)?viewer(c)!.id:archiveLevel(c),post,mid);
  if(!f||!rasterMime(f.image_mime)||!c.env.FILES)return c.text('Not found',404);
  if(!await reserveOperation(c.env.DB,'B'))return c.text('Request limit',429);
- const object=await c.env.FILES.get(f.object_key);
- if(!object||object.size!==f.bytes){if(object)await object.body.cancel();return c.text('Not found',404);}
+ const object=await readStoredFile(c.env.FILES,f.object_key,f.bytes,c.req.method==='HEAD');
+ if(!object)return c.text('Not found',404);
  return new Response(object.body,{headers:{'Content-Type':f.image_mime,'Content-Length':String(f.bytes),'Content-Disposition':'inline','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox",'X-Frame-Options':'DENY'}});
 });
 app.get('/board/:slug/post/:id/attachments/:aid',async c=>{
@@ -925,9 +925,9 @@ app.get('/board/:slug/post/:id/attachments/:aid',async c=>{
  if(f.failure||f.id===null||f.post_id===null||f.object_key===null||f.name===null||f.bytes===null)return error(c,'첨부파일이 없습니다.',404);
  if(!c.env.FILES)return error(c,'파일 저장소가 연결되지 않았습니다.',500);
  if(!await reserveOperation(c.env.DB,'B'))return error(c,'저장소 다운로드 요청 한도에 도달했습니다.',429);
- const object=await c.env.FILES.get(f.object_key);
- if(!object||object.size!==f.bytes){if(object)await object.body.cancel();return error(c,'파일을 사용할 수 없습니다.',404);}
- if(f.count_download){c.executionCtx.waitUntil(run(c,recordDownloadSql,f.id,f.post_id).catch(()=>console.warn('CloudBoard download aggregation failed')));}
+ const object=await readStoredFile(c.env.FILES,f.object_key,f.bytes,c.req.method==='HEAD');
+ if(!object)return error(c,'파일을 사용할 수 없습니다.',404);
+ if(f.count_download&&c.req.method==='GET'){c.executionCtx.waitUntil(run(c,recordDownloadSql,f.id,f.post_id).catch(()=>console.warn('CloudBoard download aggregation failed')));}
  return new Response(object.body,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':disposition(f.name),'Content-Length':String(f.bytes),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});
 });
 app.get('/board/:slug/post/:id/archive/:mid',async c=>{
@@ -935,8 +935,8 @@ app.get('/board/:slug/post/:id/archive/:mid',async c=>{
  const f=await one<{name:string;bytes:number;object_key:string}>(c,liveArchiveMediaSql,...liveArchiveArgs(c),c.req.param('slug'),idOf(c.req.param('id')),idOf(c.req.param('mid')))??await one<{name:string;bytes:number;object_key:string}>(c,archivePublicMediaSql,archiveLevel(c),c.req.param('slug'),idOf(c.req.param('id')),idOf(c.req.param('mid')));
  if(!f||!c.env.FILES)return c.text('Not found',404);
  if(!await reserveOperation(c.env.DB,'B'))return c.text('Request limit',429);
- const object=await c.env.FILES.get(f.object_key);
- if(!object||object.size!==f.bytes){if(object)await object.body.cancel();return c.text('Not found',404);}
+ const object=await readStoredFile(c.env.FILES,f.object_key,f.bytes,c.req.method==='HEAD');
+ if(!object)return c.text('Not found',404);
  return new Response(object.body,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':disposition(f.name),'Content-Length':String(f.bytes),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox",'X-Frame-Options':'DENY'}});
 });
 app.post('/board/:slug/post/:id/archive/:mid/:action',async c=>{

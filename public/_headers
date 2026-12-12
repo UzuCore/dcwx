@@ -10,3 +10,6 @@
 /crowd-3d.js
   Cache-Control: public, max-age=300, must-revalidate
   X-Content-Type-Options: nosniff
+/cb-static/crowd-3d-*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff

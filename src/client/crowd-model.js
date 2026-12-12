@@ -96,9 +96,16 @@ export function shirtField(x,y,z){
 // A slightly raised fabric silhouette uses the exact same skin weights and
 // triangle connectivity. This avoids a second clothing mesh clipping into
 // a swinging arm and does not add per-character draw calls.
+// All variants share the same immutable normals, skin weights and indices.
+// Only their positions differ; the variants are always disposed together.
+function positionVariant(body){
+ const g=new BufferGeometry();g.setIndex(body.index);
+ for(const [name,attribute] of Object.entries(body.attributes))g.setAttribute(name,name==='position'?attribute.clone():attribute);
+ return g;
+}
 function clothedGeometry(body){
- const g=body.clone(),pos=g.attributes.position,n=g.attributes.normal;
- g.setAttribute('shirtRest',body.attributes.position.clone());
+ const g=positionVariant(body),pos=g.attributes.position,n=g.attributes.normal;
+ g.setAttribute('shirtRest',body.attributes.position);
  for(let i=0;i<pos.count;i++){
   const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i),d=.032*ease(-.015,.075,shirtField(x,y,z));
   pos.setXYZ(i,x+n.getX(i)*d,y+n.getY(i)*d,z+n.getZ(i)*d);
@@ -106,7 +113,7 @@ function clothedGeometry(body){
  g.computeBoundingSphere();return g;
 }
 function outlineGeometry(body){
- const outline=body.clone(),pos=outline.attributes.position,n=outline.attributes.normal;
+ const outline=positionVariant(body),pos=outline.attributes.position,n=outline.attributes.normal;
  for(let i=0;i<pos.count;i++)pos.setXYZ(i,pos.getX(i)+.022*n.getX(i),pos.getY(i)+.022*n.getY(i),pos.getZ(i)+.022*n.getZ(i));
  outline.computeBoundingSphere();return outline;
 }
@@ -177,7 +184,7 @@ export function createModelResources(){
 function bone(name,x,y,z,parent){
  const b=new Bone();b.name=name;b.position.set(x,y,z);if(parent)parent.add(b);return b;
 }
-export function createPerson(resources,color,shirt=null){
+export function createPerson(resources,color,shirt=null,individualShadow=true){
  const root=new Group(),dressed=shirt!==null,body=new SkinnedMesh(dressed?resources.shirtBody:resources.body,dressed?resources.shirts[0]:resources.materials[color]),outline=new SkinnedMesh(dressed?resources.shirtOutline:resources.outline,resources.ink);
  body.frustumCulled=false;body.castShadow=true;outline.frustumCulled=false;
  const pelvis=bone('body',0,0,0,body),head=bone('head',0,1.53,0,pelvis),leftArm=bone('left-arm',-.32,1.42,0,pelvis),rightArm=bone('right-arm',.32,1.42,0,pelvis),leftLeg=bone('left-leg',-.175,.69,0,pelvis),rightLeg=bone('right-leg',.175,.69,0,pelvis);
@@ -185,9 +192,12 @@ export function createPerson(resources,color,shirt=null){
  root.add(body,outline);root.updateMatrixWorld(true);body.bind(skeleton);outline.bind(skeleton,body.bindMatrix);
  const eyes=new Mesh(resources.eyeGeometry,resources.eyeMaterial);eyes.name='eyes';head.add(eyes);
  if(color===1){const hat=new Mesh(resources.hatGeometry,resources.hatMaterial);hat.name='cap';hat.castShadow=true;head.add(hat)}
- const shadow=new Mesh(resources.shadowGeometry,resources.shadowMaterial);
- shadow.rotation.x=-Math.PI/2;shadow.position.y=.008;shadow.renderOrder=-1;
- const group=new Group();group.add(shadow,root);
+ const group=new Group();
+ if(individualShadow){
+  const shadow=new Mesh(resources.shadowGeometry,resources.shadowMaterial);
+  shadow.rotation.x=-Math.PI/2;shadow.position.y=.008;shadow.renderOrder=-1;group.add(shadow);
+ }
+ group.add(root);
  return {group,root,head,leftArm,rightArm,leftLeg,rightLeg,pelvis,skeleton,shirt:dressed?0:null,dispose(){skeleton.dispose()}};
 }
 export function posePerson(p,phase,amount){

@@ -1,4 +1,4 @@
-import {WebGLRenderer,Scene,OrthographicCamera,AmbientLight,DirectionalLight,Mesh,PlaneGeometry,ShadowMaterial,PCFShadowMap,Vector3} from 'three';
+import {WebGLRenderer,Scene,OrthographicCamera,AmbientLight,DirectionalLight,Mesh,PlaneGeometry,ShadowMaterial,PCFShadowMap,Vector3,InstancedMesh,Matrix4,DynamicDrawUsage} from 'three';
 import {createModelResources,createPerson,posePerson,walkerShirt} from './crowd-model.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),random=(a,b)=>a+Math.random()*(b-a);
@@ -7,6 +7,12 @@ const tilt=Math.PI/5.4,vertical=Math.sin(tilt),pixelsPerUnit=18;
 // Shorter cast by user request; retain the azimuth and opacity.
 export const crowdSunPosition=[-64.4,100,-21];
 export const crowdShadowOpacity=.13;
+// Coplanar same-color contact shadows have commutative alpha composition.
+export function contactShadowMatrix(group,target){
+ group.updateMatrix();
+ return target.copy(group.matrix).multiply(contactLocal);
+}
+const contactLocal=new Matrix4().makeRotationX(-Math.PI/2).setPosition(0,.008,0);
 const chooseColor=()=>{const r=Math.random();return r<.70?0:r<.82?1:r<.90?2:r<.96?3:4};
 // Fit the directional shadow camera to the actual gutter, including the
 // highest hat and the cast-shadow padding, rather than the full viewport.
@@ -40,6 +46,7 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
   disposed=true;canvas.removeEventListener('webglcontextlost',lost);resources?.dispose();floorGeometry?.dispose();floorMaterial?.dispose();renderer?.dispose();renderer?.forceContextLoss();canvas.remove();
   throw error;
  }
+ const matrix=new Matrix4();
  const makeWorld=side=>{
   const scene=new Scene(),camera=new OrthographicCamera(-1,1,1,-1,.1,400);
   camera.position.set(0,200*vertical,200*Math.cos(tilt));camera.lookAt(0,0,0);
@@ -50,11 +57,14 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
   scene.add(sun,sun.target);
   const floor=new Mesh(floorGeometry,floorMaterial);
   floor.rotation.x=-Math.PI/2;floor.position.y=-.025;floor.receiveShadow=true;floor.frustumCulled=false;floor.renderOrder=-2;scene.add(floor);
-  return {scene,camera,sun,floor,people:[],talk:createTalk(side),side,x:0,w:0,h:0};
+  const contacts=new InstancedMesh(resources.shadowGeometry,resources.shadowMaterial,12);
+  contacts.count=0;contacts.instanceMatrix.setUsage(DynamicDrawUsage);contacts.frustumCulled=false;contacts.renderOrder=-1;
+  scene.add(contacts);
+  return {scene,camera,sun,floor,contacts,people:[],talk:createTalk(side),side,x:0,w:0,h:0};
  };
  worlds=[makeWorld(0),makeWorld(1)];
  function makeWalker(world,index,count){
-  const prior=saved[world.side]?.[index],shirt=prior?prior.shirt:walkerShirt(index),color=prior?.color??(index===1?1:shirt===null?chooseColor():Math.random()<.25?1:0),person=createPerson(resources,color,shirt),scale=prior?.scale??random(.90,1.13);
+  const prior=saved[world.side]?.[index],shirt=prior?prior.shirt:walkerShirt(index),color=prior?.color??(index===1?1:shirt===null?chooseColor():Math.random()<.25?1:0),person=createPerson(resources,color,shirt,false),scale=prior?.scale??random(.90,1.13);
   person.group.scale.setScalar(scale);
   const margin=Math.min(26*scale+6,world.w/2,world.h/2),angle=random(0,Math.PI*2);
   const p={...person,color,scale,x:clamp(prior?prior.x*world.w:random(margin,Math.max(margin,world.w-margin)),margin,world.w-margin),y:clamp(prior?prior.y*world.h:(index+.5)*world.h/count+random(-22,22),margin,world.h-margin),angle:prior?.angle??angle,heading:prior?.heading??angle,speed:prior?.speed??random(12,24),phase:prior?.phase??Math.random(),amount:prior?.amount??1,rest:prior?.rest??0,until:prior?.until??random(3,8)};
@@ -127,7 +137,11 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
   renderer.setScissorTest(true);
   for(const w of worlds){
    if(!w.people.length||!w.w){w.talk.step(w.people,0);w.talk.draw(w.w,w.h);continue}
-   update(w,dt);renderer.setViewport(w.x,0,w.w,w.h);renderer.setScissor(w.x,0,w.w,w.h);renderer.render(w.scene,w.camera);
+   update(w,dt);
+   w.contacts.count=w.people.length;
+   for(let i=0;i<w.people.length;i++)w.contacts.setMatrixAt(i,contactShadowMatrix(w.people[i].group,matrix));
+   w.contacts.instanceMatrix.needsUpdate=true;
+   renderer.setViewport(w.x,0,w.w,w.h);renderer.setScissor(w.x,0,w.w,w.h);renderer.render(w.scene,w.camera);
   }
   renderer.setScissorTest(false);
  }
@@ -138,7 +152,7 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
  }
  function dispose(){
   if(disposed)return;disposed=true;canvas.removeEventListener('webglcontextlost',lost);
-  for(const w of worlds){w.talk.dispose();for(const p of w.people)p.dispose();w.sun.shadow.dispose();w.scene.clear();w.people.length=0}
+  for(const w of worlds){w.talk.dispose();for(const p of w.people)p.dispose();w.contacts.dispose();w.sun.shadow.dispose();w.scene.clear();w.people.length=0}
   resources.dispose();floorGeometry.dispose();floorMaterial.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();worlds=[];
  }
  return {resize,render,snapshot,dispose};

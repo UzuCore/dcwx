@@ -258,7 +258,10 @@
  function fallback(){remember();failed=true;release3d();refresh()}
  function load3d(){
   if(loading)return;loading=true;
-  import('/crowd-3d.js?v=6').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
+  const modulePath='/crowd-3d.js?v=7';
+  // An older controller can still use the stable alias if its hashed
+  // module disappeared during a deployment.
+  import(modulePath).catch(error=>modulePath.startsWith('/cb-static/')?import('/crowd-3d.js?v=7'):Promise.reject(error)).then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
  }
  function refresh(){
   stop();toggle.hidden=!eligible.matches;

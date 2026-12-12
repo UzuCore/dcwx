@@ -1,9 +1,10 @@
 // Bundle the exact pinned Three.js release into one same-origin, lazy module.
 // Reuse Wrangler's existing esbuild installation; do not add a second bundler.
 import {createRequire} from 'node:module';
-import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,readdirSync,unlinkSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {gzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
 const req=createRequire(import.meta.url),wr=createRequire(req.resolve('wrangler/package.json'));
 const {build}=wr('esbuild');
 export async function buildCrowd(output){
@@ -16,5 +17,18 @@ export async function buildCrowd(output){
  const bytes=Buffer.from('/*! Three.js '+packageInfo.version+'\n'+notice.replaceAll('*/','* /')+'\n*/\n'+js);
  if(bytes.length>900000||gzipSync(bytes).length>260000)throw Error('Three.js crowd bundle exceeded size budget');
  writeFileSync(join(output,'crowd-3d.js'),bytes);
+ // Content-addressed static module; retain the stable alias for old pages.
+ // Only the exact hashed bytes may have an immutable cache lifetime.
+ const hash=createHash('sha256').update(bytes).digest('hex').slice(0,24);
+ const directory=join(output,'cb-static'),name='crowd-3d-'+hash+'.js';
+ mkdirSync(directory,{recursive:true});
+ writeFileSync(join(directory,name),bytes);
+ for(const f of readdirSync(directory))if(/^crowd-3d-[a-f0-9]{24}\.js$/.test(f)&&f!==name)unlinkSync(join(directory,f));
+ const controller=join(output,'crowd.js'),source=readFileSync(controller,'utf8');
+ const marker="const modulePath='/crowd-3d.js?v=7';";
+ if(!source.includes(marker))throw Error('Crowd immutable-module marker missing');
+ const asset='cb-static/'+name;
+ writeFileSync(controller,source.replace(marker,"const modulePath='/"+asset+"';"));
  console.log('Three.js crowd '+packageInfo.version+': '+bytes.length+' bytes / '+gzipSync(bytes).length+' gzip');
+ return asset;
 }

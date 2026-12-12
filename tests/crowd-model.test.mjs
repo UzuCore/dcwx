@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Vector3,DirectionalLight} from 'three';
+import {Vector3,DirectionalLight,Matrix4} from 'three';
 import {createModelResources,createPerson,posePerson,shirtField,shirtPalette,walkerShirt} from '../src/client/crowd-model.js';
-import {fitCrowdShadow,crowdSunPosition,crowdShadowOpacity} from '../src/client/crowd-3d.js';
+import {fitCrowdShadow,crowdSunPosition,crowdShadowOpacity,contactShadowMatrix} from '../src/client/crowd-3d.js';
 
 test('original crowd mesh is closed, connected, bounded and smoothly weighted',()=>{
  const resources=createModelResources(),g=resources.body;
@@ -106,4 +106,20 @@ test('directional shadow frustum encloses walkers, caps and gutter ground',()=>{
    }
   }
  }finally{light.shadow.dispose();light.dispose()}
+});
+test('derived meshes share immutable buffers and instanced contacts preserve transforms',()=>{
+ const r=createModelResources(),a=createPerson(r,1,0),b=createPerson(r,1,0,false);
+ try{
+  for(const g of [r.outline,r.shirtBody,r.shirtOutline]){
+   assert.equal(g.index,r.body.index);
+   for(const key of ['normal','skinWeight','skinIndex'])assert.equal(g.attributes[key],r.body.attributes[key]);
+   assert.notEqual(g.attributes.position,r.body.attributes.position);
+  }
+  assert.equal(r.shirtBody.attributes.shirtRest,r.body.attributes.position);
+  assert.equal(b.group.children.length,1);
+  a.group.position.set(2,0,5);a.group.rotation.y=1.6;a.group.scale.setScalar(1.13);a.group.updateMatrixWorld(true);
+  const old=a.group.children[0].matrixWorld;
+  const next=contactShadowMatrix(a.group,new Matrix4());
+  assert.ok(old.elements.every((v,i)=>Math.abs(v-next.elements[i])<1e-10));
+ }finally{a.dispose();b.dispose();r.dispose()}
 });

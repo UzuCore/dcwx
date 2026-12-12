@@ -1,6 +1,22 @@
 import {accessGate} from './access-points.ts';
 import {groupGate} from './group-access.ts';
 
+// The caller must first authorize the current post and reserve one R2
+// operation. HEAD needs only object metadata, not an opened byte stream.
+// On GET, retain streaming and cancel a mismatched object's body promptly.
+export async function readStoredFile(bucket:R2Bucket,key:string,bytes:number,head:boolean,mime?:string){
+ if(head){
+  const object=await bucket.head(key);
+  return object&&object.size===bytes&&(mime===undefined||object.httpMetadata?.contentType===mime)?{body:null}:null;
+ }
+ const object=await bucket.get(key);
+ if(!object)return null;
+ if(object.size!==bytes||(mime!==undefined&&object.httpMetadata?.contentType!==mime)){
+  await object.body.cancel();return null;
+ }
+ return {body:object.body};
+}
+
 export type DownloadRow={
  failure:'board'|'post'|'download'|'file'|null;
  id:number|null;post_id:number|null;object_key:string|null;
