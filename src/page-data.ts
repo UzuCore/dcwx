@@ -9,6 +9,16 @@ export const navSql='WITH actor AS (SELECT ? AS lvl,? AS admin,? AS uid) SELECT 
 export const groupsSql='WITH actor AS (SELECT ? AS admin,? AS uid,? AS lvl) SELECT g.id,g.name,g.sort_order FROM board_groups g CROSS JOIN actor WHERE '+groupGate('g.id','actor.uid','actor.admin=1')+' OR EXISTS(SELECT 1 FROM boards navb WHERE navb.group_id=g.id AND '+publishedArchiveNav('navb','max(1,actor.lvl)')+') ORDER BY g.sort_order,g.id LIMIT 100';
 export const boardSql='SELECT b.*,EXISTS(SELECT 1 FROM legacy_service_board_policies bp JOIN legacy_live_releases lr ON lr.source=bp.source WHERE bp.board_id=b.id) AS legacy_live FROM boards b WHERE slug=? AND (enabled=1 OR ?=1) AND '+groupGate('b.group_id','?','?=1');
 export const asSettings=(rows:Setting[])=>Object.fromEntries(rows.map(x=>[x.key,x.value]));
+// Reuse the public frame and resolve the first search window in one batch.
+// The admin filter still includes disabled boards, unlike public navigation.
+export async function loadSearchFrame(db:D1Database,level:number,admin:boolean,uid:number,first:boolean){
+ const statements=[db.prepare(settingsSql),db.prepare(navSql).bind(level,admin?1:0,uid)];
+ if(admin)statements.push(db.prepare('SELECT id,slug,group_id,name,description FROM boards ORDER BY sort_order,id LIMIT 100'));
+ if(first)statements.push(db.prepare('SELECT COALESCE(MAX(id),0) AS max_id FROM posts'));
+ const result=await db.batch(statements),boards=result[1].results as NavBoard[];
+ const maxId=first?(result[admin?3:2].results[0] as {max_id:number}|undefined)?.max_id??0:0;
+ return {settings:asSettings(result[0].results as Setting[]),boards,searchBoards:admin?result[2].results as NavBoard[]:boards,maxId};
+}
 // One D1 transport round trip; all reads remain on the primary.
 export async function loadPageFrame(db:D1Database,level:number,admin:boolean,home=false,slug?:string,uid=0){
  const statements=[db.prepare(settingsSql),db.prepare(navSql).bind(level,admin?1:0,uid)];

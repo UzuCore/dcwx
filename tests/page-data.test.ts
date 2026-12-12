@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
-import {loadPageFrame} from '../src/page-data.ts';
+import {loadPageFrame,loadSearchFrame} from '../src/page-data.ts';
 test('page frame batches current settings, level-filtered navigation, groups and exact board',async()=>{
  const sql=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -18,5 +18,18 @@ test('page frame batches current settings, level-filtered navigation, groups and
  sql.exec("UPDATE boards SET list_level=3 WHERE slug='members';UPDATE settings SET value='1' WHERE key='site_content_enabled'");
  const changed=await loadPageFrame(db,2,false);
  assert.equal(changed.settings.site_content_enabled,'1');assert.ok(!changed.boards.some(b=>b.slug==='members'));
+ sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'fixture','fixture@invalid.test','Fixture','!fixture','admin',10);INSERT INTO posts(id,board_id,author_id,title,body) VALUES(1501,2,1,'Fixture','Fixture')");
+ let priorCalls=calls,priorQueries=queries;
+ const search=await loadSearchFrame(db,0,false,0,true);
+ assert.equal(calls,priorCalls+1);assert.equal(queries,priorQueries+3);assert.equal(search.maxId,1501);
+ assert.ok(!search.searchBoards.some(b=>b.slug==='hidden'||b.slug==='members'));
+ assert.deepEqual(search.searchBoards,search.boards);
+ priorCalls=calls;priorQueries=queries;
+ const admin=await loadSearchFrame(db,10,true,1,true);
+ assert.equal(calls,priorCalls+1);assert.equal(queries,priorQueries+4);assert.equal(admin.maxId,1501);
+ assert.ok(admin.searchBoards.some(b=>b.slug==='hidden'));assert.ok(!admin.boards.some(b=>b.slug==='hidden'));
+ priorCalls=calls;priorQueries=queries;
+ const next=await loadSearchFrame(db,0,false,0,false);
+ assert.equal(calls,priorCalls+1);assert.equal(queries,priorQueries+2);assert.equal(next.maxId,0);
  sql.close();
 });

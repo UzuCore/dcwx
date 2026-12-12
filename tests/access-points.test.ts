@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {accessGate,accessPrice,purchaseAccess} from '../src/access-points.ts';
 import {boardOptions} from '../src/community.ts';
+import {downloadReadSql} from '../src/file-read.ts';
 function fixture(){
  const sql=new DatabaseSync(':memory:');
  for(const file of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
@@ -51,6 +52,26 @@ test('inactive members, no files, missing access and disabled points are fail-sa
  sql.exec("UPDATE attachments SET state='active';UPDATE settings SET value='0' WHERE key='points_enabled'");
  assert.equal(gate('download'),1);assert.equal(await purchaseAccess(db,'download',2,1,2,5),false);assert.equal(balance(),20);
  sql.close();
+});
+test('single-snapshot download lookup returns only authorized metadata and preserves failure reasons',async()=>{
+ const {sql,db}=fixture();
+ const slug=String(sql.prepare('SELECT slug FROM boards WHERE id=2').get()!.slug);
+ const lookup=(uid=2,admin=0,level=2,board=slug,post=1,file=1)=>sql.prepare(downloadReadSql).get(uid,admin,level,board,post,file)!;
+ const denied=(row:Record<string,unknown>,reason:string)=>{assert.equal(row.failure,reason);assert.equal(row.object_key,null);assert.equal(row.name,null);assert.equal(row.bytes,null);assert.equal(row.count_download,0)};
+ denied(lookup(),'post');denied(lookup(2,0,2,'missing'),'board');
+ denied(lookup(2,0,2,slug,3),'post');
+ assert.equal(lookup(1).failure,null);assert.equal(lookup(3,1,10).object_key,'fixture');
+ assert.equal(await purchaseAccess(db,'read',2,1,2,10),true);
+ denied(lookup(),'download');assert.equal(await purchaseAccess(db,'download',2,1,2,5),true);
+ assert.equal(lookup().object_key,'fixture');denied(lookup(2,0,2,slug,1,99),'file');
+ sql.exec("UPDATE settings SET value='1' WHERE key='download_counts_enabled';UPDATE boards SET download_level=3 WHERE id=2");
+ denied(lookup(),'board');assert.equal(lookup(3,1,10).count_download,0);
+ sql.exec('UPDATE boards SET download_level=0 WHERE id=2');
+ assert.equal(lookup().count_download,1);
+ sql.exec("UPDATE attachments SET state='deleting' WHERE id=1");
+ denied(lookup(),'file');
+ sql.exec('UPDATE posts SET deleted=1 WHERE id=1');
+ denied(lookup(),'post');sql.close();
 });
 test('copy and move cannot lower access fees',()=>{
  const {sql}=fixture();

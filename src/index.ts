@@ -10,13 +10,14 @@ import { mailBox, mailCondition, messageFailure, type MailBox } from './communic
 import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mailReady, issueEmailChallenge, confirmEmailChallenge, memberState, type ChallengeConfig, type ChallengeAction, type MailConfig } from './identity';
 import { editorEnabled, editorField, editorImageScope, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
 import {privateEditorAsset} from './editor-assets';
+import {downloadReadSql,type DownloadRow} from './file-read';
 import {tryRecoverLegacyMember} from './legacy-member-recovery';
 import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImagesSql, type PostImageRow, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
 import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH_TAKE, type SearchMode } from './search';
 import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
 import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent } from './site-content';
-import { loadPageFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, type NavBoard, type Setting } from './page-data';
+import { loadPageFrame, loadSearchFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, type NavBoard, type Setting } from './page-data';
 import {visitEvent, recordVisit, statsDays, loadStats, dashboardTrendStatements, dashboardTrendResult, dayStart, DASHBOARD_LIMIT, type OperationStatus} from './stats';
 import {statsMarkup, backupMarkup} from './stats-views';
 import {contentPolicy,policyGuard,reportReason,reportState,reportTargetSql,targetArgs,reportContent,blockAuthor,reviewReport,reportListSql,literalTerm,moderationFailure,type ReportTarget,type ReportRow,type Policy} from './moderation';
@@ -283,15 +284,17 @@ app.get('/search',async c=>{
  const q=cut(c.req.query('q')||'',80),board=cut(c.req.query('board')||'',40),mode=c.req.query('mode')||'all',raw=c.req.query('before')||'',category=cut(c.req.query('category')||'',50),period=c.req.query('period')||'all';
  const since=period==='all'?0:dayStart(Math.floor((now()+32400)/86400)-Number(period)+1);
  if(!['all','title','body','author'].includes(mode)||!['all','7','30'].includes(period)||(board&&!validSlug(board))||(raw&&!searchCursor(raw)))return error(c,'검색 조건을 확인하세요.');
- const boards=isAdmin(c)?await all<Board>(c,'SELECT * FROM boards ORDER BY sort_order,id LIMIT 100'):(await pageFrame(c)).boards;
+ const actor={uid:viewer(c)?.id??0,admin:isAdmin(c),level:level(c)},hasQuery=Array.from(q).length>=2;
+ const frame=await loadSearchFrame(c.env.DB,actor.level,actor.admin,actor.uid,hasQuery&&!raw);
+ c.set('settingsPromise',Promise.resolve(frame.settings));c.set('navPromise',Promise.resolve(frame.boards));
+ const boards=frame.searchBoards;
  const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자 닉네임']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+input('분류 (정확히 일치)','category',category,'text','maxlength="50"')+radioOptions('기간 (한국 시간)','period',[['all','전체'],['7','최근 7일'],['30','최근 30일']],period)+'</div>'+button('검색')+'</form>';
  const popularEnabled=(await settings(c)).popular_search_enabled==='1',day=searchDay(now());
  const popular=async()=>popularEnabled?popularMarkup(await all<PopularTerm>(c,popularSql,day-6,day)):'';
  const note='<p class="muted">최신 글부터 검색합니다. 한 번에 최대 '+SEARCH_SPAN+'개의 글 번호 범위를 확인하며, 다음 구간을 선택하면 이전 글을 계속 검색합니다. 열람할 수 없는 본문은 검색하지 않습니다.</p>';
- if(Array.from(q).length<2)return page(c,'통합 검색',searchForm+note+await popular()+'<p>검색어를 두 글자 이상 입력하세요.</p>');
- const top=raw?null:await one<{max_id:number}>(c,'SELECT COALESCE(MAX(id),0) AS max_id FROM posts');
- const before=raw?searchCursor(raw)!:searchStart(top?.max_id??0);
- const entries=await searchPosts(c.env.DB,{uid:viewer(c)?.id??0,admin:isAdmin(c),level:level(c)},q,mode as SearchMode,before,board,{category,since});
+ if(!hasQuery)return page(c,'통합 검색',searchForm+note+await popular()+'<p>검색어를 두 글자 이상 입력하세요.</p>');
+ const before=raw?searchCursor(raw)!:searchStart(frame.maxId);
+ const entries=await searchPosts(c.env.DB,actor,q,mode as SearchMode,before,board,{category,since});
  const next=searchNext(before,entries),rows=entries.slice(0,SEARCH_TAKE);
  if(popularEnabled&&!raw&&!board&&!category&&period==='all'&&mode==='all'&&c.req.method==='GET'&&!/prefetch|prerender/i.test((c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''))){
   const term=approvedTerm(q),ts=now();
@@ -737,17 +740,16 @@ app.get('/archive-image/:post/:mid',async c=>{
  return new Response(object.body,{headers:{'Content-Type':f.image_mime,'Content-Length':String(f.bytes),'Content-Disposition':'inline','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox",'X-Frame-Options':'DENY'}});
 });
 app.get('/board/:slug/post/:id/attachments/:aid',async c=>{
- const b=await findBoard(c,c.req.param('slug'));
- if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.download_level))return error(c,'다운로드 권한이 없습니다.',403);
- const p=await findPost(c,b,idOf(c.req.param('id')));if(!p)return error(c,'게시글이 없습니다.',404);
- if(!p.download_unlocked)return error(c,'첨부파일 이용 승인이 필요합니다.',403);
- const f=await one<Attachment>(c,"SELECT * FROM attachments WHERE id=? AND post_id=? AND state='active'",idOf(c.req.param('aid')),p.id);
- if(!f)return error(c,'첨부파일이 없습니다.',404);
+ const f=await one<DownloadRow>(c,downloadReadSql,viewer(c)?.id??0,isAdmin(c)?1:0,level(c),c.req.param('slug'),idOf(c.req.param('id')),idOf(c.req.param('aid')));
+ if(!f||f.failure==='board')return error(c,'다운로드 권한이 없습니다.',403);
+ if(f.failure==='post')return error(c,'게시글이 없습니다.',404);
+ if(f.failure==='download')return error(c,'첨부파일 이용 승인이 필요합니다.',403);
+ if(f.failure||f.id===null||f.post_id===null||f.object_key===null||f.name===null||f.bytes===null)return error(c,'첨부파일이 없습니다.',404);
  if(!c.env.FILES)return error(c,'파일 저장소가 연결되지 않았습니다.',500);
  if(!await reserveOperation(c.env.DB,'B'))return error(c,'저장소 다운로드 요청 한도에 도달했습니다.',429);
  const object=await c.env.FILES.get(f.object_key);
  if(!object||object.size!==f.bytes){if(object)await object.body.cancel();return error(c,'파일을 사용할 수 없습니다.',404);}
- if(!p.secret&&b.list_level===0&&b.read_level===0&&b.download_level===0&&(await settings(c)).download_counts_enabled==='1'){c.executionCtx.waitUntil(run(c,recordDownloadSql,f.id,p.id).catch(()=>console.warn('CloudBoard download aggregation failed')));}
+ if(f.count_download){c.executionCtx.waitUntil(run(c,recordDownloadSql,f.id,f.post_id).catch(()=>console.warn('CloudBoard download aggregation failed')));}
  return new Response(object.body,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':disposition(f.name),'Content-Length':String(f.bytes),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});
 });
 app.get('/board/:slug/post/:id/archive/:mid',async c=>{
