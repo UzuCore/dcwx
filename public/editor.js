@@ -5,8 +5,6 @@
  const status=document.getElementById('cb-editor-status');
  if(!textarea||!format||!status)return;
  if(!window.tinymce){status.textContent='에디터를 불러오지 못했습니다. 직접 입력할 수 있습니다.';return;}
- const original=textarea.value;
- const originalFormat=format.value;
  let images=null;
  try{images=textarea.dataset.images?JSON.parse(textarea.dataset.images):null;}catch{}
  const form=textarea.closest('form');
@@ -34,7 +32,8 @@
   toolbar:'undo redo | blocks | bold italic underline strikethrough | bullist numlist | blockquote | link table'+(images?.uploadUrl?' cbimage':'')+(images?' cbimages':'')+' | removeformat fullscreen',
   block_formats:'본문=p;제목 2=h2;제목 3=h3;제목 4=h4;인용=blockquote;코드=pre',
   formats:{underline:{inline:'u'},strikethrough:{inline:'s'}},
-  valid_elements:'p,br,div,strong/b,em/i,u,s,sub,sup,blockquote,pre,code,h2,h3,h4,ul,ol,li,table,thead,tbody,tfoot,tr,th[colspan|rowspan],td[colspan|rowspan],a[href],hr,span'+(images?',img[src|alt|loading|decoding]':''),
+  valid_elements:(images?.legacy?'@[class],':'')+'p,br,div,strong/b,em/i,u,s,sub,sup,blockquote,pre,code,h2,h3,h4,ul,ol,li,table,thead,tbody,tfoot,tr,th[colspan|rowspan],td[colspan|rowspan],a[href|rel],hr,span'+(images?',img[src|alt|loading|decoding'+(images.legacy?'|width|height':'')+']':''),
+  ...(images?.legacy?{valid_classes:{'*':'legacy-size-8 legacy-size-11 legacy-size-14 legacy-size-16 legacy-size-18 legacy-color-yellow legacy-color-white legacy-color-blue legacy-color-red legacy-bg-black legacy-underline legacy-font-sans legacy-align-left legacy-align-center legacy-align-right legacy-align-justify'}}:{}),
   height:400,
   resize:true,
   toolbar_mode:'sliding',

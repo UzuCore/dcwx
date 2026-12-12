@@ -7,6 +7,6 @@ export default {
   if(!local&&url.hostname!==target){
    return new Response('Not found',{status:404,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow'}});
   }
-  return worker.fetch(request,{...env,DEVELOPMENT_PREVIEW:'1',...(local?{}:{EDITOR_GPL:env.EDITOR_PRIVATE==='1'&&env.EDITOR_GPL==='1'?'1':'0',EDITOR_PRIVATE:'1'})},ctx);
+  return worker.fetch(request,{...env,DEVELOPMENT_PREVIEW:'1'},ctx);
  }
 };

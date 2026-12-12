@@ -1,6 +1,7 @@
 {
   "name": "cloudboard",
-  "version": "0.35.0-dev.46",
+  "version": "0.35.0-dev.47",
+  "license": "GPL-3.0-or-later",
   "private": true,
   "type": "module",
   "scripts": {
@@ -24,7 +25,7 @@
     "build": "wrangler deploy --dry-run",
     "build:pages": "node scripts/build-pages.mjs",
     "build:pages:editor": "pnpm editor:prepare && node scripts/build-pages.mjs --editor",
-    "build:pages:live": "pnpm editor:prepare && node scripts/build-pages.mjs --live --private-editor",
+    "build:pages:live": "pnpm editor:prepare && node scripts/build-pages.mjs --live --editor",
     "build:pages:private-editor": "pnpm editor:prepare && node scripts/build-pages.mjs --private-editor",
     "dev:pages": "pnpm build:pages:editor && node scripts/pages-run.mjs dev",
     "deploy:pages": "pnpm build:pages:live && node scripts/pages-run.mjs deploy --live",

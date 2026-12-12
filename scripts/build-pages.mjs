@@ -3,8 +3,9 @@ import {copyFileSync,cpSync,existsSync,mkdirSync,readFileSync,readdirSync,rmSync
 import {resolve,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {PAGES_HOST,LOCAL_PAGES_NAME,resolvePagesProject} from './pages-target.mjs';
+import {writeLicenseAssets} from './license-assets.mjs';
 const live=process.argv.includes('--live'),personal=process.argv.includes('--private-editor'),editor=personal||process.argv.includes('--editor');
-if(live&&editor&&!personal)throw Error('Live editor assets require private administrator-only mode');
+if(live&&(!editor||personal))throw Error('Live builds require the licensed public editor configuration');
 const input=JSON.parse(readFileSync(live?'wrangler.preview.jsonc':'wrangler.jsonc','utf8'));
 if(input.name!=='dcwx'||input.d1_databases?.length!==1||input.d1_databases[0].database_name!=='cloudboard-db'||input.d1_databases[0].binding!=='DB'||input.r2_buckets?.length!==1||input.r2_buckets[0].bucket_name!=='cloudboard-files'||input.r2_buckets[0].binding!=='FILES')throw Error('Unexpected source bindings');
 if(live&&(!/^[a-f0-9-]{36}$/i.test(input.d1_databases[0].database_id)||input.d1_databases[0].database_id==='00000000-0000-0000-0000-000000000000'||input.vars?.DEVELOPMENT_PREVIEW!=='1'))throw Error('Expected existing development-site bindings');
@@ -29,8 +30,10 @@ if(editor){
  const source=resolve('.wrangler/editor-assets/vendor');
  if(!existsSync(source))throw Error('Run pnpm editor:prepare first');
  cpSync(source,join(out,'vendor'),{recursive:true});
+ writeLicenseAssets(out,live);
 }
 const exclude=assets.map(file=>'/'+file);
+if(editor)exclude.push('/open-source','/open-source.html','/LICENSE.txt','/THIRD-PARTY.txt');
 if(editor&&!personal)exclude.push('/vendor/*');
 writeFileSync(join(out,'_routes.json'),JSON.stringify({version:1,include:['/*'],exclude},null,2)+'\n');
 writeFileSync(join(out,'_headers'),'/*\n  X-Content-Type-Options: nosniff\n  X-Robots-Tag: noindex, nofollow\n  Referrer-Policy: same-origin\n  X-Frame-Options: DENY\n'+readFileSync('public/_headers','utf8'));
