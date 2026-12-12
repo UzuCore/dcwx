@@ -3,7 +3,7 @@ import {mailReady,mailbox,sendAccountMail,type MailConfig} from './mail.ts';
 export {mailReady,type MailConfig,type MailBinding} from './mail.ts';
 export const RECOVERY_SECONDS=30*86400;
 export const EMAIL_TTL=900;
-export type ChallengeAction='login'|'register'|'recover'|'password-reset';
+export type ChallengeAction='login'|'register'|'recover'|'password-reset'|'guest-write'|'guest-comment';
 export type ChallengeConfig={TURNSTILE_REQUIRED?:string;TURNSTILE_SITE_KEY?:string;TURNSTILE_SECRET_KEY?:string};
 export const tokenFormat=(value:string)=>/^[a-f0-9]{64}$/.test(value);
 export function challengeMode(config:ChallengeConfig):'off'|'ready'|'invalid'{

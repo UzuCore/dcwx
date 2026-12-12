@@ -34,6 +34,7 @@ try{
  const originalSecret=db.prepare("SELECT count(*) n FROM legacy_complete_records r JOIN legacy_live_releases lr ON lr.source=r.source WHERE r.kind='comment' AND r.original_secret=1").get().n;
  db.exec(readFileSync(new URL('../migrations/0049_thread_privacy.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0050_visit_details_post_links.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0051_guest_writing.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);
  check('all existing columns and records unchanged',JSON.stringify(fingerprint())===JSON.stringify(before));
  check('original secret comment flags restored',db.prepare('SELECT count(*) n FROM comments WHERE secret=1').get().n===originalSecret);

@@ -16,7 +16,7 @@ export async function verifyPassword(password:string, stored:string) {
 export function validPassword(s:string) {return s.length>=8&&s.length<=128;}
 export function validUsername(s:string) {return /^[a-zA-Z0-9_]{3,24}$/.test(s);}
 export function validSlug(s:string) {return /^[a-z][a-z0-9-]{1,39}$/.test(s);}
-export function validEmail(s:string) {return s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);}
+export function validEmail(s:string) {if(s.toLowerCase()==='guest-writer@invalid.invalid')return false;return s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);}
 export function canAccess(level:number, required:number, active=true) {return active&&level>=required;}
 export function sameOrigin(origin:string|undefined,url:string) {return origin===new URL(url).origin;}
 export function escapeLike(s:string) {return s.replace(/[\\%_]/g,c=>'\\'+c);}

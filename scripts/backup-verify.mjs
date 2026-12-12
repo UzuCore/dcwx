@@ -36,6 +36,11 @@ export function verifyDatabase(db){
    try{counts[table]=Number(db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n);}catch{throw Error('Required backup table unavailable: '+table);}
   }
   if(counts.operation_status!==1)throw Error('Operational status row missing');
+  if(db.prepare("SELECT 1 FROM pragma_table_info('boards') WHERE name='guest_write'").get()){
+   if(db.prepare("SELECT 1 FROM users WHERE id=-1 AND (username<>'!guest-writer' OR email<>'guest-writer@invalid.invalid' OR password_hash<>'!guest-locked' OR active<>0 OR role<>'member' OR level<>1 OR point_balance<>0) LIMIT 1").get())throw Error('Guest sentinel invariant');
+   for(const t of ['posts','comments'])if(db.prepare("SELECT 1 FROM "+t+" WHERE (author_id=-1 AND (guest_name='' OR length(guest_password_hash)<>118 OR secret<>0)) OR (author_id<>-1 AND (guest_name<>'' OR guest_password_hash<>'')) LIMIT 1").get())throw Error('Guest content identity invariant');
+   if(db.prepare('SELECT 1 FROM sessions WHERE user_id=-1 LIMIT 1').get())throw Error('Guest session invariant');
+  }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='post_link_quota'").get()){
    if(db.prepare('SELECT COUNT(*) n FROM post_link_quota WHERE id=1').get().n!==1)throw Error('Link quota row missing');
    if(db.prepare('SELECT 1 FROM visit_buckets WHERE browser_edge+browser_firefox+browser_chrome+browser_safari+browser_samsung+browser_opera+browser_other>guests+members OR os_android+os_ios+os_windows+os_mac+os_linux+os_other>guests+members LIMIT 1').get())throw Error('Visit dimension counts exceed total');
