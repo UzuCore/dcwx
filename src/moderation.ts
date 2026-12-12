@@ -26,7 +26,8 @@ export async function contentPolicy(db:D1Database,admin:boolean,...text:string[]
  return {revision:policy.revision,blocked:policy.filter_enabled===1&&containsForbidden(terms,...text)};
 }
 import {groupGate} from './group-access.ts';
-export const visibleTarget=" FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=? LEFT JOIN comments x ON x.id=? AND x.post_id=p.id AND x.deleted=0 WHERE p.id=? AND b.slug=? AND p.deleted=0 AND u.active=1 AND u.role='member' AND b.enabled=1 AND "+groupGate('b.group_id','u.id','0')+" AND u.level>=b.list_level AND u.level>=b.read_level AND (p.secret=0 OR p.author_id=u.id) AND "+accessGate('read','u.id','0')+" AND (?=0 OR x.id IS NOT NULL) AND u.id<>COALESCE(x.author_id,p.author_id)";
+import {commentVisible} from './comment-privacy.ts';
+export const visibleTarget=" FROM posts p JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=? LEFT JOIN comments x ON x.id=? AND x.post_id=p.id AND x.deleted=0 WHERE p.id=? AND b.slug=? AND p.deleted=0 AND u.active=1 AND u.role='member' AND b.enabled=1 AND "+groupGate('b.group_id','u.id','0')+" AND u.level>=b.list_level AND u.level>=b.read_level AND (p.secret=0 OR p.author_id=u.id) AND "+accessGate('read','u.id','0')+" AND (?=0 OR (x.id IS NOT NULL AND "+commentVisible('x','p','u.id','0')+")) AND u.id<>COALESCE(x.author_id,p.author_id)";
 export type ReportTarget={uid:number;post:number;slug:string;comment:number};
 const args=(t:ReportTarget)=>[t.uid,t.comment,t.post,t.slug,t.comment];
 export const reportTargetSql='SELECT p.id AS post_id,COALESCE(x.id,0) AS comment_id,COALESCE(x.author_id,p.author_id) AS target_user_id'+visibleTarget;

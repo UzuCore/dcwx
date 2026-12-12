@@ -50,6 +50,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0046_board_chronological_index.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0047_community_drafts.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0048_legacy_service_files.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0049_thread_privacy.sql',import.meta.url),'utf8'));
  const insert=db.prepare('INSERT INTO legacy_member_recovery_keys(source,source_id,email_key,google_key,state) VALUES(?,?,?,?,?)');
  for(const e of entries)insert.run(source,e.source_id,e.emailKey,e.googleKey,e.state);
  checkCurrentSchema(db);verifyDatabase(db);

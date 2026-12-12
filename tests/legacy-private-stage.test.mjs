@@ -682,7 +682,7 @@ test('inactive historical roster preserves authors without granting accounts, pr
  assert.equal(applyImport(target,result.plan,1,review,{archiveMembers:true,deepComments:true}).status,'already_imported');
  verifyDatabase(target);
 });
-test('reviewed deep replies keep exact parent IDs without enabling ordinary deep comments',t=>{
+test('reviewed deep replies keep exact parent IDs alongside ordinary nested comments',t=>{
  const raw=fixture(true),base=raw.content.writes.find(w=>w.row.wr_id===6).row;
  for(const [wr_id,wr_comment_reply] of [[7,'A'],[8,'AA'],[9,'AAA']])raw.content.writes.push({source_board:'free',row:{...base,wr_id,wr_comment_reply,wr_content:'Deep reply '+wr_id}});
  raw.content.writes.find(w=>w.row.wr_id===5).row.wr_comment=4;
@@ -708,7 +708,8 @@ test('reviewed deep replies keep exact parent IDs without enabling ordinary deep
  assert.equal(applyImport(target,result.plan,1,review,{deepComments:true}).status,'already_imported');
  const root=target.prepare("INSERT INTO comments(post_id,author_id,body) VALUES(1,2,'Ordinary root') RETURNING id").get().id;
  const reply=target.prepare("INSERT INTO comments(post_id,author_id,body,parent_id) VALUES(1,2,'Ordinary reply',?) RETURNING id").get(root).id;
- assert.throws(()=>target.prepare("INSERT INTO comments(post_id,author_id,body,parent_id) VALUES(1,2,'Forbidden depth',?)").run(reply),/comment_parent/);
+ const nested=target.prepare("INSERT INTO comments(post_id,author_id,body,parent_id) VALUES(1,2,'Ordinary nested reply',?) RETURNING id").get(reply).id;
+ assert.equal(target.prepare('SELECT parent_id FROM comments WHERE id=?').get(nested).parent_id,reply);
  verifyDatabase(target);
 });
 test('offline snapshot preview and new SQLite output are verified and never overwrite',async t=>{

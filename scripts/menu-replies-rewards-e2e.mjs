@@ -46,7 +46,10 @@ const reply=await req(member,'/board/free/write',{title:'QA direct reply',body:'
 check('direct reply created',reply.status===303);
 check('root lists direct reply',(await req(guest,p.location)).body.includes('href="'+reply.location+'"'));
 check('reply links root',(await req(guest,reply.location)).body.includes('href="'+p.location+'"'));
-check('deeper reply rejected',(await req(member,'/board/free/write?reply_to='+reply.location.split('/').at(-1))).status===403);
+check('deeper reply form',(await req(member,'/board/free/write?reply_to='+reply.location.split('/').at(-1))).status===200);
+const nested=await req(member,'/board/free/write',{title:'QA nested reply',body:'nested body',reply_to:reply.location.split('/').at(-1)});
+check('nested reply created',nested.status===303&&!!nested.location);
+check('direct reply lists nested reply',(await req(guest,reply.location)).body.includes('href="'+nested.location+'"'));
 check('change labels',(await req(admin,'/admin/board-policy/2',{...policy,extra_label_1:'New source'})).status===303);
 check('stale field schema rejected',(await req(member,'/board/free/write',{title:'Stale',body:'body',extra_schema_1:'Source',extra_schema_2:'Edition',extra_value_1:'value'})).status===409);
 check('old metadata label retained',(await req(member,p.location+'/edit')).body.includes('Source'));

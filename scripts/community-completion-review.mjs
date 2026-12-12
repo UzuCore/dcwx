@@ -27,9 +27,11 @@ async function request(path,cookie=guest,fields){
 try{
  checkCurrentSchema(db,'0046_board_chronological_index.sql');
  const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(x=>x.name);
- const fingerprint=()=>tables.map(t=>createHash('sha256').update(JSON.stringify(db.prepare('SELECT * FROM "'+t.replaceAll('"','""')+'"').all())).digest('hex'));
+ const quote=s=>'"'+s.replaceAll('"','""')+'"';
+ const selects=tables.map(t=>'SELECT '+db.prepare('PRAGMA table_info('+quote(t)+')').all().map(c=>quote(c.name)).join(',')+' FROM '+quote(t));
+ const fingerprint=()=>selects.map(q=>createHash('sha256').update(JSON.stringify(db.prepare(q).all())).digest('hex'));
  const before=fingerprint();
- for(const f of ['0047_community_drafts.sql','0048_legacy_service_files.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0047_community_drafts.sql','0048_legacy_service_files.sql','0049_thread_privacy.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprint(),before);check('all existing table data unchanged by upgrade',true);
  db.exec("UPDATE settings SET value='0' WHERE key IN('post_views_enabled','visit_stats_enabled','download_counts_enabled')");
  const admin=session(1),owner=session(419);

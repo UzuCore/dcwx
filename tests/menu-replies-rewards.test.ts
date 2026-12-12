@@ -74,7 +74,8 @@ test('post replies respect board, parent, access, visibility and immutable relat
  sql.exec('UPDATE boards SET reply_enabled=1 WHERE id=2');
  assert.throws(()=>add.get(2,0,2),/post_reply_denied/);assert.throws(()=>add.get(2,0,3),/post_reply_denied/);assert.throws(()=>add.get(2,1,1),/post_reply_denied/);
  const child=Number(add.get(2,0,1)!.id);
- assert.throws(()=>add.get(2,0,child),/post_reply_denied/);
+ const grandchild=Number(add.get(2,0,child)!.id);
+ assert.deepEqual(sql.prepare(replyChildrenSql).all(2,child,2,2,0,2).map(x=>x.id),[grandchild]);
  assert.equal(sql.prepare(replyRootSql).get(1,2,2,2,0,2)!.title,'Root');
  assert.deepEqual(sql.prepare(replyChildrenSql).all(2,1,2,2,0,2).map(x=>x.id),[child]);
  assert.throws(()=>sql.prepare('UPDATE posts SET parent_post_id=NULL WHERE id=?').run(child),/post_reply_immutable/);
