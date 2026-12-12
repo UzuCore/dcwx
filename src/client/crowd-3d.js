@@ -1,36 +1,58 @@
-import {WebGLRenderer,Scene,OrthographicCamera,AmbientLight,DirectionalLight} from 'three';
+import {WebGLRenderer,Scene,OrthographicCamera,AmbientLight,DirectionalLight,Mesh,PlaneGeometry,ShadowMaterial,PCFShadowMap,Vector3} from 'three';
 import {createModelResources,createPerson,posePerson,walkerShirt} from './crowd-model.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),random=(a,b)=>a+Math.random()*(b-a);
 const turn=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
 const tilt=Math.PI/5.4,vertical=Math.sin(tilt),pixelsPerUnit=18;
+export const crowdSunPosition=[-150,100,-120];
 const chooseColor=()=>{const r=Math.random();return r<.70?0:r<.82?1:r<.90?2:r<.96?3:4};
+// Fit the directional shadow camera to the actual gutter, including the
+// highest hat and the cast-shadow padding, rather than the full viewport.
+export function fitCrowdShadow(sun,halfW,halfH){
+ sun.updateMatrixWorld(true);sun.target.updateMatrixWorld(true);
+ sun.shadow.updateMatrices(sun);
+ const camera=sun.shadow.camera,v=new Vector3();
+ let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,near=Infinity,far=-Infinity;
+ for(const x of [-halfW-2,halfW+2])for(const y of [-.1,3.2])for(const z of [-halfH-2,halfH+2]){
+  v.set(x,y,z).applyMatrix4(camera.matrixWorldInverse);
+  left=Math.min(left,v.x);right=Math.max(right,v.x);bottom=Math.min(bottom,v.y);top=Math.max(top,v.y);near=Math.min(near,-v.z);far=Math.max(far,-v.z);
+ }
+ Object.assign(camera,{left:left-1,right:right+1,bottom:bottom-1,top:top+1,near:Math.max(.1,near-2),far:far+2});
+ camera.updateProjectionMatrix();
+}
 export function createCrowd3d(layer,onLost,saved=[]){
  const canvas=document.createElement('canvas');canvas.setAttribute('data-crowd-webgl','');canvas.setAttribute('aria-hidden','true');
- let renderer,resources,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
+ let renderer,resources,floorGeometry,floorMaterial,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
  const lost=event=>{event.preventDefault();if(!disposed)onLost()};
  canvas.addEventListener('webglcontextlost',lost);
  try{
   const gl=canvas.getContext('webgl2',{alpha:true,antialias:true,powerPreference:'low-power',premultipliedAlpha:true,depth:true,stencil:false});
   if(!gl)throw new Error('WebGL2 unavailable');
   renderer=new WebGLRenderer({canvas,context:gl,alpha:true,antialias:true,powerPreference:'low-power'});
-  renderer.setClearColor(0x000000,0);renderer.autoClear=false;renderer.sortObjects=true;renderer.shadowMap.enabled=false;
+  renderer.setClearColor(0x000000,0);renderer.autoClear=false;renderer.sortObjects=true;renderer.shadowMap.enabled=true;renderer.shadowMap.type=PCFShadowMap;
   resources=createModelResources();
+  floorGeometry=new PlaneGeometry(1,1);
+  floorMaterial=new ShadowMaterial({color:0x424b58,opacity:.31,depthWrite:false});
   layer.appendChild(canvas);
  }catch(error){
-  disposed=true;canvas.removeEventListener('webglcontextlost',lost);resources?.dispose();renderer?.dispose();renderer?.forceContextLoss();canvas.remove();
+  disposed=true;canvas.removeEventListener('webglcontextlost',lost);resources?.dispose();floorGeometry?.dispose();floorMaterial?.dispose();renderer?.dispose();renderer?.forceContextLoss();canvas.remove();
   throw error;
  }
  const makeWorld=side=>{
   const scene=new Scene(),camera=new OrthographicCamera(-1,1,1,-1,.1,400);
   camera.position.set(0,200*vertical,200*Math.cos(tilt));camera.lookAt(0,0,0);
   scene.add(new AmbientLight(0xffffff,1.25));
-  const sun=new DirectionalLight(0xfff7e8,1.45);sun.position.set(-3,8,5);scene.add(sun);
-  return {scene,camera,people:[],side,x:0,w:0,h:0};
+  const sun=new DirectionalLight(0xfff7e8,1.45);
+  sun.position.set(...crowdSunPosition);sun.castShadow=true;
+  sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-.00018;sun.shadow.normalBias=.025;sun.shadow.radius=1.4;
+  scene.add(sun,sun.target);
+  const floor=new Mesh(floorGeometry,floorMaterial);
+  floor.rotation.x=-Math.PI/2;floor.position.y=-.025;floor.receiveShadow=true;floor.frustumCulled=false;floor.renderOrder=-2;scene.add(floor);
+  return {scene,camera,sun,floor,people:[],side,x:0,w:0,h:0};
  };
  worlds=[makeWorld(0),makeWorld(1)];
  function makeWalker(world,index,count){
-  const prior=saved[world.side]?.[index],shirt=prior?prior.shirt:walkerShirt(index,world.side),color=prior?.color??(shirt===null?chooseColor():Math.random()<.25?1:0),person=createPerson(resources,color,shirt),scale=prior?.scale??random(.90,1.13);
+  const prior=saved[world.side]?.[index],shirt=prior?prior.shirt:walkerShirt(index),color=prior?.color??(index===1?1:shirt===null?chooseColor():Math.random()<.25?1:0),person=createPerson(resources,color,shirt),scale=prior?.scale??random(.90,1.13);
   person.group.scale.setScalar(scale);
   const margin=26*scale+6,angle=random(0,Math.PI*2);
   const p={...person,color,scale,x:clamp(prior?prior.x*world.w:random(margin,Math.max(margin,world.w-margin)),margin,world.w-margin),y:clamp(prior?prior.y*world.h:(index+.5)*world.h/count+random(-22,22),margin,world.h-margin),angle:prior?.angle??angle,heading:prior?.heading??angle,speed:prior?.speed??random(12,24),phase:prior?.phase??Math.random(),amount:prior?.amount??1,rest:prior?.rest??0,until:prior?.until??random(3,8)};
@@ -47,6 +69,9 @@ export function createCrowd3d(layer,onLost,saved=[]){
   const halfW=w/(2*pixelsPerUnit),halfH=h/(2*pixelsPerUnit);
   Object.assign(world.camera,{left:-halfW,right:halfW,top:halfH,bottom:-halfH});
   world.camera.updateProjectionMatrix();
+  const groundHalfH=halfH/vertical;
+  world.floor.scale.set(halfW*2+4,groundHalfH*2+4,1);
+  fitCrowdShadow(world.sun,halfW,groundHalfH);
   const count=w<64||h<180?0:clamp(Math.round(w*h/30000),2,12);
   while(world.people.length>count){const p=world.people.pop();world.scene.remove(p.group);p.dispose()}
   for(const p of world.people){const margin=26*p.scale+6;p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,margin,h-margin);place(world,p)}
@@ -103,8 +128,8 @@ export function createCrowd3d(layer,onLost,saved=[]){
  }
  function dispose(){
   if(disposed)return;disposed=true;canvas.removeEventListener('webglcontextlost',lost);
-  for(const w of worlds){for(const p of w.people)p.dispose();w.scene.clear();w.people.length=0}
-  resources.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();worlds=[];
+  for(const w of worlds){for(const p of w.people)p.dispose();w.sun.shadow.dispose();w.scene.clear();w.people.length=0}
+  resources.dispose();floorGeometry.dispose();floorMaterial.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();worlds=[];
  }
  return {resize,render,snapshot,dispose};
 }

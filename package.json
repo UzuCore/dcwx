@@ -1,6 +1,6 @@
 {
   "name": "cloudboard",
-  "version": "0.35.0-dev.55",
+  "version": "0.35.0-dev.56",
   "license": "GPL-3.0-or-later",
   "private": true,
   "type": "module",

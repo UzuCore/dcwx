@@ -45,22 +45,29 @@ try{
  check('original 3D walkers rendered on both sides',await nonempty());
  const shirtPixels=async()=>{
   const images=await gutterShots();
-  return await ev("(async()=>{for(const data of "+JSON.stringify(images)+"){const i=new Image();i.src='data:image/png;base64,'+data;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(let p=0;p<d.length;p+=4){const r=d[p],g=d[p+1],b=d[p+2],hi=Math.max(r,g,b),lo=Math.min(r,g,b);if(hi-lo>25&&lo<145&&hi<235)n++;}if(n<70)return false}return true})()");
+  return await ev("(async()=>{for(const data of "+JSON.stringify(images)+"){const i=new Image();i.src='data:image/png;base64,'+data;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(let p=0;p<d.length;p+=4){const r=d[p],g=d[p+1],b=d[p+2],hi=Math.max(r,g,b),lo=Math.min(r,g,b);if(hi-lo<18&&hi<85)n++;}if(n<70)return false}return true})()");
  };
- check('colored shirts are rendered in both gutters',await shirtPixels());
+ check('black clothing is rendered in both gutters',await shirtPixels());
  const f=await frames();await delay(550);check('walking canvas changes over time',f!==await frames());
  check('decorative layer cannot intercept content clicks',await ev("document.elementFromPoint(80,400)?.tagName!=='CANVAS'&&document.elementFromPoint(innerWidth/2,150)?.tagName!=='CANVAS'"));
  await capture('desktop-1920');
  await ev("document.querySelector('[data-crowd-toggle]').click()");
  await delay(100);const stopped=await frames();await delay(300);check('pause stops canvas rendering',stopped===await frames());
  const saved=await ev("JSON.parse(sessionStorage.getItem('cb-crowd-state-v1'))");
- check('per-tab state contains stable clothes and poses',saved.length===2&&saved.every(rows=>rows.length>=2&&rows.some(p=>p.shirt!==null)&&rows.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.phase)&&Number.isFinite(p.heading))));
+ check('per-tab state contains black shirts, caps and poses',saved.length===2&&saved.every(rows=>rows.length>=2&&rows.some(p=>p.shirt===0)&&rows.some(p=>p.color===1)&&rows.every(p=>(p.shirt===null||p.shirt===0)&&Number.isFinite(p.x)&&Number.isFinite(p.phase)&&Number.isFinite(p.heading))));
+ const shadowImages=await gutterShots();
+ const shadowCount=await ev("(async()=>{const images="+JSON.stringify(shadowImages)+",rows="+JSON.stringify(saved)+",out=[];for(let side=0;side<2;side++){const i=new Image();i.src='data:image/png;base64,'+images[side];await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(const p of rows[side]){const x=p.x*(c.width+2)-(side?2:0),y=p.y*c.height;for(let dy=13;dy<=35;dy++)for(let dx=38;dx<=72;dx++){const px=Math.round(x+dx*p.scale),py=Math.round(y+dy*p.scale);if(px<0||px>=c.width||py<0||py>=c.height)continue;const k=(py*c.width+px)*4,r=d[k],b=d[k+2];if(r>=135&&r<=223&&b-r>=3&&b-r<=30)n++}}out.push(n)}return out})()");
+ check('long directional ground shadows extend far beyond feet on both sides',shadowCount.every(n=>n>15));
  await nav('/board/free');await wait(ready3d);const persisted=await frames();await delay(300);check('pause persists across public pages',persisted===await frames()&&await ev("localStorage.getItem('cb-crowd-paused')==='1'"));
  const captureState=async()=>ev("(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));return JSON.parse(sessionStorage.getItem('cb-crowd-state-v1'))})()");
  const sameRoster=(a,b)=>a.length===b.length&&a.every((rows,side)=>rows.length===b[side].length&&rows.every((p,i)=>Object.keys(p).every(k=>p[k]===null?p[k]===b[side][i][k]:typeof p[k]==='number'&&Math.abs(p[k]-b[side][i][k])<.00001)));
  check('same walkers, position, direction and pose after page navigation',sameRoster(saved,await captureState()));
  await nav('/board/free');await wait(ready3d);
  check('reload also restores the per-tab walkers',sameRoster(saved,await captureState()));
+ const legacy=await call('Page.addScriptToEvaluateOnNewDocument',{source:"try{const k='cb-crowd-state-v1',v=JSON.parse(sessionStorage.getItem(k));if(v)sessionStorage.setItem(k,JSON.stringify(v.map(a=>a.map(p=>({...p,shirt:p.shirt===null?null:3})))))}catch{}"});
+ await nav('/board/free');await wait(ready3d);
+ await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:legacy.identifier});
+ check('legacy colored shirts migrate to black without changing positions or hats',sameRoster(saved,await captureState()));
  await ev("document.querySelector('[data-crowd-toggle]').click()");await delay(450);check('resume restarts walking',persisted!==await frames());
  await width(1366);await delay(350);const narrowDesktop=await info();check('1366 centered and clipped to gutters',narrowDesktop.shell.width===1180&&narrowDesktop.gl.width===narrowDesktop.viewport&&narrowDesktop.scissors.some(([x,y,w])=>x===0&&w<=narrowDesktop.shell.left+1&&w>0)&&narrowDesktop.scissors.some(([x,y,w])=>x>=narrowDesktop.shell.right-1&&w>0)&&narrowDesktop.scroll===narrowDesktop.viewport);await capture('desktop-1366');
  for(const n of [1280,1024,768,390,320]){await width(n);await wait(released);const m=await info();check('responsive '+n+'px: no crowd or page overflow',m.layer==='none'&&m.toggle&&!m.gl&&m.canvas.every(c=>c.pixels===1)&&m.scroll<=m.viewport+1&&m.shell.width<=m.viewport+1&&Math.abs(m.shell.left-(m.viewport-m.shell.width)/2)<1)}

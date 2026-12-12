@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Vector3} from 'three';
+import {Vector3,DirectionalLight} from 'three';
 import {createModelResources,createPerson,posePerson,shirtField,shirtPalette,walkerShirt} from '../src/client/crowd-model.js';
+import {fitCrowdShadow,crowdSunPosition} from '../src/client/crowd-3d.js';
 
 test('original crowd mesh is closed, connected, bounded and smoothly weighted',()=>{
  const resources=createModelResources(),g=resources.body;
@@ -60,17 +61,45 @@ test('short-sleeved shirts have distinct collars, sleeves and hems with the orig
   assert.equal(a.root.children[0].geometry,g);
   assert.equal(a.root.children[1].geometry,resources.shirtOutline);
   assert.equal(a.root.children[0].skeleton,a.root.children[1].skeleton);
-  assert.notEqual(a.root.children[0].material,b.root.children[0].material);
+  assert.equal(a.root.children[0].material,b.root.children[0].material);
+  assert.deepEqual(shirtPalette,[0x111111]);
+  assert.equal(b.shirt,0,'old shirt colors normalize to black');
+  assert.equal(a.head.getObjectByName('cap'),undefined);
+  const cap=b.head.getObjectByName('cap');
+  assert.ok(cap&&cap.geometry===resources.hatGeometry);
+  assert.ok(cap.castShadow&&a.root.children[0].castShadow&&!a.root.children[1].castShadow);
+  assert.equal(cap.material.color.getHex(),0x191919);
+  cap.geometry.computeBoundingBox();
+  assert.ok(cap.geometry.boundingBox.max.z>.67,'bill extends beyond forehead');
+  assert.ok(cap.geometry.boundingBox.max.y>1,'raised crown above head');
   for(let i=0;i<shirtPalette.length;i++){
    const shader={uniforms:{},vertexShader:'#include <common>\n#include <begin_vertex>',fragmentShader:'#include <common>\n#include <color_fragment>'};
    resources.shirts[i].onBeforeCompile(shader);
    assert.equal(shader.uniforms.cbShirtColor.value.getHex(),shirtPalette[i]);
    assert.match(shader.fragmentShader,/cbCuff/);
   }
-  for(const side of [0,1])for(const count of [2,3,8,12]){
-   const choices=Array.from({length:count},(_,i)=>walkerShirt(i,side));
+  for(const count of [2,3,8,12]){
+   const choices=Array.from({length:count},(_,i)=>walkerShirt(i));
    assert.equal(choices.filter(x=>x!==null).length,Math.ceil(count/2));
    assert.ok(choices.every(x=>x===null||x>=0&&x<shirtPalette.length));
   }
  }finally{a.dispose();b.dispose();resources.dispose()}
+});
+test('directional shadow frustum encloses walkers, caps and gutter ground',()=>{
+ const light=new DirectionalLight();
+ light.position.set(...crowdSunPosition);
+ const previous=Math.hypot(65,52)/117;
+ const longer=Math.hypot(light.position.x,light.position.z)/light.position.y;
+ assert.ok(longer/previous>=2.5&&longer/previous<=3,'long shadows from low-angle light');
+ try{
+  for(const [w,h] of [[2.5,45],[11,50],[45,120]]){
+   fitCrowdShadow(light,w,h);
+   const camera=light.shadow.camera;
+   camera.updateMatrixWorld(true);
+   for(const x of [-w-2,w+2])for(const y of [-.1,3.2])for(const z of [-h-2,h+2]){
+    const v=new Vector3(x,y,z).project(camera);
+    assert.ok(Math.max(Math.abs(v.x),Math.abs(v.y),Math.abs(v.z))<=1.00001);
+   }
+  }
+ }finally{light.shadow.dispose();light.dispose()}
 });

@@ -11,7 +11,8 @@
  const stateKey='cb-crowd-state-v1';
  function validWalker(p){
   if(!p||!Number.isInteger(p.color)||p.color<0||p.color>4||!(p.shirt===null||Number.isInteger(p.shirt)&&p.shirt>=0&&p.shirt<4))return null;
-  const range={scale:[.85,1.2],x:[0,1],y:[0,1],speed:[10,24],phase:[0,1],amount:[0,1],rest:[0,3],until:[-3,10],angle:[-1e6,1e6],heading:[-1e6,1e6]},out={color:p.color,shirt:p.shirt};
+  // Migrate the four previous shirt colors to black without resetting walkers.
+  const range={scale:[.85,1.2],x:[0,1],y:[0,1],speed:[10,24],phase:[0,1],amount:[0,1],rest:[0,3],until:[-3,10],angle:[-1e6,1e6],heading:[-1e6,1e6]},out={color:p.color,shirt:p.shirt===null?null:0};
   for(const [k,[lo,hi]] of Object.entries(range)){if(!Number.isFinite(p[k])||p[k]<lo||p[k]>hi)return null;out[k]=p[k]}
   for(const k of ['angle','heading'])if(Math.abs(out[k])>Math.PI*8)out[k]=Math.atan2(Math.sin(out[k]),Math.cos(out[k]));
   return out;
@@ -39,13 +40,27 @@
  const random=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const colors=[
   {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce'},
-  {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',hair:'#383a39'},
+  {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',hat:'#191919'},
   {face:'#f5d78a',body:'#f7d88c',shade:'#d8b86a'},
   {face:'#a3bec9',body:'#a9c4ce',shade:'#829fac'},
   {face:'#cf7869',body:'#d18070',shade:'#a95d52'},
-  ...['#343c46','#427f9f','#66866e','#bc5144'].map(shirt=>({face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',shirt}))
+  {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',shirt:'#171717'},
+  {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',shirt:'#171717',hat:'#191919'}
  ];
  const sprites=new Map(),PHASES=8;
+ let shadowSprite;
+ function longShadow(){
+  if(shadowSprite)return shadowSprite;
+  const c=document.createElement('canvas');c.width=144;c.height=36;
+  const g=c.getContext('2d');
+  g.translate(72,18);g.scale(72,18);
+  const fade=g.createRadialGradient(0,0,.12,0,0,1);
+  fade.addColorStop(0,'rgba(66,75,88,.32)');
+  fade.addColorStop(.66,'rgba(66,75,88,.24)');
+  fade.addColorStop(1,'rgba(66,75,88,0)');
+  g.fillStyle=fade;g.beginPath();g.arc(0,0,1,0,Math.PI*2);g.fill();
+  return shadowSprite=c;
+ }
  // Eight directions are derived from an original rounded figure, not a
  // downloaded 3D model or sprite. Render its walking poses only once.
  function sprite(palette,direction,phase){
@@ -61,8 +76,9 @@
   const headX=24+side*2,headY=14-lift;
   const shoulder=24-side*.65,hipY=36-lift,bodyW=6.5+2*Math.abs(front);
   const stepX=swing*side*4.8,stepY=swing*(front*2.8-.5);
-  // Detached soft contact shadow stays under the feet.
-  g.fillStyle='rgba(55,55,47,.095)';g.beginPath();g.ellipse(24,47,10.8,2.5,0,0,Math.PI*2);g.fill();
+  // Contact shadow only. Long shadows are drawn separately to avoid clipping
+  // to the small cached character sprites.
+  g.fillStyle='rgba(66,75,88,.17)';g.beginPath();g.ellipse(24,47,8.0,2.2,0,0,Math.PI*2);g.fill();
   const limb=(x,y,ex,ey,r,fill)=>shape(fill,()=>{
    const dx=ex-x,dy=ey-y,n=Math.hypot(dx,dy)||1,nx=-dy/n*r,ny=dx/n*r;
    g.moveTo(x+nx,y+ny);g.quadraticCurveTo((x+ex)/2+nx,(y+ey)/2+ny,ex+nx,ey+ny);
@@ -91,7 +107,10 @@
   limb(shoulder-armGap,25-lift,shoulder-armGap+side*1.4-stepX*.5,35-stepY*.5-lift,2.65,c.body);
   if(c.shirt)limb(shoulder-armGap,25-lift,shoulder-armGap+(side*1.4-stepX*.5)*.48,30-stepY*.25-lift,2.9,c.shirt);
   oval(headX,headY,8.7,9.15,c.face,1);
-  if(c.hair)shape(c.hair,()=>{g.moveTo(headX-8.1,headY+1);g.bezierCurveTo(headX-10,headY-11,headX+7,headY-13,headX+8.7,headY-1);g.quadraticCurveTo(headX+2,headY-3,headX-8.1,headY+1);g.closePath()},.65);
+  if(c.hat){
+   shape(c.hat,()=>{g.moveTo(headX-7.4,headY-5.5);g.bezierCurveTo(headX-8.5,headY-14.1,headX+8.5,headY-14.1,headX+7.4,headY-5.5);g.quadraticCurveTo(headX,headY-3.9,headX-7.4,headY-5.5);g.closePath()},.65);
+   oval(headX+side*5.0,headY-5.1+front*.85,5.4+Math.abs(front)*2,1.55,c.hat,.65);
+  }
   if(front>-.38){
    const eyeX=headX+side*4.3,eyeY=headY+.6+Math.max(0,front)*1.4;
    if(Math.abs(side)<.8)oval(eyeX-2.1,eyeY,.75,.9,ink,0);
@@ -102,8 +121,8 @@
  function makePerson(w,h,index,count,side){
   const prior=roster[side]?.[index],size=prior?prior.scale*37:random(33,42),margin=size*.55+5;
   const y=clamp(prior?prior.y*h:(index+.5)*h/count+random(-28,28),margin,h-margin);
-  const roll=Math.random(),shirt=prior?prior.shirt:index%2===0?(Math.floor(index/2)+side)%4:null,color=prior?.color??(shirt!==null?0:roll<.68?0:roll<.81?1:roll<.89?2:roll<.96?3:4);
-  return {x:clamp(prior?prior.x*w:random(margin,Math.max(margin,w-margin)),margin,w-margin),y,size,palette:shirt!==null?5+shirt:color,color,shirt,angle:prior?.heading??random(0,Math.PI*2),speed:prior?.speed??random(10,21),phase:prior?prior.phase*PHASES:random(0,8),until:prior?.until??random(2,7),rest:prior?.rest??0};
+  const roll=Math.random(),shirt=prior?prior.shirt:index%2===0?0:null,color=prior?.color??(index===1?1:shirt!==null?roll<.25?1:0:roll<.68?0:roll<.81?1:roll<.89?2:roll<.96?3:4);
+  return {x:clamp(prior?prior.x*w:random(margin,Math.max(margin,w-margin)),margin,w-margin),y,size,palette:shirt!==null?5+Number(color===1):color,color,shirt,angle:prior?.heading??random(0,Math.PI*2),speed:prior?.speed??random(10,21),phase:prior?prior.phase*PHASES:random(0,8),until:prior?.until??random(2,7),rest:prior?.rest??0};
  }
  function createWorld(canvas){
   const {width:w,height:h}=canvas.getBoundingClientRect();
@@ -129,6 +148,12 @@
    p.phase=(p.phase+dt*(4.2+p.speed*.13))%PHASES;
   }
   g.clearRect(0,0,w,h);
+  // The long shadows all point in the same world-space light direction.
+  for(const p of people){
+   g.save();g.translate(p.x,p.y);g.rotate(.415);
+   g.drawImage(longShadow(),-p.size*.12,-p.size*.13,p.size*1.95,p.size*.26);
+   g.restore();
+  }
   // Nearer walkers overlap farther ones naturally.
   for(const p of [...people].sort((a,b)=>a.y-b.y)){
    const dir=(Math.round(p.angle/(Math.PI/4))%8+8)%8,pose=p.rest>0?PHASES:Math.floor(p.phase);
@@ -149,7 +174,7 @@
  function fallback(){remember();failed=true;release3d();refresh()}
  function load3d(){
   if(loading)return;loading=true;
-  import('/crowd-3d.js?v=2').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
+  import('/crowd-3d.js?v=3').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
  }
  function refresh(){
   stop();toggle.hidden=!eligible.matches;
