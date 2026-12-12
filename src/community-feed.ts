@@ -15,5 +15,5 @@ export function renderRss(origin:string,title:string,path:string,posts:FeedPost[
  return '<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"><channel><title>'+xml(title)+'</title><link>'+xml(origin+path)+'</link><description>'+xml(title+' 최신 게시글')+'</description><language>ko</language>'+item+'</channel></rss>';
 }
 export function shareTools(url:string){
- return '<div class="inline" data-share-path="'+e(url)+'"><button type="button" class="btn secondary" data-share>공유</button><button type="button" class="btn secondary" data-copy-link>주소 복사</button><span role="status" class="muted" data-share-status></span></div><script src="/share.js?v=1" defer></script>';
+ return '<div class="inline" data-share-path="'+e(url)+'"><button type="button" class="btn secondary" data-share>공유</button><button type="button" class="btn secondary" data-copy-link>주소 복사</button><span role="status" class="muted" data-share-status></span></div><script src="/share.js?v=2" defer></script>';
 }

@@ -13,7 +13,7 @@ const chrome=[process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Applicatio
 if(!chrome)throw Error('Chromium required');
 const profile=mkdtempSync(join(tmpdir(),'cb-member-editor-'));
 const proc=spawn(chrome,['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--no-proxy-server','about:blank'],{stdio:'ignore'});
-let ws,call,count=0;
+let ws,call,count=0,holdLoad=false,heldLoad=null;
 try{
  const marker=join(profile,'DevToolsActivePort'),deadline=Date.now()+15000;
  while(!existsSync(marker)){if(Date.now()>deadline||proc.exitCode!==null)throw Error('Browser startup failed');await delay(100)}
@@ -26,6 +26,7 @@ try{
   if(r.id){const p=pending.get(r.id);if(p){pending.delete(r.id);r.error?p.reject(Error(r.error.message)):p.resolve(r.result)}return}
   if(r.method==='Fetch.requestPaused'){
    const {requestId,request}=r.params,u=new URL(request.url);
+   if(holdLoad&&u.origin===base&&u.pathname==='/board/free/drafts'&&u.searchParams.get('op')==='load'){heldLoad=requestId;return}
    if(u.origin!==base){outbound.push({origin:u.origin,path:u.pathname,callback:u.searchParams.get('redirect_uri'),referer:Object.entries(request.headers).find(([k])=>k.toLowerCase()==='referer')?.[1]||''});void call('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'}],body:Buffer.from('<h1>Intercepted provider</h1>').toString('base64')});}
    else {if(request.method==='POST')posts.push({path:u.pathname,origin:Object.entries(request.headers).find(([k])=>k.toLowerCase()==='origin')?.[1]||''});void call('Fetch.continueRequest',{requestId})}
   }
@@ -33,7 +34,7 @@ try{
  });
  call=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}))});
  const ev=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('Browser script failed');return r.result.value};
- const wait=async expression=>{const end=Date.now()+10000;while(Date.now()<end){try{if(await ev(expression))return}catch{}await delay(80)}throw Error('Browser condition failed: '+expression)};
+ const wait=async(expression,ms=10000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await ev(expression))return}catch{}await delay(80)}throw Error('Browser condition failed: '+expression)};
  const nav=async path=>{await ev('window.__cbNavigating=true');await call('Page.navigate',{url:base+path});await wait('!window.__cbNavigating&&location.pathname==='+JSON.stringify(path)+"&&document.readyState==='complete'")};
  const submit=async expression=>{await ev('window.__cbNavigating=true;'+expression);await wait("!window.__cbNavigating&&document.readyState==='complete'")};
  const check=(label,ok)=>{assert.ok(ok,label);console.log('PASS '+label);count++};
@@ -55,18 +56,43 @@ try{
   check('editor width '+width,await ev("document.documentElement.scrollWidth<=innerWidth+2"));
  }
  await call('Emulation.clearDeviceMetricsOverride');
- await ev("(()=>{const f=document.querySelector('form[action=\"/board/free/write\"]');f.elements.title.value='QA GPL editor browser';const ed=tinymce.get('cb-post-body');ed.setContent('<h2>QA browser heading</h2><p><strong>QA browser formatted text</strong></p>');f.elements.title.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-draft-save]').click()})()");
- await wait("Number(document.querySelector('[name=draft_revision]').value)>0");
- check('browser rich draft saved',true);
+ const autosaveStart=Date.now();
+ await ev("(()=>{const f=document.querySelector('form[action=\"/board/free/write\"]');f.elements.title.value='QA GPL editor browser';const ed=tinymce.get('cb-post-body');ed.setContent('<h2>QA browser heading</h2><p><strong>QA browser formatted text</strong></p>');f.elements.title.dispatchEvent(new Event('input',{bubbles:true}))})()");
+ await wait("Number(document.querySelector('[name=draft_revision]').value)>0",42000);
+ check('real 30-second rich draft autosave',Date.now()-autosaveStart>=28500&&posts.filter(p=>p.path==='/board/free/drafts').length===1);
+ await ev("tinymce.get('cb-post-body').setContent('<h2>QA browser heading</h2><p><strong>QA browser formatted text</strong></p><p>Manual revision</p>');document.querySelector('[data-draft-save]').click()");
+ await wait("Number(document.querySelector('[name=draft_revision]').value)===2");
+ check('manual save updates revision',true);
  await nav('/board/free/write');await wait(ready);
  await ev("document.querySelector('[data-draft-list]').click()");
  await wait("Array.from(document.querySelector('[data-draft-select]').options).some(o=>o.textContent.includes('QA GPL editor browser'))");
+ holdLoad=true;
+ await ev("(()=>{const s=document.querySelector('[data-draft-select]');s.value=Array.from(s.options).find(o=>o.textContent.includes('QA GPL editor browser')).value;document.querySelector('[data-draft-load]').click()})()");
+ for(let i=0;!heldLoad&&i<100;i++)await delay(80);
+ assert.ok(heldLoad,'held draft load request');
+ check('draft controls disabled while loading',await ev("document.querySelector('[data-draft-new]').disabled&&document.querySelector('[data-draft-save]').disabled"));
+ await ev("(()=>{const f=document.querySelector('form[action=\"/board/free/write\"]');f.elements.title.value='QA new unsaved typing';f.elements.title.dispatchEvent(new Event('input',{bubbles:true}));tinymce.get('cb-post-body').setContent('<p>Do not overwrite this</p>')})()");
+ holdLoad=false;await call('Fetch.continueRequest',{requestId:heldLoad});heldLoad=null;
+ await wait("!document.querySelector('[data-draft-load]').disabled");
+ check('slow load preserves new edits and draft identity',await ev("document.querySelector('[name=title]').value==='QA new unsaved typing'&&tinymce.get('cb-post-body').getContent().includes('Do not overwrite this')&&document.querySelector('[name=draft_revision]').value==='0'"));
+ await ev('window.confirm=()=>true');
  await ev("(()=>{const s=document.querySelector('[data-draft-select]');s.value=Array.from(s.options).find(o=>o.textContent.includes('QA GPL editor browser')).value;document.querySelector('[data-draft-load]').click()})()");
  await wait("tinymce.get('cb-post-body').getContent().includes('QA browser formatted text')");
  check('rich draft restored',await ev("tinymce.get('cb-post-body').getContent().includes('<strong>QA browser formatted text</strong>')"));
  await submit("document.querySelector('form[action=\"/board/free/write\"]').requestSubmit()");
  const post=await ev('location.pathname');assert.match(post,/^\/board\/free\/post\/\d+$/);
  check('published rich formatting',await ev("document.querySelector('.post-body strong')?.textContent==='QA browser formatted text'"));
+ const shareUrl=base+post;
+ await ev("window.__shares=[];window.__copies=[];Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__shares.push(data)}});Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.__copies.push(value)}}});document.querySelector('[data-share]').click()");
+ await wait('window.__shares.length===1');
+ check('share invokes native API contract with canonical URL',await ev('window.__shares[0].url==='+JSON.stringify(shareUrl)+'&&window.__copies.length===0'));
+ await ev("Object.defineProperty(navigator,'share',{configurable:true,value:async()=>{throw new DOMException('cancelled','AbortError')}});document.querySelector('[data-share]').click()");await delay(100);
+ check('cancelled share does not copy',await ev('window.__copies.length===0'));
+ await ev("Object.defineProperty(navigator,'share',{configurable:true,value:undefined});document.querySelector('[data-share]').click()");await wait('window.__copies.length===1');
+ check('share without native API copies canonical URL',await ev('window.__copies[0]==='+JSON.stringify(shareUrl)));
+ await ev("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('blocked')}}});document.querySelector('[data-copy-link]').click();document.querySelector('[data-copy-link]').click()");
+ await wait("!!document.querySelector('[data-share-fallback]')");
+ check('clipboard denied reuses one selected address',await ev("document.querySelectorAll('[data-share-fallback]').length===1&&document.activeElement===document.querySelector('[data-share-fallback]')&&document.activeElement.value==="+JSON.stringify(shareUrl)));
  await nav(post+'/edit');await wait(ready);
  check('ordinary member edit restores formatting',await ev("tinymce.get('cb-post-body').getContent().includes('QA browser formatted text')"));
  await nav('/open-source');
