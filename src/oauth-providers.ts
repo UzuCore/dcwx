@@ -39,10 +39,10 @@ export async function exchangeProvider(p:OAuthProvider,c:OAuthCredentials,origin
  if(p==='google')return exchangeGoogle(googleConfig(c),origin,code,flow,fetcher,report);
  try{
   const urls=endpoints[p],signal=AbortSignal.timeout(8000),params=new URLSearchParams({grant_type:'authorization_code',code,client_id:c.clientId,client_secret:c.secret,...(p==='naver'?{state}:{redirect_uri:oauthCallback(p,origin)})});
-  const tokens=await boundedJson(await fetcher(urls.token,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params}),32768);
+  const tokens=await boundedJson(await fetcher(urls.token,{method:'POST',redirect:'manual',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params}),32768);
   if(tokens.error||typeof tokens.token_type!=='string'||tokens.token_type.toLowerCase()!=='bearer'||typeof tokens.access_token!=='string'||!/^[\x21-\x7e]{1,4096}$/.test(tokens.access_token))return null;
   const profileUrl=p==='kakao'?urls.profile+'?'+new URLSearchParams({property_keys:JSON.stringify(['kakao_account.email'])}):urls.profile;
-  const profile=await boundedJson(await fetcher(profileUrl,{method:'GET',redirect:'error',signal,headers:{Authorization:'Bearer '+tokens.access_token}}),32768);
+  const profile=await boundedJson(await fetcher(profileUrl,{method:'GET',redirect:'manual',signal,headers:{Authorization:'Bearer '+tokens.access_token}}),32768);
   return providerIdentity(p,profile);
  }catch{return null}
 }

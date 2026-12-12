@@ -75,7 +75,7 @@ test('Naver and Kakao OAuth use isolated state and fixed provider endpoints with
   assert.equal(url.searchParams.get('redirect_uri'),origin+'/auth/'+p+'/callback');assert.equal(url.searchParams.get('client_id'),c.clientId);assert.ok(!start.url.includes(c.secret));
   let calls=0;
   const mock=(async(url,init)=>{
-   calls++;assert.equal(init?.redirect,'error');assert.ok(init?.signal);
+   calls++;assert.equal(init?.redirect,'manual');assert.ok(init?.signal);
    if(calls===1){
     assert.equal(url,p==='naver'?'https://nid.naver.com/oauth2.0/token':'https://kauth.kakao.com/oauth/token');
     const body=init!.body as URLSearchParams;assert.equal(init?.method,'POST');assert.equal(body.get('client_secret'),c.secret);assert.equal(body.get('code'),'synthetic-code');
@@ -298,7 +298,7 @@ test('RS256 ID token requires a valid trusted key, correct issuer, client, fresh
 test('mocked provider exchange is bounded, fixed-destination and does not retain access or refresh tokens',async()=>{
  const f=await flowSecrets(state,browser),raw=await signed(claims(f.nonce));let calls=0;
  const mock=(async(url,init)=>{
-  calls++;assert.equal(init?.redirect,'error');assert.ok(init?.signal);
+  calls++;assert.equal(init?.redirect,'manual');assert.ok(init?.signal);
   if(calls===1){
    assert.equal(url,'https://oauth2.googleapis.com/token');assert.equal(init?.method,'POST');
    const body=init!.body as URLSearchParams;assert.equal(body.get('code'),'synthetic-code');assert.equal(body.get('code_verifier'),f.verifier);assert.equal(body.get('client_secret'),config.GOOGLE_CLIENT_SECRET);assert.equal(body.get('redirect_uri'),origin+'/auth/google/callback');
@@ -308,7 +308,7 @@ test('mocked provider exchange is bounded, fixed-destination and does not retain
   return new Response(JSON.stringify(keys));
  }) as typeof fetch;
  const result=await exchangeGoogle(config,origin,'synthetic-code',f,mock);assert.equal(calls,2);assert.deepEqual(Object.keys(result!).sort(),['email','subjectHash']);
- for(const response of [()=>new Response('bad',{status:400}),()=>new Response('x'.repeat(32769)),()=>new Response('{}'),()=>{throw Error('synthetic transport error');}]){
+ for(const response of [()=>new Response('bad',{status:400}),()=>new Response(null,{status:302,headers:{Location:'https://untrusted.invalid/'}}),()=>new Response('x'.repeat(32769)),()=>new Response('{}'),()=>{throw Error('synthetic transport error');}]){
   let n=0;assert.equal(await exchangeGoogle(config,origin,'synthetic-code',f,(async()=>{n++;return response();}) as typeof fetch),null);assert.equal(n,1);
  }
  assert.equal(await exchangeGoogle({},origin,'synthetic-code',f,mock),null);assert.equal(await exchangeGoogle(config,origin,'x'.repeat(2049),f,mock),null);assert.equal(calls,2);

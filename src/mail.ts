@@ -61,7 +61,7 @@ export async function sendAccountMail(config:MailConfig,db:D1Database,kind:MailK
  const template=messages[kind],message={from:config.EMAIL_FROM!,to:email,subject:template.subject,text:template.intro+'\n\n'+code+'\n\n15분 동안 유효하며, 요청하지 않았다면 무시하세요. 코드를 다른 사람에게 알려주지 마세요.'};
  try{
   if(mode==='binding'){await config.EMAIL!.send(message);return true;}
-  const response=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+config.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'cloudboard/'+kind+'/'+hash},body:JSON.stringify({...message,to:[email]})});
+  const response=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+config.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'cloudboard/'+kind+'/'+hash},body:JSON.stringify({...message,to:[email]})});
   return await accepted(response);
  }catch{return false;}
 }

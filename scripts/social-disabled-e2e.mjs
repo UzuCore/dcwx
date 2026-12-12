@@ -19,7 +19,7 @@ for(const [j,account,password] of [[admin,creds.username,creds.password],[member
 const login=await req(guest,'/login');check('unconfigured social sign-in link omitted',login.status===200&&!login.body.includes('href="/auth/google"'));
 const adminPath='/admin/social',accountPath='/account/social',auth='/auth/google';
 check('anonymous and member cannot read admin diagnostics',(await req(guest,adminPath)).status===403&&(await req(member,adminPath)).status===403);
-const status=await req(admin,adminPath);check('admin diagnostics unconfigured and private',status.status===200&&status.cache.includes('no-store')&&status.body.includes('미설정·중지')&&status.body.includes('0 / 5000')&&status.body.includes('0 / 1000'));
+const status=await req(admin,adminPath);check('admin diagnostics unconfigured and private',status.status===200&&status.cache.includes('no-store')&&status.body.includes('미설정·중지')&&status.body.includes('연결 계정 0 · 진행 중 요청 0'));
 check('diagnostics do not expose secret names or provider subjects',!status.body.includes('GOOGLE_CLIENT_SECRET')&&!status.body.includes('@invalid.test'));
 check('guest and admin cannot manage member social account',(await req(guest,accountPath)).status===403&&(await req(admin,accountPath)).status===403);
 check('member account contains social settings link',(await req(member,'/account')).body.includes(accountPath));

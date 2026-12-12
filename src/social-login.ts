@@ -80,7 +80,11 @@ export async function exchangeGoogle(c:SocialConfig,origin:string,code:string,fl
  if(socialMode(c,origin)!=='ready'||typeof code!=='string'||code.length<1||code.length>2048||!/^[-\x21-\x7e]+$/.test(code)||!hex64(flow.verifier)||!hex64(flow.nonce))return null;
  try{
   const signal=AbortSignal.timeout(8000);
-  const response=await fetcher(TOKEN,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',code,client_id:c.GOOGLE_CLIENT_ID!,client_secret:c.GOOGLE_CLIENT_SECRET!,redirect_uri:origin+CALLBACK,code_verifier:flow.verifier})});
+  // Workers compatibility dates before 2026-12-22 do not support redirect:error.
+  // Manual redirects + explicit non-2xx rejection keep credentials on the
+  // intended endpoint without requiring a runtime-wide compatibility change.
+  const response=await fetcher(TOKEN,{method:'POST',redirect:'manual',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',code,client_id:c.GOOGLE_CLIENT_ID!,client_secret:c.GOOGLE_CLIENT_SECRET!,redirect_uri:origin+CALLBACK,code_verifier:flow.verifier})});
+  if(response.status>=300&&response.status<400){await response.body?.cancel().catch(()=>{});report('provider_redirect');return null}
   if(!response.ok){
    let reason:OAuthFailure=response.status===401?'provider_client':'provider_response';
    try{const body=await boundedJson(new Response(response.body),8192);
@@ -93,7 +97,7 @@ export async function exchangeGoogle(c:SocialConfig,origin:string,code:string,fl
   const tokens=await boundedJson(response,32768);
   if(typeof tokens.id_token!=='string'||tokens.id_token.length>12288){report('provider_response');return null}
   let keys:unknown;
-  try{keys=await boundedJson(await fetcher(JWKS,{method:'GET',redirect:'error',signal}),32768)}catch{report('provider_keys');return null}
+  try{keys=await boundedJson(await fetcher(JWKS,{method:'GET',redirect:'manual',signal}),32768)}catch{report('provider_keys');return null}
   const identity=await verifyGoogleToken(tokens.id_token,c.GOOGLE_CLIENT_ID!,flow.nonce,keys,Math.floor(Date.now()/1000));
   if(!identity)report('provider_identity');
   return identity;

@@ -21,7 +21,7 @@ export async function verifyChallenge(config:ChallengeConfig,db:D1Database,respo
  if(mode==='off')return true;
  if(mode!=='ready'||!response||response.length>2048)return false;
  try{
-  const reply=await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:config.TURNSTILE_SECRET_KEY,response,...(remoteip?{remoteip}:{})})});
+  const reply=await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(5000),headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:config.TURNSTILE_SECRET_KEY,response,...(remoteip?{remoteip}:{})})});
   if(!reply.ok)return false;
   const result=await reply.json() as {success?:boolean;hostname?:string;action?:string};
   if(result.success!==true||result.hostname!==hostname||result.action!==action)return false;

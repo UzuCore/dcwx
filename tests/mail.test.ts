@@ -31,7 +31,7 @@ test('mail adapter configuration is explicit, bounded and fail-closed',()=>{
 test('Resend mock receives only the fixed account message, one registered address and hashed idempotency key',async()=>{
  const {sql,db}=fixture();let sent=0,hash='';
  const fetcher=(async(url,init)=>{
-  sent++;assert.equal(url,'https://api.resend.com/emails');assert.equal(init?.method,'POST');assert.equal(init?.redirect,'error');assert.ok(init?.signal);
+  sent++;assert.equal(url,'https://api.resend.com/emails');assert.equal(init?.method,'POST');assert.equal(init?.redirect,'manual');assert.ok(init?.signal);
   const h=new Headers(init?.headers);assert.equal(h.get('Authorization'),'Bearer '+cfg.RESEND_API_KEY);
   const body=JSON.parse(String(init?.body));assert.deepEqual(Object.keys(body).sort(),['from','subject','text','to']);assert.deepEqual(body.to,[member.email]);assert.equal(body.from,cfg.EMAIL_FROM);
   const code=body.text.match(/[a-f0-9]{64}/)[0];hash=await digest(code);assert.equal(h.get('Idempotency-Key'),'cloudboard/verification/'+hash);
