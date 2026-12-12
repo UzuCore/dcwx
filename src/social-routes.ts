@@ -5,10 +5,12 @@ import {digest,equal,randomToken,verifyPassword,validPassword,escapeHtml as e} f
 import {challengeMarkup,challengeMode} from './identity.ts';
 import {mailbox} from './mail.ts';
 import {form,input,button,link,fmtDate,checkOption,settingsSection,settingsNav} from './views.ts';
-import {flowSecrets,identityHash,socialMemberSql,socialLinkStatusSql,linkStartSql,loginStartSql,consumeSocialSql,createSocialLinkSql,socialSessionSql,unlinkSocialSql,pruneSocialSql,SOCIAL_MAX_LINKS,type SocialMember} from './social-login.ts';
+import {flowSecrets,identityHash,socialMemberSql,socialLinkStatusSql,linkStartSql,loginStartSql,consumeSocialSql,createSocialLinkSql,socialSessionSql,unlinkSocialSql,pruneSocialSql,type SocialMember,type OAuthFailure} from './social-login.ts';
 import {OAUTH_PROVIDERS,OAUTH_LABELS,isOAuthProvider,oauthSettingKey,loadOAuthEntries,oauthKeyReady,credentialShape,encryptOAuthConfig,saveOAuthConfigSql,type OAuthEntry,type OAuthProvider,type OAuthCredentials} from './oauth-config.ts';
 import {oauthCallback,beginProvider,exchangeProvider,providerClientHash} from './oauth-providers.ts';
 import {adminGoogleEmailHash,adminIdentityHash,socialAdminSql,adminLinkStatusSql,adminLinkStartSql,consumeAdminLinkSql,createAdminLinkSql,adminSocialSessionSql,unlinkAdminSocialSql,type SocialAdmin} from './social-login.ts';
+import {createSocialMember,socialSignupPolicy,requiresSignupForm,issueSocialSignupTicket,readSocialSignupTicket} from './social-signup.ts';
+import {registrationFields,signupChoice} from './registration-policy.ts';
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>;challenge:(c:C,action:'login')=>Promise<boolean>};
 const account='/account/social',admin='/admin/social',TTL=604800;
 const adminLink=admin+'/google/link';
@@ -22,7 +24,10 @@ const ready=async(c:C,p:OAuthProvider)=>{const x=(await entries(c)).find(x=>x.pr
 const stmt=(c:C,sql:string,...args:unknown[])=>c.env.DB.prepare(sql).bind(...args);
 const one=<T=unknown>(c:C,sql:string,...args:unknown[])=>stmt(c,sql,...args).first<T>();
 const sessionHash=async(c:C)=>{const s=getCookie(c,'cb_session')||'';return /^[a-f0-9]{64}$/.test(s)?digest(s):'';};
-const failed=(c:C,path:string)=>c.redirect(path+'?result=failed',303);
+const reasons={state:'인증 요청이 만료되었거나 현재 브라우저의 인증 요청과 일치하지 않습니다. 로그인 버튼을 다시 눌러 주세요.',cancelled:'제공자 인증이 취소되었거나 제공자가 인증을 거부했습니다.',provider_client:'제공자가 Client ID 또는 Client Secret을 거부했습니다. 관리자 연동 설정을 확인하세요.',provider_code:'제공자가 인증 코드를 거부했습니다. 인증을 새로 시작해 주세요.',provider_redirect:'제공자 개발자 콘솔에 등록한 Redirect URI를 확인하세요.',provider_response:'제공자로부터 정상적인 인증 응답을 받지 못했습니다.',provider_keys:'Google 공개 인증 키를 가져오지 못했습니다.',provider_identity:'Google ID 토큰의 서명 또는 인증 정보를 검증하지 못했습니다.',provider_network:'제공자 인증 서버와 통신하지 못했습니다.',email:'연결하려는 계정의 이메일과 인증 이메일이 일치하지 않습니다.',existing:'이미 등록된 계정이거나 다른 OAuth 연결이 있습니다. 기존 계정에 로그인한 뒤 연결하세요.',registration:'현재 사이트의 회원가입이 중지되어 있습니다.',signup:'회원가입을 완료하지 못했습니다. 가입 설정과 인증 상태를 확인해 주세요.',naver:'네이버 이메일은 인증 여부를 확인할 수 없어 기존 회원 계정에 연결해야 합니다.',database:'인증 처리 중 서버 오류가 발생했습니다.'};
+type Reason=keyof typeof reasons;
+const failed=(c:C,path:string,reason?:Reason)=>c.redirect(path+'?result=failed'+(reason?'&reason='+reason:''),303);
+const failureNotice=(c:C,fallback:string)=>{if(c.req.query('result')!=='failed')return '';const r=c.req.query('reason')||'';return '<p class="error">'+e(Object.hasOwn(reasons,r)?reasons[r as Reason]:fallback)+'</p>'};
 const done=(c:C,path:string)=>c.redirect(path,303);
 const audit=(c:C,actor:number,action:string)=>stmt(c,"INSERT INTO audit_log(actor_id,action,target) SELECT ?,?,? WHERE changes()=1",actor,action,String(actor));
 const now=()=>Math.floor(Date.now()/1000);
@@ -42,6 +47,9 @@ const guardedSessionSql=socialSessionSql.replace(' RETURNING',configGuard+' RETU
 const guardedAdminLinkSql=createAdminLinkSql.replace(' ON CONFLICT',configGuard+' ON CONFLICT');
 const guardedAdminSessionSql=adminSocialSessionSql.replace(' RETURNING',configGuard+' RETURNING');
 const guardArgs=(x:OAuthEntry)=>[oauthSettingKey(x.provider),x.stored??''];
+const signupCookie='cb_social_signup';
+const signupPath=(p:OAuthProvider)=>auth(p)+'/signup';
+const memberCookie=(c:C,token:string)=>{setCookie(c,'cb_session',token,safeCookie(c));setCookie(c,'cb_csrf',randomToken(),safeCookie(c));};
 export async function socialLoginLinks(c:C){
  if(uid(c))return '';
  const rows=await entries(c);
@@ -61,7 +69,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   formHeaders(c);
   if(c.get('viewer')?.role!=='admin')return error(c,'관리자만 접근할 수 있습니다.',403);
   const [rows,counts]=await Promise.all([entries(c),one<{linked:number;pending:number}>(c,'SELECT (SELECT COUNT(*) FROM social_accounts) AS linked,(SELECT COUNT(*) FROM social_pending WHERE expires_at>unixepoch()) AS pending')]);
-  return page(c,'소셜 로그인 연동','<p class="muted">각 제공자 콘솔에 정확한 Redirect URI를 등록하세요. 비밀키는 암호화하여 저장하며 다시 표시하지 않습니다.</p>'+settingsSection('oauth-admin','내 관리자 Google 계정','<p>서비스 연동 설정과 내 계정 연결은 별개입니다. 현재 관리자 비밀번호와 Google 본인 인증으로 한 번 연결하면 이후 Google 로그인을 이용할 수 있습니다.</p>'+link(adminLink,'내 Google 계정 연결·관리','btn secondary'))+settingsNav(OAUTH_PROVIDERS.map(p=>['oauth-'+p,OAUTH_LABELS[p]]))+rows.map(x=>oauthAdminCard(x,origin(c),csrf(c),oauthKeyReady(c.env))).join('')+'<p class="muted">연결 계정 '+e(counts?.linked??0)+' / '+SOCIAL_MAX_LINKS+' · 진행 중 요청 '+e(counts?.pending??0)+' / 1000. 기존 회원의 직접 연결만 지원합니다. 자동 가입, 이메일만으로 자동 연결, 원본 관리자 권한 자동 이전은 지원하지 않습니다.</p>',200,true);
+  return page(c,'소셜 로그인 연동','<p class="muted">각 제공자 콘솔에 정확한 Redirect URI를 등록하세요. 비밀키는 암호화하여 저장하며 다시 표시하지 않습니다. Google·카카오 인증으로 신규 일반 회원가입이 가능하며 관리자 개인 계정 연결은 필요하지 않습니다.</p>'+settingsNav(OAUTH_PROVIDERS.map(p=>['oauth-'+p,OAUTH_LABELS[p]]))+rows.map(x=>oauthAdminCard(x,origin(c),csrf(c),oauthKeyReady(c.env))).join('')+settingsSection('oauth-admin','관리자 Google 로그인 (선택 사항)','<p class="muted">관리자 계정 자체의 Google 로그인을 원할 때만 연결합니다. 일반 회원 로그인·가입과 무관합니다.</p>'+link(adminLink,'내 관리자 Google 계정 관리','btn secondary'))+'<p class="muted">연결 계정 '+e(counts?.linked??0)+' · 진행 중 요청 '+e(counts?.pending??0)+'</p>',200,true);
  });
  app.post(admin+'/:provider',async c=>{
   secretHeaders(c);
@@ -88,7 +96,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
  app.get(adminLink,async c=>{
   formHeaders(c);if(c.get('viewer')?.role!=='admin')return error(c,'관리자만 접근할 수 있습니다.',403);
   const [x,binding]=await Promise.all([ready(c,'google'),one<{created_at:number;client_hash:string}>(c,adminLinkStatusSql,uid(c))]);
-  const note=c.req.query('result')==='failed'?'<p class="error">Google 연결을 완료하지 못했습니다. 입력한 이메일과 실제 Google 계정이 일치하는지, 인증 설정 및 로그인 세션을 확인하세요.</p>':'';
+  const note=failureNotice(c,'Google 연결을 완료하지 못했습니다.');
   const action=binding?'<p>Google 계정 연결됨 · '+fmtDate(binding.created_at)+(x&&await providerClientHash('google',x.config)===binding.client_hash?'':' · 현재 설정과 다름 (재연결 필요)')+'</p>'+form(adminLink+'/unlink',csrf(c),passwordInput()+'<p class="muted">연결 해제 시 모든 관리자 로그인 세션이 종료됩니다.</p><label><input type="checkbox" name="confirm" value="1" required> 연결 해제 확인</label>'+button('Google 연결 해제')):x?form(adminLink,csrf(c),input('연결할 Google 이메일','google_email','','email','required maxlength="254" autocomplete="email"')+passwordInput()+button('Google 계정 연결')):'<p class="muted">먼저 Google Client ID / Secret을 등록하고 로그인 사용을 켜세요.</p>';
   return page(c,'내 관리자 Google 계정',note+'<p>현재 관리자 계정과 Google 계정을 직접 연결합니다. 기존 아이디, 비밀번호, 권한, 회원 및 게시글은 유지됩니다. 이메일만으로 연결하지 않습니다.</p>'+action+link(admin,'소셜 로그인 설정','btn secondary'),200,true);
  });
@@ -125,7 +133,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   formHeaders(c);
   const row=await one<{email_verified_at:number|null;created_at:number|null}>(c,socialLinkStatusSql,uid(c));
   if(!row)return error(c,'회원 상태를 확인하세요.',403);
-  const note=c.req.query('result')==='failed'?'<p class="error">소셜 계정 연결을 완료하지 못했습니다. 계정 상태와 등록 이메일을 확인하세요.</p>':'';
+  const note=failureNotice(c,'소셜 계정 연결을 완료하지 못했습니다.');
   let action='';
   if(row.created_at!==null)action='<p>소셜 계정 연결됨 · '+fmtDate(row.created_at)+'</p>'+form(account+'/unlink',csrf(c),passwordInput()+'<label><input type="checkbox" name="confirm" value="1" required> 연결을 해제하고 모든 로그인 세션을 종료합니다.</label>'+button('연결 해제'));
   else if(row.email_verified_at===null)action='<p>등록 이메일을 먼저 인증하세요.</p>'+link('/account/email','이메일 인증','btn secondary');
@@ -137,7 +145,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   app.get(path,async c=>{
    if(uid(c)||!await ready(c,p))return error(c,'소셜 로그인을 이용할 수 없습니다.',403);
    formHeaders(c);
-   return page(c,OAUTH_LABELS[p]+' 로그인',(c.req.query('result')==='failed'?'<p class="error">로그인을 완료하지 못했습니다. 먼저 비밀번호로 로그인하여 '+(p==='google'?'관리자는 소셜 로그인 설정, 일반 회원은 회원정보에서':'회원정보에서')+' 해당 계정을 연결했는지 확인하세요.</p>':'')+form(path,csrf(c),challengeMarkup(c.env,'login')+button(OAUTH_LABELS[p]+' 로그인'))+link('/login','비밀번호 로그인','btn secondary'));
+   return page(c,OAUTH_LABELS[p]+' 로그인',failureNotice(c,'로그인을 완료하지 못했습니다. 다시 시도해 주세요.')+form(path,csrf(c),challengeMarkup(c.env,'login')+button(OAUTH_LABELS[p]+' 로그인'))+link('/login','비밀번호 로그인','btn secondary'));
   });
   app.post(path,async c=>{
    const x=await ready(c,p);if(!x||uid(c))return error(c,'소셜 로그인을 이용할 수 없습니다.',403);
@@ -167,6 +175,28 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   };
   app.post(account+'/link/'+p,startLink);
   if(p==='google')app.post(account+'/link',startLink);
+  app.get(signupPath(p),async c=>{
+   const x=await ready(c,p);if(!x||uid(c))return error(c,'가입 요청을 확인하세요.',403);
+   const ticket=await readSocialSignupTicket(c.env,getCookie(c,signupCookie)||'',x,csrf(c),origin(c));
+   if(!ticket)return failed(c,path,'state');
+   const policy=await socialSignupPolicy(c.env.DB);if(!policy.enabled)return failed(c,path,'registration');
+   formHeaders(c);
+   return page(c,OAUTH_LABELS[p]+' 회원가입','<p>인증 이메일: '+e(ticket.identity.email)+'</p>'+form(signupPath(p),csrf(c),registrationFields(policy.policy)+button('회원가입')));
+  });
+  app.post(signupPath(p),async c=>{
+   const x=await ready(c,p);if(!x||uid(c))return error(c,'가입 요청을 확인하세요.',403);
+   const ticket=await readSocialSignupTicket(c.env,getCookie(c,signupCookie)||'',x,csrf(c),origin(c));
+   if(!ticket||ticket.clientHash!==await providerClientHash(p,x.config))return failed(c,path,'state');
+   const policy=await socialSignupPolicy(c.env.DB);
+   if(!policy.enabled)return failed(c,path,'registration');
+   if(!signupChoice(policy.policy,c.get('fields'),now()))return error(c,'현재 가입 안내를 다시 확인해 주세요.',409);
+   secretHeaders(c);
+   try{
+    const token=randomToken(),created=await createSocialMember(c.env.DB,x,ticket.identity,ticket.clientHash,policy,c.get('fields'),await digest(token),now()+TTL);
+    if(!created)return failed(c,path,'existing');
+    deleteCookie(c,signupCookie,{path:signupPath(p),secure:safeCookie(c).secure,sameSite:'Lax'});memberCookie(c,token);return done(c,'/');
+   }catch{return failed(c,path,'signup')}
+  });
   app.get(path+'/callback',async c=>{
    secretHeaders(c);
    const x=await ready(c,p);if(!x)return error(c,'소셜 로그인을 이용할 수 없습니다.',403);
@@ -179,28 +209,32 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
     const f=await flowSecrets(state,csrf(c),p),client=await providerClientHash(p,x.config),sh=await sessionHash(c),v=uid(c);
     if(isAdminLink){
      const pending=await one<{identity_hash:string;admin_email_hash:string}>(c,consumeAdminLinkSql,f.stateHash,f.browserHash,client,v,sh);
-     if(!pending||query.has('error')||!code)return failed(c,target);
+     if(!pending)return failed(c,target,'state');
+     if(query.has('error')||!code)return failed(c,target,'cancelled');
      const u=await one<SocialAdmin>(c,socialAdminSql,v,sh);
      if(!u||!equal(await adminIdentityHash(u),pending.identity_hash))return failed(c,target);
-     const identity=await exchangeProvider(p,x.config,origin(c),code,state,f);
-     if(!identity||!equal(await adminGoogleEmailHash(identity.email),pending.admin_email_hash))return failed(c,target);
+     let reason:OAuthFailure='provider_response';
+     const identity=await exchangeProvider(p,x.config,origin(c),code,state,f,fetch,r=>{reason=r});
+     if(!identity)return failed(c,target,reason);
+     if(!equal(await adminGoogleEmailHash(identity.email),pending.admin_email_hash))return failed(c,target,'email');
      const r=await c.env.DB.batch([stmt(c,guardedAdminLinkSql,identity.subjectHash,client,pending.admin_email_hash,v,u.password_hash,u.email,u.email_verified_at,sh,...guardArgs(x)),audit(c,v,'social.admin.link')]);
      if(!r[0].results.length)return failed(c,target);
      return done(c,adminLink);
     }
     const pending=await one<{mode:'link'|'login';user_id:number|null;session_hash:string|null;identity_hash:string|null}>(c,consumeSocialSql,f.stateHash,f.browserHash,client,v,v,sh);
-    if(!pending)return failed(c,target);
+    if(!pending)return failed(c,target,'state');
     target=pending.mode==='link'?account:path;
-    if(query.has('error')||!code)return failed(c,target);
+    if(query.has('error')||!code)return failed(c,target,'cancelled');
     let member:SocialMember|null=null;
     if(pending.mode==='link'){
      member=await one<SocialMember>(c,socialMemberSql,v,sh);
      if(!member||!pending.identity_hash||!equal(await identityHash(member),pending.identity_hash))return failed(c,target);
     }
-    const identity=await exchangeProvider(p,x.config,origin(c),code,state,f);
-    if(!identity)return failed(c,target);
+    let reason:OAuthFailure='provider_response';
+    const identity=await exchangeProvider(p,x.config,origin(c),code,state,f,fetch,r=>{reason=r});
+    if(!identity)return failed(c,target,reason);
     if(pending.mode==='link'){
-     if(!member||member.email!==identity.email)return failed(c,target);
+     if(!member||member.email!==identity.email)return failed(c,target,'email');
      const r=await c.env.DB.batch([stmt(c,guardedLinkSql,identity.subjectHash,client,v,identity.email,member.password_hash,member.email_verified_at,sh,...guardArgs(x)),audit(c,v,'social.link')]);
      if(!r[0].results.length)return failed(c,target);
      return done(c,account);
@@ -209,10 +243,23 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
     const created=await one<{user_id:number}>(c,guardedSessionSql,...args,identity.email,...guardArgs(x));
     // Keep the existing shorter administrator session lifetime.
     const adminCreated=!created&&p==='google'?await one<{user_id:number}>(c,guardedAdminSessionSql,tokenHash,now()+43200,identity.subjectHash,client,await adminGoogleEmailHash(identity.email),...guardArgs(x)):null;
-    if(!created&&!adminCreated)return failed(c,target);
+    if(!created&&!adminCreated){
+     const existing=await one(c,"SELECT 1 AS found FROM users WHERE email=? UNION ALL SELECT 1 FROM social_accounts WHERE subject_hash=? LIMIT 1",identity.email,identity.subjectHash);
+     if(existing)return failed(c,target,'existing');
+     if(p==='naver')return failed(c,target,'naver');
+     const policy=await socialSignupPolicy(c.env.DB);if(!policy.enabled)return failed(c,target,'registration');
+     if(requiresSignupForm(policy)){
+      const ticket=await issueSocialSignupTicket(c.env,x,identity,client,csrf(c),origin(c));
+      setCookie(c,signupCookie,ticket,{...safeCookie(c),path:signupPath(p),maxAge:600});
+      return done(c,signupPath(p));
+     }
+     const registered=await createSocialMember(c.env.DB,x,identity,client,policy,policy.policy?{signup_policy:String(policy.policy.id)}:{},tokenHash,now()+TTL);
+     if(!registered)return failed(c,target,'signup');
+     memberCookie(c,token);return done(c,'/');
+    }
     setCookie(c,'cb_session',token,{...safeCookie(c),maxAge:adminCreated?43200:TTL});setCookie(c,'cb_csrf',randomToken(),safeCookie(c));
     return done(c,adminCreated?'/admin':'/');
-   }catch{return failed(c,target);}
+   }catch{return failed(c,target,'database');}
   });
  }
  app.post(account+'/unlink',async c=>{

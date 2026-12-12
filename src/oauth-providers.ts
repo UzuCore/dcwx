@@ -1,6 +1,6 @@
 import {digest,randomToken} from './security.ts';
 import {mailbox} from './mail.ts';
-import {beginGoogle,exchangeGoogle,flowSecrets,boundedJson,socialClientHash,type GoogleIdentity} from './social-login.ts';
+import {beginGoogle,exchangeGoogle,flowSecrets,boundedJson,socialClientHash,type GoogleIdentity,type OAuthFailure} from './social-login.ts';
 import {googleConfig,oauthMode,type OAuthCredentials,type OAuthProvider} from './oauth-config.ts';
 const endpoints={
  naver:{auth:'https://nid.naver.com/oauth2.0/authorize',token:'https://nid.naver.com/oauth2.0/token',profile:'https://openapi.naver.com/v1/nid/me'},
@@ -34,9 +34,9 @@ export async function providerIdentity(p:'naver'|'kakao',data:unknown):Promise<G
  if(a.is_email_valid!==true||a.is_email_verified!==true||!mailbox(a.email))return null;
  return {subjectHash:await digest('kakao-sub:'+id),email:a.email.toLowerCase()};
 }
-export async function exchangeProvider(p:OAuthProvider,c:OAuthCredentials,origin:string,code:string,state:string,flow:{verifier:string;nonce:string},fetcher:typeof fetch=fetch):Promise<GoogleIdentity|null>{
+export async function exchangeProvider(p:OAuthProvider,c:OAuthCredentials,origin:string,code:string,state:string,flow:{verifier:string;nonce:string},fetcher:typeof fetch=fetch,report:(reason:OAuthFailure)=>void=()=>{}):Promise<GoogleIdentity|null>{
  if(oauthMode(p,c,origin)!=='ready'||!hex64(state)||!hex64(flow.verifier)||!hex64(flow.nonce)||typeof code!=='string'||code.length<1||code.length>2048||!/^[-\x21-\x7e]+$/.test(code))return null;
- if(p==='google')return exchangeGoogle(googleConfig(c),origin,code,flow,fetcher);
+ if(p==='google')return exchangeGoogle(googleConfig(c),origin,code,flow,fetcher,report);
  try{
   const urls=endpoints[p],signal=AbortSignal.timeout(8000),params=new URLSearchParams({grant_type:'authorization_code',code,client_id:c.clientId,client_secret:c.secret,...(p==='naver'?{state}:{redirect_uri:oauthCallback(p,origin)})});
   const tokens=await boundedJson(await fetcher(urls.token,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params}),32768);

@@ -189,7 +189,7 @@ test('Google administrator link and subsequent login execute real routes with si
   await next();
  });
  mountSocialRoutes(app,{page:async(c,title,body)=>c.html('<h1>'+title+'</h1>'+body),error:async(c,msg,status=400)=>c.text(msg,status),rate:async()=>true,challenge:async()=>true});
- const request=(path:string,fields?:Record<string,string>,token?:string)=>app.request(origin+path,{method:fields?'POST':'GET',headers:{Origin:origin,Cookie:'cb_csrf='+browser+(token?'; cb_session='+token:''),...(fields?{'Content-Type':'application/x-www-form-urlencoded'}:{})},body:fields?new URLSearchParams({...fields,csrf:browser}):undefined},env);
+ const request=(path:string,fields?:Record<string,string>,token?:string,ticket?:string)=>app.request(origin+path,{method:fields?'POST':'GET',headers:{Origin:origin,Cookie:'cb_csrf='+browser+(token?'; cb_session='+token:'')+(ticket?'; cb_social_signup='+ticket:''),...(fields?{'Content-Type':'application/x-www-form-urlencoded'}:{})},body:fields?new URLSearchParams({...fields,csrf:browser}):undefined},env);
  const start=async(token?:string,fields?:Record<string,string>)=>{const r=await request(token?link:'/auth/google',fields??{},token);assert.equal(r.status,303);const url=new URL(r.headers.get('Location')!);assert.equal(url.origin,'https://accounts.google.com');return url};
  const originalFetch=globalThis.fetch;
  let tokenClaims:Record<string,unknown>={},providerCalls=0;
@@ -204,25 +204,26 @@ test('Google administrator link and subsequent login execute real routes with si
    assert.equal(String(url),'https://www.googleapis.com/oauth2/v3/certs');
    return new Response(JSON.stringify(keys));
   }) as typeof fetch;
-  const callback=async(url:URL,mail:string,token?:string)=>{
-   tokenClaims={...claims(url.searchParams.get('nonce')!),email:mail};
+  const callback=async(url:URL,mail:string,token?:string,sub='synthetic-google-subject')=>{
+   tokenClaims={...claims(url.searchParams.get('nonce')!),email:mail,sub};
    return request('/auth/google/callback?'+new URLSearchParams({state:url.searchParams.get('state')!,code:'synthetic-code'}),undefined,token);
   };
   assert.equal((await request(link)).status,403);
   const html=await (await request(link,undefined,adminToken)).text();assert.ok(html.includes('name="google_email"')&&!html.includes('name="confirm"'));
   assert.equal((await request(link,{google_email:googleEmail,password:'wrong-password'},adminToken)).status,403);
-  // A verified Google email without a prior connection cannot log in.
-  let url=await start();let r=await callback(url,googleEmail);assert.equal(r.headers.get('Location'),'/auth/google?result=failed');
+  // A verified Google email matching an existing local administrator cannot
+  // automatically acquire that administrator's privileges.
+  let url=await start();let r=await callback(url,'admin@invalid.test');assert.equal(r.headers.get('Location'),'/auth/google?result=failed&reason=existing');
   assert.equal(count(db,'social_accounts'),0);
   url=await start(adminToken,{google_email:googleEmail,password});
-  r=await callback(url,'other@invalid.test',adminToken);assert.equal(r.headers.get('Location'),link+'?result=failed');
+  r=await callback(url,'other@invalid.test',adminToken);assert.equal(r.headers.get('Location'),link+'?result=failed&reason=email');
   assert.equal(count(db,'social_accounts'),0);
   url=await start(adminToken,{google_email:googleEmail,password});
   r=await callback(url,googleEmail,adminToken);assert.equal(r.headers.get('Location'),link);
   assert.equal(count(db,'social_accounts'),1);
   assert.equal(db.prepare('SELECT admin_email_hash FROM social_accounts WHERE user_id=1').get()!.admin_email_hash,await adminGoogleEmailHash(googleEmail));
   assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='social.admin.link'").get()!.n,1);
-  assert.equal((await callback(url,googleEmail,adminToken)).headers.get('Location'),link+'?result=failed');
+  assert.equal((await callback(url,googleEmail,adminToken)).headers.get('Location'),link+'?result=failed&reason=state');
   url=await start();r=await callback(url,googleEmail);
   assert.equal(r.headers.get('Location'),'/admin');
   const cookie=r.headers.getSetCookie().find(v=>v.startsWith('cb_session='))!;
@@ -236,6 +237,38 @@ test('Google administrator link and subsequent login execute real routes with si
   assert.equal(count(db,'social_accounts'),0);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id=1').get()!.n,0);
   assert.equal(providerCalls,8);
+  // First-time Google login is ordinary signup, no administrator connection,
+  // local password or redundant consent page. Subsequent login reuses it.
+  const userEmail='new-google@invalid.test',newSub='synthetic-new-member';
+  url=await start();r=await callback(url,userEmail,undefined,newSub);
+  assert.equal(r.headers.get('Location'),'/');
+  const newUser=db.prepare('SELECT id,role,level,active,email_verified_at,password_hash,profile_public FROM users WHERE email=?').get(userEmail)!;
+  assert.equal(newUser.role,'member');assert.equal(newUser.level,2);assert.equal(newUser.active,1);assert.ok(newUser.email_verified_at);
+  assert.match(String(newUser.password_hash),/^!social-only:[a-f0-9]{64}$/);assert.equal(newUser.profile_public,0);
+  assert.equal(db.prepare('SELECT user_id FROM social_accounts WHERE subject_hash=?').get(await digest('google-sub:'+newSub))!.user_id,newUser.id);
+  const memberToken=r.headers.getSetCookie().find(v=>v.startsWith('cb_session='))!.split(';')[0].slice('cb_session='.length);
+  assert.equal(db.prepare('SELECT user_id FROM sessions WHERE token_hash=?').get(await digest(memberToken))!.user_id,newUser.id);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='social.signup'").get()!.n,1);
+  url=await start();r=await callback(url,userEmail,undefined,newSub);assert.equal(r.headers.get('Location'),'/');assert.equal(count(db,'users'),5);
+  url=await start();r=await callback(url,userEmail,undefined,'different-subject');assert.equal(r.headers.get('Location'),'/auth/google?result=failed&reason=existing');
+  assert.equal(count(db,'users'),5);
+  db.exec("UPDATE settings SET value='0' WHERE key='registration'");
+  url=await start();r=await callback(url,'disabled@invalid.test',undefined,'disabled-sub');assert.equal(r.headers.get('Location'),'/auth/google?result=failed&reason=registration');
+  url=await start();r=await callback(url,userEmail,undefined,newSub);assert.equal(r.headers.get('Location'),'/');
+  db.exec("UPDATE settings SET value='1' WHERE key='registration';INSERT INTO registration_policies(id,notice,agreement_required,profile_choice,created_by) VALUES(1,'Fixture notice',1,1,1);UPDATE settings SET value='1' WHERE key='registration_policy_id'");
+  url=await start();r=await callback(url,'policy-google@invalid.test',undefined,'policy-sub');
+  assert.equal(r.headers.get('Location'),'/auth/google/signup');assert.equal(count(db,'users'),5);
+  const ticket=r.headers.getSetCookie().find(v=>v.startsWith('cb_social_signup='))!.split(';')[0].slice('cb_social_signup='.length);
+  assert.ok(ticket&&!ticket.includes('policy-google'));
+  assert.equal((await request('/auth/google/signup',undefined,undefined,ticket)).status,200);
+  assert.equal((await request('/auth/google/signup',{signup_policy:'1'},undefined,ticket)).status,409);
+  assert.equal((await request('/auth/google/signup',{signup_policy:'1',signup_agree:'1',signup_public:'1'},undefined,ticket+'x')).headers.get('Location'),'/auth/google?result=failed&reason=state');
+  assert.equal((await request('/auth/google/signup',{signup_policy:'1',signup_agree:'1',signup_public:'1'},undefined,ticket)).headers.get('Location'),'/');
+  assert.equal(count(db,'users'),6);
+  const policyUser=db.prepare("SELECT role,signup_policy_id,signup_agreed_at,profile_public FROM users WHERE email='policy-google@invalid.test'").get()!;
+  assert.equal(policyUser.role,'member');assert.equal(policyUser.signup_policy_id,1);assert.ok(policyUser.signup_agreed_at);assert.equal(policyUser.profile_public,1);
+  assert.equal((await request('/auth/google/signup',{signup_policy:'1',signup_agree:'1',signup_public:'1'},undefined,ticket)).headers.get('Location'),'/auth/google?result=failed&reason=existing');
+  assert.equal(count(db,'users'),6);
  }finally{globalThis.fetch=originalFetch;db.close()}
 });
 test('Google configuration is opt-in and exact-origin bound; authorization requests use only OIDC email and PKCE',async()=>{

@@ -52,9 +52,9 @@ for(const p of Object.keys(providers)){
  check(p+' OAuth start',start.status===303&&start.referrer==='no-referrer'&&u.origin===providers[p].host&&u.searchParams.get('redirect_uri')===base+'/auth/'+p+'/callback'&&!u.href.includes(providers[p].secret));
  const callback='/auth/'+p+'/callback?'+new URLSearchParams({state:u.searchParams.get('state'),error:'access_denied'});
  const other=p==='google'?'naver':'google';
- check(p+' cross-provider callback rejected',(await req(guest,callback.replace('/auth/'+p+'/','/auth/'+other+'/'))).location==='/auth/'+other+'?result=failed');
- check(p+' cancelled callback',(await req(guest,callback)).location==='/auth/'+p+'?result=failed');
- check(p+' replay rejected',(await req(guest,callback)).location==='/auth/'+p+'?result=failed');
+ check(p+' cross-provider callback rejected',(await req(guest,callback.replace('/auth/'+p+'/','/auth/'+other+'/'))).location==='/auth/'+other+'?result=failed&reason=state');
+ check(p+' cancelled callback',(await req(guest,callback)).location==='/auth/'+p+'?result=failed&reason=cancelled');
+ check(p+' replay rejected',(await req(guest,callback)).location==='/auth/'+p+'?result=failed&reason=state');
 }
 page=await req(admin,'/admin/social');
 for(const p of Object.keys(providers)){

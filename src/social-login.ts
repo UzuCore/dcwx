@@ -75,15 +75,29 @@ export async function verifyGoogleToken(raw:string,client:string,nonce:string,ke
   return {subjectHash:await digest('google-sub:'+sub),email:email.toLowerCase()};
  }catch{return null;}
 }
-export async function exchangeGoogle(c:SocialConfig,origin:string,code:string,flow:{verifier:string;nonce:string},fetcher:typeof fetch=fetch){
+export type OAuthFailure='provider_client'|'provider_code'|'provider_redirect'|'provider_response'|'provider_keys'|'provider_identity'|'provider_network';
+export async function exchangeGoogle(c:SocialConfig,origin:string,code:string,flow:{verifier:string;nonce:string},fetcher:typeof fetch=fetch,report:(reason:OAuthFailure)=>void=()=>{}){
  if(socialMode(c,origin)!=='ready'||typeof code!=='string'||code.length<1||code.length>2048||!/^[-\x21-\x7e]+$/.test(code)||!hex64(flow.verifier)||!hex64(flow.nonce))return null;
  try{
   const signal=AbortSignal.timeout(8000);
-  const tokens=await boundedJson(await fetcher(TOKEN,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',code,client_id:c.GOOGLE_CLIENT_ID!,client_secret:c.GOOGLE_CLIENT_SECRET!,redirect_uri:origin+CALLBACK,code_verifier:flow.verifier})}),32768);
-  if(typeof tokens.id_token!=='string'||tokens.id_token.length>12288)return null;
-  const keys=await boundedJson(await fetcher(JWKS,{method:'GET',redirect:'error',signal}),32768);
-  return await verifyGoogleToken(tokens.id_token,c.GOOGLE_CLIENT_ID!,flow.nonce,keys,Math.floor(Date.now()/1000));
- }catch{return null;}
+  const response=await fetcher(TOKEN,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',code,client_id:c.GOOGLE_CLIENT_ID!,client_secret:c.GOOGLE_CLIENT_SECRET!,redirect_uri:origin+CALLBACK,code_verifier:flow.verifier})});
+  if(!response.ok){
+   let reason:OAuthFailure=response.status===401?'provider_client':'provider_response';
+   try{const body=await boundedJson(new Response(response.body),8192);
+    if(body.error==='invalid_client'||body.error==='unauthorized_client')reason='provider_client';
+    else if(body.error==='invalid_grant')reason='provider_code';
+    else if(body.error==='redirect_uri_mismatch')reason='provider_redirect';
+   }catch{}
+   report(reason);return null;
+  }
+  const tokens=await boundedJson(response,32768);
+  if(typeof tokens.id_token!=='string'||tokens.id_token.length>12288){report('provider_response');return null}
+  let keys:unknown;
+  try{keys=await boundedJson(await fetcher(JWKS,{method:'GET',redirect:'error',signal}),32768)}catch{report('provider_keys');return null}
+  const identity=await verifyGoogleToken(tokens.id_token,c.GOOGLE_CLIENT_ID!,flow.nonce,keys,Math.floor(Date.now()/1000));
+  if(!identity)report('provider_identity');
+  return identity;
+ }catch{report('provider_network');return null;}
 }
 const eligible="u.active=1 AND u.role='member' AND u.withdrawn_at IS NULL AND u.email_verified_at IS NOT NULL";
 const liveSession="EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=u.id AND s.token_hash=? AND s.expires_at>unixepoch())";
