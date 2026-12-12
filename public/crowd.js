@@ -212,7 +212,7 @@
   // The long shadows all point in the same world-space light direction.
   for(const p of people){
    g.save();g.translate(p.x,p.y);g.rotate(.178);
-   g.drawImage(longShadow(),-p.size*.12,-p.size*.12,p.size*1.15,p.size*.24);
+   g.drawImage(longShadow(),-p.size*.12,-p.size*.12,p.size*.84,p.size*.24);
    g.restore();
   }
   // Nearer walkers overlap farther ones naturally.
@@ -236,7 +236,7 @@
  function fallback(){remember();failed=true;release3d();refresh()}
  function load3d(){
   if(loading)return;loading=true;
-  import('/crowd-3d.js?v=4').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
+  import('/crowd-3d.js?v=5').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
  }
  function refresh(){
   stop();toggle.hidden=!eligible.matches;

@@ -4,9 +4,8 @@ import {createModelResources,createPerson,posePerson,walkerShirt} from './crowd-
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),random=(a,b)=>a+Math.random()*(b-a);
 const turn=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
 const tilt=Math.PI/5.4,vertical=Math.sin(tilt),pixelsPerUnit=18;
-// Reference screen: a pale, almost horizontal shadow, roughly one
-// character's projected height, rather than an exaggerated long cast.
-export const crowdSunPosition=[-92,100,-30];
+// Shorter cast by user request; retain the azimuth and opacity.
+export const crowdSunPosition=[-64.4,100,-21];
 export const crowdShadowOpacity=.13;
 const chooseColor=()=>{const r=Math.random();return r<.70?0:r<.82?1:r<.90?2:r<.96?3:4};
 // Fit the directional shadow camera to the actual gutter, including the

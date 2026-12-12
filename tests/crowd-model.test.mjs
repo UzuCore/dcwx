@@ -89,8 +89,10 @@ test('directional shadow frustum encloses walkers, caps and gutter ground',()=>{
  const light=new DirectionalLight();
  light.position.set(...crowdSunPosition);
  const length=Math.hypot(light.position.x,light.position.z)/light.position.y;
- assert.ok(length>=.9&&length<=1.05,'moderate reference-like shadow length');
- assert.ok(crowdShadowOpacity>=.10&&crowdShadowOpacity<=.15,'subtle reference-like opacity');
+ const previous=Math.hypot(92,30)/100;
+ assert.ok(Math.abs(length/previous-.7)<.00001,'cast is 30 percent shorter than dev57');
+ assert.equal(crowdShadowOpacity,.13,'shadow opacity is unchanged');
+ assert.ok(Math.abs(light.position.x/light.position.z-92/30)<.00001,'shadow direction is unchanged');
  try{
   for(const [w,h] of [[2.5,45],[11,50],[45,120]]){
    fitCrowdShadow(light,w,h);
