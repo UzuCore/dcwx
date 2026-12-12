@@ -207,12 +207,14 @@ test('complete offline archive maps every original post and comment, preserves s
  const presented=renderArchiveBody(secret,adminFiles);
  assert.ok(presented.includes('/archive-image/'+secret.id+'/'+image.id));
  assert.ok(!presented.includes(actualFile.name));
+ assert.ok(!presented.includes('미확보'));assert.ok(!presented.includes('[Image]'));
  const original=target.prepare(archiveAdminSourceSql).get(1,secret.id);
  assert.ok(original.source_body.includes('/data/editor/a/one.png'));
  assert.equal(target.prepare(archiveAdminSourceSql).get(2,secret.id),undefined);
  const restored=await restoreLegacyPresentation(secret.id,original,adminFiles);
  assert.ok(restored.includes('/archive-image/'+secret.id+'/'+image.id));
  assert.ok(!restored.includes('/data/editor/'));assert.ok(!restored.includes('remote.invalid/image.png'));
+ assert.ok(!restored.includes('미확보'));assert.equal((restored.match(/<img /g)||[]).length,1);
  assert.equal(target.prepare(archiveMediaListSql).all(2,secret.id).length,0);
  const available=adminFiles.find(r=>r.available),missing=adminFiles.find(r=>!r.available);
  assert.ok(target.prepare(archiveMediaGetSql).get(1,secret.id,available.id)?.object_key.startsWith('legacy-complete/'));
@@ -294,10 +296,20 @@ test('original inline images render once in the body and ordinary image files re
  const restored=renderArchiveBody({id:1,body:'before[Image]middle[Image]after'},[missing,file,{...image,inline_id:null}]);
  assert.ok(restored.includes('before<img src="/archive-image/1/10"'));
  assert.ok(restored.includes('alt="&lt;unsafe&gt;&quot;"'));
- assert.ok(restored.includes('middle<span class="muted">'));
+ assert.ok(restored.endsWith('middleafter'));assert.ok(!restored.includes('미확보'));assert.ok(!restored.includes('[Image]'));
  assert.ok(restored.endsWith('after'));assert.ok(!restored.includes('uploaded.png'));
  const mismatch=renderArchiveBody({id:1,body:'<script>literal</script>'},[{...image,inline_id:null}]);
  assert.ok(mismatch.includes('&lt;script&gt;'));assert.ok(mismatch.includes('/archive-image/1/10'));assert.ok(!mismatch.includes('<script>'));
+ assert.equal(renderArchiveBody({id:1,body:'Keep',body_html:'<p>Keep</p>'},[missing]),'<p>Keep</p>');
+});
+test('missing and unresolved original images disappear without affecting adjacent text or verified image order',async()=>{
+ const verified={id:10,kind:'image',ordinal:2,name:'legacy-image-2',status:'copied_hash_verified',bytes:40,available:1,alt:'keep',image_mime:'image/png',inline_id:4,source_url_sha256:hash('/ok.png')};
+ const missing={...verified,id:11,ordinal:1,status:'missing',available:0,bytes:null,alt:'missing alt',inline_id:null,image_mime:null,source_url_sha256:hash('/missing.png')};
+ const external={...missing,id:12,ordinal:3,status:'unresolved_image',source_url_sha256:hash('https://remote.invalid/a.png')};
+ const original={source_format:'html1',source_body:'<p>Before</p><div><p><span><img src="/missing.png" alt="missing alt"></span><br></p></div><p>Left<img src="/ok.png">Right<img src="https://remote.invalid/a.png">End</p><p><br></p>'};
+ assert.equal(await restoreLegacyPresentation(1,original,[external,verified,missing]),'<p>Before</p><p>Left<img src="/media/1/4" alt="keep" loading="lazy" decoding="async">RightEnd</p><p><br></p>');
+ // Omitted references are still checked against the exact original URL.
+ assert.equal(await restoreLegacyPresentation(1,original,[external,verified,{...missing,source_url_sha256:hash('/other.png')}]),null);
 });
 test('offline identity and materialization commands require approved hashes and explicit subset confirmation',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'legacy-activate-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));

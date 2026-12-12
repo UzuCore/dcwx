@@ -6,6 +6,7 @@ import type {ArchiveMediaRow} from './legacy-archive.ts';
 const namespace='http://www.w3.org/1999/xhtml';
 const tags=new Set('p br div strong b em i u s del sub sup blockquote pre code h1 h2 h3 h4 ul ol li table thead tbody tfoot tr th td a hr span time'.split(' '));
 const voidTags=new Set(['br','hr']);
+const emptyImageWrappers=new Set('p div span a strong em u s sub sup'.split(' '));
 const dropped=new Set('script style iframe object embed svg math template noscript title textarea select button input video audio picture source form link meta base'.split(' '));
 // Fixed, measured source presentation vocabulary. Never emit source CSS,
 // classes, DOM identifiers, event handlers or untrusted inline styles.
@@ -61,7 +62,7 @@ export async function restoreLegacyPresentation(postId:number,original:LegacySou
  if(images.length>100||images.some((r,i)=>r.ordinal!==i+1))return null;
  if(original.source_format==='text')return images.length?null:e(raw);
  const tree=parseFragment(raw,{scriptingEnabled:true}),out:string[]=[],checks:{src:string;expected:string}[]=[];
- let nodes=0,ordinal=0,failed=false;
+ let nodes=0,ordinal=0,omitted=0,failed=false;
  function walk(n:Tree.Node,depth:number){
   if(failed||++nodes>4096||depth>48){failed=true;return}
   if(n.nodeName==='#text'&&'value'in n){out.push(e(n.value));return}
@@ -70,15 +71,25 @@ export async function restoreLegacyPresentation(postId:number,original:LegacySou
    const r=images[ordinal++],src=n.attrs.find(a=>a.name==='src'&&!a.namespace)?.value;
    if(!r||typeof src!=='string'||!r.source_url_sha256||!/^[a-f0-9]{64}$/.test(r.source_url_sha256)){failed=true;return}
    checks.push({src,expected:r.source_url_sha256});
+   // Keep the original ordinal/hash check even when the image is omitted.
+   // Never put a broken image, its alt text or a placeholder into the post.
+   if(!r.available||!rasterMime(r.image_mime)){omitted++;return}
    const alt=e((r.alt||'본문 이미지').slice(0,160));
-   if(!r.available||!rasterMime(r.image_mime)){out.push('<span class="muted">[본문 이미지 원본 미확보]</span>');return}
    const width=n.attrs.find(a=>a.name==='width'&&!a.namespace)?.value;
    const size=width&&/^[1-9]\d{0,4}$/.test(width)&&Number(width)<=16384?' width="'+width+'"':'';
    const path=r.inline_id!==null?'/media/'+postId+'/'+r.inline_id:'/archive-image/'+postId+'/'+r.id;
    out.push('<img src="'+path+'" alt="'+alt+'"'+size+' loading="lazy" decoding="async">');return;
   }
   const tag=n.tagName==='h1'?'h2':n.tagName==='b'?'strong':n.tagName==='i'?'em':n.tagName==='del'?'s':n.tagName;
-  if(tags.has(n.tagName)){out.push('<'+tag+presentationAttrs(n)+'>');if(voidTags.has(tag))return;for(const c of n.childNodes)walk(c,depth+1);out.push('</'+tag+'>')}
+  if(tags.has(n.tagName)){
+   const start=out.length,priorOmitted=omitted;
+   out.push('<'+tag+presentationAttrs(n)+'>');if(voidTags.has(tag))return;
+   for(const c of n.childNodes)walk(c,depth+1);
+   // Remove only wrappers emptied by omitted images; keep intentional
+   // whitespace, content-bearing wrappers and structural list/table cells.
+   if(omitted>priorOmitted&&emptyImageWrappers.has(tag)&&/^(?:\s|<br>)*$/.test(out.slice(start+1).join(''))){out.length=start;return}
+   out.push('</'+tag+'>');
+  }
   else for(const c of n.childNodes)walk(c,depth+1);
  }
  for(const n of tree.childNodes)walk(n,0);

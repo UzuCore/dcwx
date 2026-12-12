@@ -62,7 +62,7 @@ export const archiveFilesOnly=(rows:ArchiveMediaRow[])=>rows.filter(r=>r.kind===
 export function renderArchiveBody(post:{id:number;body:string;body_html?:string|null},rows:ArchiveMediaRow[]){
  const images=rows.filter(r=>r.kind==='image').sort((a,b)=>a.ordinal-b.ordinal||a.id-b.id);
  const scope={postId:post.id,ids:new Set(images.flatMap(r=>r.inline_id!==null&&r.available?[r.inline_id]:[]))};
- const image=(r:ArchiveMediaRow)=>r.available&&rasterMime(r.image_mime)?'<img src="/archive-image/'+post.id+'/'+r.id+'" alt="'+e((r.alt||'본문 이미지').slice(0,160))+'" loading="lazy" decoding="async">':'<span class="muted">[본문 이미지 원본 미확보]</span>';
+ const image=(r:ArchiveMediaRow)=>r.available&&rasterMime(r.image_mime)?'<img src="/archive-image/'+post.id+'/'+r.id+'" alt="'+e((r.alt||'본문 이미지').slice(0,160))+'" loading="lazy" decoding="async">':'';
  if(!post.body_html&&images.length){
   // The safe-text conversion uses [Image] for each source image. Only replace
   // sequential placeholders when the count and ordinals match exactly.
@@ -72,7 +72,7 @@ export function renderArchiveBody(post:{id:number;body:string;body_html?:string|
  const body=renderBody(post,scope);
  // Reviewed HTML already renders the bound images in their original places.
  // Only the unmatched historical images are restored in source order below.
- const unrendered=images.filter(r=>r.inline_id===null||!body.includes('src="/media/'+post.id+'/'+r.inline_id+'"'));
+ const unrendered=images.filter(r=>r.available&&rasterMime(r.image_mime)&&(r.inline_id===null||!body.includes('src="/media/'+post.id+'/'+r.inline_id+'"')));
  return body+(unrendered.length?'<div class="archive-body-images">'+unrendered.map(image).join('')+'</div>':'');
 }
 export async function renderArchivePresentation(post:{id:number;body:string;body_html?:string|null},rows:ArchiveMediaRow[],original?:LegacySourceBody|null){
