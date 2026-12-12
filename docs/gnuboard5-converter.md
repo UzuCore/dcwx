@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (10차)
+# 그누보드5 전용 오프라인 컨버터 (11차)
 
 ## 범위
 
@@ -305,6 +305,20 @@ pnpm reconcile:legacy materialize --review=D:/private/linked-review.sqlite --rev
 비공개 일반 posts/comments 적용 시 이미지가 들어갈 위치에는 충돌 방지 대기 표식을 넣고 `legacy_service_image_requirements`에 실제 대상 게시글 ID, 순서, 원본 URL/파일 SHA, 크기·MIME·alt, 매니페스트 해시 및 표식을 불변 행으로 기록합니다. 적용 엔진은 이를 독립 재계산하며 `--presentation-sha` 승인은 이미지 요구 목록의 해시까지 포함합니다. 저장된 대상의 일반 글/댓글/그룹은 계속 비공개이며 원본 이미지 URL을 출력하지 않습니다. 백업 검증은 대상 글 대응·수량·바이트·해시·표식 및 기존 sanitizer를 이용한 같은 글 이미지 ID 렌더링 모의 검사를 수행합니다. 모의 ID는 실제 DB 파일 ID가 아닙니다.
 
 이 단계는 실제 이미지 저장 용량 예약, 일반 attachments 행 등록, R2 전송, 운영 미디어 URL 발급 또는 공개 승격을 하지 않습니다. 본체와 실제 ID 연결·실패 복구·최종 승인 절차가 필요하며 일반 에디터의 10이미지/5MB와 파일 업로드20MB 정책은 변경하지 않습니다.
+
+### 실제 인라인 이미지 로컬 적용 (0036)
+
+검토 DB 0032~0035는 upgrade로 새 0036 파일을 생성합니다. 먼저 승인된 작성자 연결 및 materialize 결과로 정상 서비스 테이블과 이미지 요구 행을 가진 비공개 SQLite를 준비합니다. 일반 게시글/댓글 테이블에 연결된 대상이 있어야 합니다. 신원 확인 없이 원본 회원을 합성 계정에 대응시키지 않습니다.
+
+```powershell
+pnpm intake:legacy-images --snapshot=D:/private/service-review.sqlite --snapshot-sha=SERVICE_FILE_SHA256 --review=D:/private/linked-review.sqlite --review-sha=SOURCE_REVIEW_FILE_SHA256 --package=D:/private/editor-images-package --manifest-sha=ORIGINAL_IMAGE_MANIFEST_SHA256 --source=g5-old-site --batch-sha=TARGET_LEGACY_IMPORT_DIGEST --actor=1
+```
+
+기본은 읽기 전용 계획 검증입니다. 대상 배치 해시는 실제 대상 DB의 legacy_import_batches.digest입니다. 승인 원본 검토 배치와 대상 서비스 배치, 본문/표식·이미지 참조 및 파일 해시를 독립 재검증합니다. 작업자가 확인 후 `--output=D:/private/image-intake --confirm=stage-local-images`를 추가하면 **새 디렉터리**에 review.sqlite, 격리 로컬 R2 persistence인 r2/, complete.json을 생성합니다. 운영 DB, 운영 R2, 기존 persistence를 사용하지 않습니다. Windows에서는 입력 및 출력 상위 디렉터리 ACL을 미리 제한해야 합니다.
+
+기존 첨부 용량 예약/글당10개/20MB DB 제약을 유지합니다. 별도 관리자 전용 이미지 요구에 일치하는 pending 첨부만 비공개 보드의 upload_count=0 상태에서 허용합니다. 이미지는 기존5MB/4096px 상한 및 동일 글의 요구 목록을 검사합니다. R2 put/get SHA-256·MIME·크기를 확인하고 실제 ID 연결 후 활성화합니다. 정규화된 HTML을 기존 renderer에서 재검사하고 대기 표식만 실제 same-post media 경로로 대체합니다. 글 작성자·날짜·권한·원본은 보존합니다. 일반 파일은 기존 별도 intake/예약 방식이며 동일 글에도 공존할 수 있습니다. 이전 일반 파일 미러가 있으면 따로 보존하세요. 이미지 출력의 r2/에는 이번 이미지 객체만 저장됩니다. 일반 파일 미러와 이미지 R2를 통합한 운영 배포본은 아닙니다.
+
+새 출력 DB의 전체 이미지 요구는 모두 연결되거나 전혀 연결되지 않아야 합니다. 백업 검증기는 요구·첨부 ID·원문 템플릿·렌더링 결과·용량을 대조합니다. 로컬 R2는 writer 종료 후 새 Miniflare 인스턴스로 모든 파일을 읽어 해시를 다시 검증합니다. 완료 영수증은 검증 후에만 기록합니다. 정상 예외는 DB 롤백 및 새 출력 디렉터리 삭제로 처리합니다. 강제 종료 시 완료 영수증 없는 출력은 미완성으로 간주하고 검토 후 폐기하고 새 경로에서 재시도합니다. 기존 출력 덮어쓰기/미완성 출력 재개는 제공하지 않습니다. 기존 회원/게시판의 공개 승격 및 원격 업로드는 별도 작업입니다.
 
 ### 검증 및 남은 범위
 

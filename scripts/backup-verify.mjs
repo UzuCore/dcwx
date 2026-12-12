@@ -3,7 +3,8 @@ import {DatabaseSync,constants} from 'node:sqlite';
 import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileRequirementDigest} from './legacy-review-files.mjs';
-import {imageRequirementDigest,renderImageRehearsal} from './legacy-review-images.mjs';
+import {imageRequirementDigest,renderImageRehearsal,imageObjectIdentity} from './legacy-review-images.mjs';
+import {legacyRich} from './legacy-rich.mjs';
 export const MAX_DUMP_BYTES=64*1024*1024;
 export function restoreTrustedDump(file){
  const bytes=statSync(file).size;
@@ -38,7 +39,8 @@ export function verifyDatabase(db){
   if(!q||q.used_bytes!==q.expected)throw Error('Attachment reservation mismatch');
   if(hasLegacyAttachments){
    const invalid=db.prepare("SELECT 1 FROM legacy_attachment_intake a LEFT JOIN legacy_import_batches x ON x.source=a.source LEFT JOIN legacy_import_items pi ON pi.source=a.source AND pi.kind='post' AND pi.external_id=a.source_post LEFT JOIN posts p ON p.id=a.post_id LEFT JOIN boards b ON b.id=p.board_id LEFT JOIN board_groups g ON g.id=b.group_id LEFT JOIN legacy_import_items bi ON bi.source=a.source AND bi.kind='board' AND bi.external_id=a.source_board WHERE pi.target_id IS NOT a.post_id OR bi.target_id IS NOT b.id OR x.group_id IS NOT g.id OR p.deleted<>0 OR p.secret<>0 OR b.enabled<>0 OR b.list_level<>10 OR b.read_level<>10 OR b.download_level<>10 OR b.upload_count<>0 OR g.members_only<>1 OR EXISTS(SELECT 1 FROM group_members WHERE group_id=g.id) LIMIT 1").get();
-   if(invalid||db.prepare("SELECT 1 FROM legacy_attachment_intake a WHERE EXISTS(SELECT 1 FROM attachments WHERE post_id=a.post_id) LIMIT 1").get()||db.prepare("SELECT 1 FROM legacy_attachment_intake GROUP BY post_id HAVING COUNT(*)>10 LIMIT 1").get()||db.prepare("SELECT 1 FROM legacy_attachment_intake GROUP BY source HAVING COUNT(*)>20000 OR COUNT(DISTINCT manifest_sha256)>1 LIMIT 1").get())throw Error('Private legacy attachment invariant failed');
+   const boundImages=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_bindings'").get();
+   if(invalid||db.prepare("SELECT 1 FROM legacy_attachment_intake a WHERE EXISTS(SELECT 1 FROM attachments f WHERE f.post_id=a.post_id"+(boundImages?" AND NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l JOIN legacy_service_image_renderings r ON r.post_id=l.post_id WHERE l.attachment_id=f.id AND l.source=a.source AND f.state='active')":"")+") LIMIT 1").get()||db.prepare("SELECT 1 FROM legacy_attachment_intake GROUP BY post_id HAVING COUNT(*)>10 LIMIT 1").get()||db.prepare("SELECT 1 FROM legacy_attachment_intake GROUP BY source HAVING COUNT(*)>20000 OR COUNT(DISTINCT manifest_sha256)>1 LIMIT 1").get())throw Error('Private legacy attachment invariant failed');
   }
   const ledger=db.prepare('SELECT 1 FROM users u WHERE u.point_balance<>COALESCE((SELECT SUM(delta) FROM point_ledger l WHERE l.user_id=u.id),0) LIMIT 1').get();
   if(ledger)throw Error('Point ledger balance mismatch');
@@ -116,17 +118,36 @@ export function verifyDatabase(db){
      if(badRequirement||badIntake||db.prepare('SELECT 1 FROM legacy_service_file_requirements GROUP BY post_id HAVING COUNT(*)>10 LIMIT 1').get())throw Error('Reviewed service attachment invariant failed');
     }
     if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_requirements'").get()){
+     const hasBindings=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_bindings'").get();
      for(const s of db.prepare('SELECT s.source,s.image_posts,s.expected_images,s.expected_image_bytes,s.image_manifest_sha256,s.image_requirements_sha256,x.post_count FROM legacy_review_service_stages s JOIN legacy_import_batches x ON x.source=s.source').iterate()){
       const images=db.prepare('SELECT * FROM legacy_service_image_requirements WHERE source=? ORDER BY source_post,ordinal LIMIT 2001').all(s.source);
       if(images.length!==s.expected_images||new Set(images.map(r=>r.source_post)).size!==s.image_posts||s.image_posts>s.post_count||images.reduce((n,r)=>n+r.bytes,0)!==s.expected_image_bytes||images.some(r=>r.manifest_sha256!==s.image_manifest_sha256)||(images.length?imageRequirementDigest(images)!==s.image_requirements_sha256:s.image_manifest_sha256!==null||s.image_requirements_sha256!==null))throw Error('Reviewed service image requirement mismatch');
       const groups=new Map();
       for(const r of images){if(!groups.has(r.post_id))groups.set(r.post_id,[]);groups.get(r.post_id).push(r)}
+      if(hasBindings){
+       const bound=db.prepare('SELECT COUNT(*) AS n FROM legacy_service_image_bindings WHERE source=?').get(s.source).n;
+       const rendered=db.prepare('SELECT COUNT(*) AS n FROM legacy_service_image_renderings WHERE source=?').get(s.source).n;
+       if(bound!==0&&bound!==s.expected_images||rendered!==(bound?groups.size:0))throw Error('Incomplete reviewed image batch');
+      }
       for(const [postId,rows] of groups){
-       const p=db.prepare("SELECT p.body_html FROM posts p JOIN legacy_import_items i ON i.target_id=p.id AND i.kind='post' AND i.source=? AND i.external_id=? JOIN legacy_import_batches x ON x.source=i.source JOIN boards b ON b.id=p.board_id WHERE p.id=? AND p.secret=0 AND p.deleted=0 AND b.group_id=x.group_id").get(s.source,rows[0].source_post,postId);
+       const p=db.prepare("SELECT p.body,p.body_html FROM posts p JOIN legacy_import_items i ON i.target_id=p.id AND i.kind='post' AND i.source=? AND i.external_id=? JOIN legacy_import_batches x ON x.source=i.source JOIN boards b ON b.id=p.board_id WHERE p.id=? AND p.secret=0 AND p.deleted=0 AND b.group_id=x.group_id").get(s.source,rows[0].source_post,postId);
        if(!p||rows.some(r=>r.source_post!==rows[0].source_post))throw Error('Reviewed service image target mismatch');
-       renderImageRehearsal(p.body_html,rows,postId,new Map(rows.map(r=>[r.ordinal,r.ordinal])));
+       const rendering=hasBindings?db.prepare('SELECT * FROM legacy_service_image_renderings WHERE post_id=?').get(postId):null;
+       if(rendering){
+        const template=legacyRich(rendering.template_html);
+        if(rendering.source!==s.source||rendering.source_post!==rows[0].source_post||p.body!==rendering.rendered_body||p.body_html!==rendering.rendered_html||!template||template.html!==rendering.template_html||template.text!==rendering.template_body)throw Error('Reviewed image rendering mismatch');
+        const linked=db.prepare('SELECT l.*,a.state,a.bytes,a.image_mime,a.name AS actual_name,a.object_key AS actual_key,a.post_id AS actual_post,a.uploader_id FROM legacy_service_image_bindings l LEFT JOIN attachments a ON a.id=l.attachment_id WHERE l.post_id=? ORDER BY l.ordinal').all(postId);
+        if(linked.length!==rows.length||linked.some((l,i)=>{const r=rows[i],key=imageObjectIdentity(s.source,r);return l.source!==s.source||l.source_post!==r.source_post||l.ordinal!==r.ordinal||l.actor_id!==rendering.actor_id||l.state!=='active'||l.bytes!==r.bytes||l.image_mime!==r.mime||l.actual_post!==postId||l.uploader_id!==l.actor_id||l.object_key!==key.object_key||l.name!==key.name||l.actual_key!==key.object_key||l.actual_name!==key.name}))throw Error('Reviewed image attachment mismatch');
+        const result=renderImageRehearsal(rendering.template_html,rows,postId,new Map(linked.map(l=>[l.ordinal,l.attachment_id])));
+        if(result.html!==p.body_html||result.text!==p.body)throw Error('Reviewed image body mismatch');
+       }else{
+        if(hasBindings&&db.prepare('SELECT 1 FROM legacy_service_image_bindings WHERE post_id=?').get(postId))throw Error('Incomplete reviewed image binding');
+        renderImageRehearsal(p.body_html,rows,postId,new Map(rows.map(r=>[r.ordinal,r.ordinal])));
+       }
       }
      }
+     if(hasBindings&&db.prepare("SELECT 1 FROM attachments a JOIN posts p ON p.id=a.post_id JOIN boards b ON b.id=p.board_id JOIN legacy_import_batches x ON x.group_id=b.group_id JOIN legacy_review_service_stages s ON s.source=x.source WHERE NOT EXISTS(SELECT 1 FROM legacy_service_image_bindings l WHERE l.attachment_id=a.id AND l.source=x.source AND l.post_id=p.id) LIMIT 1").get())throw Error('Unexpected private service attachment');
+     if(hasBindings&&db.prepare('SELECT 1 FROM legacy_service_image_renderings r WHERE NOT EXISTS(SELECT 1 FROM legacy_service_image_requirements i WHERE i.post_id=r.post_id AND i.source=r.source AND i.source_post=r.source_post) LIMIT 1').get())throw Error('Unexpected private image rendering');
     }
    }
   }

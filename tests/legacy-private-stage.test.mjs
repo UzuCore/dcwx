@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync,backup} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {readFileSync,readdirSync,mkdtempSync,writeFileSync,rmSync,existsSync,mkdirSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -12,6 +12,7 @@ import {applyImport} from '../scripts/legacy-import.mjs';
 import {reconcileIdentities,buildMaterialization,runMaterialize,runReconcile,upgradeReview} from '../scripts/legacy-review-activate.mjs';
 import {loadPackage,scopeIntakePlan,runIntake} from '../scripts/legacy-attachment-intake.mjs';
 import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehearsal} from '../scripts/legacy-review-images.mjs';
+import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
 const schema=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort().map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
@@ -246,6 +247,19 @@ test('verified editor image package binds each original image occurrence to held
  const raw=fixture(true),data=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jk0sAAAAASUVORK5CYII=','base64'),sha=hash(data);
  const sourcePost=raw.content.writes.find(w=>w.row.wr_id===5).row;
  sourcePost.wr_content='<p>Safe <img src="/data/editor/a/one.png" alt="One &amp; two" width="100"> <img src="https://example.invalid/data/editor/a/one.png" alt="Repeated"></p>';
+ // Same-post ordinary attachments retain the separate private intake policy.
+ const normal=Buffer.from('ordinary attachment fixture'),normalSha=hash(normal),held=Buffer.from('held secret attachment fixture'),heldSha=hash(held);
+ raw.content.boards[0].row.bo_download_level=1;
+ sourcePost.wr_file=1;
+ Object.assign(raw.content.attachments[0],{sha256:heldSha,bytes:held.length});
+ raw.content.attachments.push({source_board:'free',source_id:5,slot:0,status:'verified_local',sha256:normalSha,bytes:normal.length});
+ const am=JSON.parse(raw.attachmentManifest);
+ am.boards.free.policy.bo_download_level=1;am.boards.free.posts=2;am.boards.free.comments=4;
+ Object.assign(am.files[0],{sha256:heldSha,bytes:held.length,blob:'objects/'+heldSha+'.blob',above_ordinary_limit:false});
+ am.files.push({...am.files[0],source_id:5,source_post_id:5,source_path:'free/normal.bin',original_name:'Normal.bin',restricted_thread:false,sha256:normalSha,bytes:normal.length,blob:'objects/'+normalSha+'.blob'});
+ Object.assign(am.summary,{files:2,unique_objects:2,logical_bytes:normal.length+held.length,unique_bytes:normal.length+held.length});
+ raw.attachmentManifest=bytes(am);raw.attachmentSha=hash(raw.attachmentManifest);
+ raw.attachmentComplete=bytes({format:'cloudboard-private-attachment-complete-v1',manifest_sha256:raw.attachmentSha,files:2,unique_objects:2,unique_bytes:am.summary.unique_bytes,remote_uploaded:false});
  raw.reviewSha=hash(bytes(reviewContent(raw.content)));
  const im=JSON.parse(raw.imageManifest);
  im.review_sha256=raw.reviewSha;
@@ -266,14 +280,14 @@ test('verified editor image package binds each original image occurrence to held
  const handle=loadReviewedImages(review,source,pkg,raw.imageSha);
  assert.deepEqual(handle.summary,{objects:1,verified_objects:1,unsupported_objects:0,bytes:data.length});
  assert.equal(buildMaterialization(review,source,plan.digest,540).summary.ready_posts,0);
- assert.equal(buildMaterialization(review,source,plan.digest,540,undefined,{imagePackage:handle}).summary.ready_posts,0);
- const result=buildMaterialization(review,source,plan.digest,540,undefined,{imagePackage:handle,presentation:true});
+ assert.equal(buildMaterialization(review,source,plan.digest,540,undefined,{imagePackage:handle,attachments:true}).summary.ready_posts,0);
+ const result=buildMaterialization(review,source,plan.digest,540,undefined,{imagePackage:handle,presentation:true,attachments:true});
  assert.equal(result.summary.ready_posts,1);assert.equal(result.summary.ready_comments,1);assert.equal(result.summary.compatible_inline_posts,1);assert.equal(result.summary.required_images,2);assert.equal(result.summary.required_image_bytes,2*data.length);
  assert.equal(result.proof.images.length,2);assert.equal(result.proof.images[0].sha256,sha);assert.equal(result.proof.images[0].alt,'One & two');
  assert.notEqual(result.proof.images[0].marker,result.proof.images[1].marker);
- assert.throws(()=>applyImport(target,result.plan,1,review,{reviewedPresentation:true}),/reviewed_content_body/);
- assert.throws(()=>applyImport(target,result.plan,1,review,{reviewedPresentation:true,imagePackage:handle}),/presentation_approval_required/);
- const opts={reviewedPresentation:true,imagePackage:handle,presentationApproval:result.summary.presentation_approval_sha256};
+ assert.throws(()=>applyImport(target,result.plan,1,review,{reviewedAttachments:true,reviewedPresentation:true}),/reviewed_content_body/);
+ assert.throws(()=>applyImport(target,result.plan,1,review,{reviewedAttachments:true,reviewedPresentation:true,imagePackage:handle}),/presentation_approval_required/);
+ const opts={reviewedAttachments:true,reviewedPresentation:true,imagePackage:handle,presentationApproval:result.summary.presentation_approval_sha256};
  assert.equal(applyImport(target,result.plan,1,review,opts).posts,1);
  assert.equal(applyImport(target,result.plan,1,review,opts).status,'already_imported');
  const rows=target.prepare('SELECT * FROM legacy_service_image_requirements ORDER BY ordinal').all();
@@ -294,6 +308,47 @@ test('verified editor image package binds each original image occurrence to held
  assert.equal(convertInlineImages(sourcePost.wr_content,[...sourceRows,...Array(9).fill(sourceRows[0])],verified,raw.imageSha,{presentation:true}),null);
  const secret=imageReviewRows(review,source).groups.get('free-1');
  assert.equal(convertInlineImages(raw.content.writes[0].row.wr_content,secret,verified,raw.imageSha,{presentation:true}),null);
+ const sourceFile=join(dir,'source.sqlite'),serviceFile=join(dir,'service.sqlite'),output=join(dir,'image-intake');
+ await backup(review,sourceFile);await backup(target,serviceFile);
+ if(process.platform!=='win32'){chmodSync(sourceFile,0o600);chmodSync(serviceFile,0o600)}
+ const args={snapshot:serviceFile,snapshotSha:hash(readFileSync(serviceFile)),review:sourceFile,reviewSha:hash(readFileSync(sourceFile)),packagePath:pkg,manifestSha:raw.imageSha,source,batchSha:target.prepare('SELECT digest FROM legacy_import_batches WHERE source=?').get(source).digest,actor:1};
+ assert.equal((await runImageIntake(args)).images,2);assert.ok(!existsSync(output));
+ assert.throws(()=>target.prepare("INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes,image_mime) VALUES(?,1,'unreviewed','unreviewed.png',?,'image/png')").run(post.id,data.length),/attachment_board_limit/);
+ await assert.rejects(runImageIntake({...args,actor:2}),/active_admin_required/);
+ await assert.rejects(runImageIntake({...args,batchSha:'f'.repeat(64)}),/image_intake_batch/);
+ await assert.rejects(runImageIntake({...args,output,confirm:'stage-private'}),/image_intake_confirmation/);
+ const stage=await runImageIntake({...args,output,confirm:'stage-local-images'});
+ assert.equal(stage.images,2);assert.equal(stage.bytes,2*data.length);assert.equal(stage.local_r2_verified,true);
+ assert.equal(stage.quota_after-stage.quota_before,2*data.length);
+ assert.equal(hash(readFileSync(serviceFile)),args.snapshotSha);assert.equal(hash(readFileSync(sourceFile)),args.reviewSha);
+ assert.equal(hash(readFileSync(join(output,'review.sqlite'))),stage.database_sha256);
+ const final=new DatabaseSync(join(output,'review.sqlite'));
+ try{
+  verifyDatabase(final);const actual=final.prepare('SELECT l.attachment_id,a.state,a.bytes,a.image_mime FROM legacy_service_image_bindings l JOIN attachments a ON a.id=l.attachment_id ORDER BY l.ordinal').all();
+  assert.equal(actual.length,2);assert.ok(actual.every(a=>a.state==='active'&&a.bytes===data.length&&a.image_mime==='image/png'));
+  const body=final.prepare('SELECT body,body_html FROM posts WHERE id=?').get(post.id);
+  assert.ok(actual.every(a=>body.body_html.includes('/media/'+post.id+'/'+a.attachment_id+'"')));assert.ok(!body.body_html.includes('[Legacy image pending'));
+  assert.equal(final.prepare('SELECT used_bytes FROM storage_quota').get().used_bytes,stage.quota_after);
+  assert.throws(()=>final.prepare("UPDATE attachments SET state='deleting' WHERE id=?").run(actual[0].attachment_id),/legacy_review_private_hold/);
+  assert.throws(()=>final.prepare('DELETE FROM attachments WHERE id=?').run(actual[0].attachment_id),/legacy_review_private_hold/);
+  assert.throws(()=>final.prepare("UPDATE posts SET body='forged' WHERE id=?").run(post.id),/legacy_review_private_hold/);
+  assert.throws(()=>final.prepare("UPDATE boards SET enabled=1 WHERE slug='patch'").run(),/legacy_review_private_hold/);
+ }finally{final.close()}
+ const ordinaryPackage=join(dir,'ordinary'),ordinaryObjects=join(ordinaryPackage,'objects'),ordinaryOutput=join(dir,'ordinary-intake');
+ mkdirSync(ordinaryPackage,{mode:0o700});mkdirSync(ordinaryObjects,{mode:0o700});
+ writeFileSync(join(ordinaryPackage,'manifest.json'),raw.attachmentManifest,{mode:0o600});writeFileSync(join(ordinaryPackage,'complete.json'),raw.attachmentComplete,{mode:0o600});
+ writeFileSync(join(ordinaryObjects,normalSha+'.blob'),normal,{mode:0o600});writeFileSync(join(ordinaryObjects,heldSha+'.blob'),held,{mode:0o600});
+ const ordinaryArgs={snapshot:join(output,'review.sqlite'),packagePath:ordinaryPackage,source,manifestSha:raw.attachmentSha,batchSha:args.batchSha,actor:1};
+ assert.equal((await runIntake(ordinaryArgs)).eligible,1);
+ const ordinary=await runIntake({...ordinaryArgs,output:ordinaryOutput,confirm:'stage-reviewed-files'});assert.equal(ordinary.files,1);assert.equal(ordinary.excluded_package_files,1);
+ const combined=new DatabaseSync(join(ordinaryOutput,'review.sqlite'),{readOnly:true});
+ try{verifyDatabase(combined);assert.equal(combined.prepare('SELECT COUNT(*) AS n FROM attachments').get().n,2);assert.equal(combined.prepare('SELECT used_bytes FROM storage_quota').get().used_bytes,stage.quota_after+normal.length)}finally{combined.close()}
+ assert.equal((await runIntake({...ordinaryArgs,output:ordinaryOutput,confirm:'stage-reviewed-files',cancel:true})).removed,1);
+ await assert.rejects(runImageIntake({...args,output,confirm:'stage-local-images'}),/new_private_output_required/);
+ const limited=join(dir,'limited.sqlite');await backup(target,limited);if(process.platform!=='win32')chmodSync(limited,0o600);
+ const small=new DatabaseSync(limited);small.prepare('UPDATE storage_quota SET max_bytes=1 WHERE id=1').run();small.close();
+ await assert.rejects(runImageIntake({...args,snapshot:limited,snapshotSha:hash(readFileSync(limited)),output:join(dir,'quota-refused'),confirm:'stage-local-images'}),/attachment_storage_limit/);
+ assert.ok(!existsSync(join(dir,'quota-refused')));
  assert.throws(()=>loadReviewedImages(review,source,pkg,'f'.repeat(64)),/editor_manifest_identity/);
  writeFileSync(blob,Buffer.alloc(data.length,0));assert.throws(()=>loadReviewedImages(review,source,pkg,raw.imageSha),/editor_object_hash/);
 });

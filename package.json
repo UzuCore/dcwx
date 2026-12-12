@@ -1,6 +1,6 @@
 {
   "name": "cloudboard",
-  "version": "0.35.0-dev.21",
+  "version": "0.35.0-dev.22",
   "private": true,
   "type": "module",
   "scripts": {
@@ -38,6 +38,7 @@
     "review:gnuboard5-content": "node scripts/gnuboard5-content-review.mjs",
     "stage:legacy-private": "node scripts/legacy-private-stage.mjs",
     "reconcile:legacy": "node scripts/legacy-review-activate.mjs",
+    "intake:legacy-images": "node scripts/legacy-image-intake.mjs",
     "backup:verify": "node scripts/backup.mjs verify"
   },
   "dependencies": {

@@ -101,8 +101,22 @@ export function loadReviewedImages(db,source,packagePath,manifestSha){
   if(info&&info.mime===mimeFor[obj.signature])verified.set(sha,{...info,bytes:b.length});else unsupported.add(sha);
  }
  const handle=Object.freeze({source,manifestSha,summary:Object.freeze({objects:objects.size,verified_objects:verified.size,unsupported_objects:unsupported.size,bytes:total})});
- loadedPackages.set(handle,{db,source,groups,verified,manifestSha});
+ loadedPackages.set(handle,{db,source,groups,verified,manifestSha,root});
  return handle;
+}
+export function reviewedImageBytes(db,source,handle,requirement){
+ const p=loadedPackages.get(handle);
+ check(p&&p.db===db&&p.source===source&&p.manifestSha===requirement.manifest_sha256,'editor_package_context');
+ const ref=p.groups.get(requirement.source_post)?.[requirement.ordinal-1],info=p.verified.get(requirement.sha256);
+ check(ref&&ref.ordinal===requirement.ordinal&&ref.sha256===requirement.sha256&&ref.source_url_sha256===requirement.source_url_sha256&&ref.bytes===requirement.bytes&&ref.alt===requirement.alt&&info&&info.mime===requirement.mime&&info.width===requirement.width&&info.height===requirement.height,'editor_image_requirement');
+ const b=read(join(p.root,'objects',ref.sha256+'.blob'),MAX_IMAGE_BYTES,ref.bytes);
+ check(hash(b)===ref.sha256,'editor_object_hash');
+ return b;
+}
+export function imageObjectIdentity(source,r){
+ const ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[r.mime];
+ check(ext&&hex(r.manifest_sha256)&&hex(r.sha256)&&int(r.ordinal,1,10),'editor_object_identity');
+ return {object_key:'legacy-image/'+hash(JSON.stringify([source,r.source_post,r.ordinal,r.manifest_sha256,r.sha256])),name:'legacy-image-'+r.ordinal+'.'+ext};
 }
 export function reviewedInlineRich(db,source,handle,postId,raw,options){
  const p=loadedPackages.get(handle);

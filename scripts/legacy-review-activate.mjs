@@ -147,7 +147,7 @@ function privateFile(path,limit,expected){
  const bytes=readFileSync(p);check(bytes.length===st.size&&hex(expected)&&hash(bytes)===expected,'reviewed_input_hash_mismatch');
  return {path:p,bytes};
 }
-function openReview(path,expected){
+export function openReview(path,expected){
  const p=privateFile(path,64*1024**2,expected).path;
  check(!['-wal','-shm','-journal'].some(s=>existsSync(p+s)),'review_not_static');
  const db=new DatabaseSync(p,{readOnly:true,allowExtension:false});try{checkCurrentSchema(db);verifyDatabase(db);return db}catch(e){db.close();throw e}
@@ -168,15 +168,16 @@ export async function upgradeReview({review,reviewSha,output,confirm}){
  const db=new DatabaseSync(p,{readOnly:true,allowExtension:false});
  const dir=mkdtempSync(join(dirname(p),'.cb-upgrade-')),copy=join(dir,'copy.sqlite');
  try{
-  const oldSchema=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_file_requirements'").get()?'0034_legacy_service_file_requirements.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_review_admin_links'").get()?'0033_legacy_review_identity.sql':'0032_legacy_private_review.sql';
+  const oldSchema=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_image_requirements'").get()?'0035_legacy_service_images.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_file_requirements'").get()?'0034_legacy_service_file_requirements.sql':db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_review_admin_links'").get()?'0033_legacy_review_identity.sql':'0032_legacy_private_review.sql';
   checkCurrentSchema(db,oldSchema);verifyDatabase(db);
   await backup(db,copy);
   const next=new DatabaseSync(copy);try{
    next.exec('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE');
    try{
     if(oldSchema==='0032_legacy_private_review.sql')next.exec(readFileSync(new URL('../migrations/0033_legacy_review_identity.sql',import.meta.url),'utf8'));
-    if(oldSchema!=='0034_legacy_service_file_requirements.sql')next.exec(readFileSync(new URL('../migrations/0034_legacy_service_file_requirements.sql',import.meta.url),'utf8'));
-    next.exec(readFileSync(new URL('../migrations/0035_legacy_service_images.sql',import.meta.url),'utf8'));
+    if(oldSchema<'0034_legacy_service_file_requirements.sql')next.exec(readFileSync(new URL('../migrations/0034_legacy_service_file_requirements.sql',import.meta.url),'utf8'));
+    if(oldSchema<'0035_legacy_service_images.sql')next.exec(readFileSync(new URL('../migrations/0035_legacy_service_images.sql',import.meta.url),'utf8'));
+    next.exec(readFileSync(new URL('../migrations/0036_legacy_image_bindings.sql',import.meta.url),'utf8'));
     checkCurrentSchema(next);verifyDatabase(next);next.exec('COMMIT');
    }catch(e){next.exec('ROLLBACK');throw e}
    await save(next,output);
