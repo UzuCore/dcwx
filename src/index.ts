@@ -1578,7 +1578,7 @@ app.get('/admin/users/:id',async c=>{
  if(!u||u.role==='admin')return error(c,'관리자 계정은 보호됩니다.',403);
  const info='<p>이메일: '+e(u.email)+' · '+(u.email_verified_at?'인증 완료':'미인증')+' · 상태: '+e(memberState(u,now()))+'</p><p class="muted">가입일 '+fmtDate(u.created_at)+' · 등급 '+e(u.level)+' · 현재 포인트 '+e(u.point_balance.toLocaleString('ko-KR'))+' P · '+link('/admin/points?user_id='+u.id,'포인트 내역')+'</p>';
  if(u.withdrawn_at!==null)return page(c,'탈퇴 회원 관리',info+'<p>탈퇴 요청일: '+fmtDate(u.withdrawn_at)+' · 복구 기한: '+fmtDate(u.withdrawn_at+RECOVERY_SECONDS)+'</p><p class="muted">일반 회원 활성화로 탈퇴를 우회할 수 없습니다. 본인 복구 허용 여부만 변경할 수 있습니다.</p>'+form('/admin/users/'+u.id+'/recovery',token(c),'<input type="hidden" name="withdrawn_at" value="'+u.withdrawn_at+'">'+radioOptions('본인 복구','blocked',[[0,'허용'],[1,'차단']],u.recovery_blocked)+button('복구 정책 저장')),200,true);
- return page(c,'회원 수정',info+form('/admin/users/'+u.id,token(c),input('아이디','username',u.username,'text','readonly')+input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+select('등급','level',levels.slice(1,10),u.level)+radioOptions('상태','active',[[1,'정상'],[0,'차단']],u.active)+button('저장')),200,true);
+ return page(c,'회원 수정',info+'<p>'+link('/admin/staff/member/'+u.id,'회원별 위임 권한 관리','btn secondary')+'</p>'+form('/admin/users/'+u.id,token(c),input('아이디','username',u.username,'text','readonly')+input('닉네임','display_name',u.display_name,'text','required maxlength="40"')+select('등급','level',levels.slice(1,10),u.level)+radioOptions('상태','active',[[1,'정상'],[0,'차단']],u.active)+button('저장')),200,true);
 });
 app.post('/admin/users/:id',async c=>{
  const id=idOf(c.req.param('id')),u=await one<User>(c,'SELECT id,role,withdrawn_at FROM users WHERE id=?',id);

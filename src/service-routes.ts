@@ -4,8 +4,9 @@ import {escapeHtml as e} from './security.ts';
 import {staffMenuListSql} from './group-access-routes.ts';
 import {itemAnySql} from './staff-item-access.ts';
 import {presentationAnySql} from './board-presentation.ts';
+import {staffMemberPath,staffMemberReturn,staffMemberSql,staffMemberGrantsSql,staffOverviewSql,staffTargetsSql,staffMemberGroupsSql,staffMemberMarkup,type StaffMember,type StaffMemberGrant,type StaffOverviewRow,type StaffTarget,type StaffGroup} from './staff-overview.ts';
 import {radioOptions,input,area,select,button,form,link,table,fmtDate,type Board} from './views.ts';
-import {grantInput,inquiryStaffGate,boardStaffGate,staffBoardListSql,staffPostListSql,staffPinSql,inquiryAnswerSql,inquiryList,inquiryDetail,pollInput,pollVoteSql,pollDetail,pollCounts,authorPolicy,authorPolicyForm,authorPolicyFields,defaultAuthorPolicy,selectedBoards,type Inquiry,type Grant,type Poll} from './community-services.ts';
+import {grantInput,inquiryStaffGate,boardStaffGate,staffBoardListSql,staffNoticeFilters,staffNoticePageSql,staffNoticePageArgs,staffNoticePage,staffNoticeUrl,staffPinSql,inquiryAnswerSql,inquiryList,inquiryDetail,pollInput,pollVoteSql,pollDetail,pollCounts,authorPolicy,authorPolicyForm,authorPolicyFields,defaultAuthorPolicy,selectedBoards,type Inquiry,type Grant,type Poll,type StaffNoticeRow} from './community-services.ts';
 
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>};
 const now=()=>Math.floor(Date.now()/1000);
@@ -32,18 +33,20 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
  });
  app.get('/staff/boards/:id',async c=>{
   const v=viewer(c),id=idOf(c.req.param('id'));if(!v||!id)return error(c,'접근 권한이 없습니다.',403);
-  const b=await one<{name:string}>(c,'SELECT b.name FROM boards b WHERE b.id=? AND '+boardStaffGate,id,v.id);
-  if(!b)return error(c,'접근 권한이 없습니다.',403);
-  const rows=await all<{id:number;title:string;pinned:number;bulk_revision:number}>(c,staffPostListSql,id,v.id);
-  return page(c,b.name+' 공지 관리','<p class="muted">최근 공개·무료 열람 글 50개만 관리할 수 있습니다. 비밀글·유료 제한 글, 삭제·이동·회원 관리는 허용되지 않습니다.</p>'+table(['제목','상태','관리'],rows.map(p=>[e(p.title),p.pinned?'공지':'일반',form('/staff/boards/'+id+'/pin',token(c),'<input type="hidden" name="post_id" value="'+p.id+'"><input type="hidden" name="revision" value="'+p.bulk_revision+'"><input type="hidden" name="pinned" value="'+(p.pinned?0:1)+'">'+button(p.pinned?'공지 해제':'공지 설정'))]))+link('/staff','위임 관리','btn secondary'));
+  const filters=staffNoticeFilters(c.req.query('mode'),c.req.query('q'),c.req.query('before'));if(!filters)return error(c,'검색 조건을 확인하세요.');
+  const rows=await all<StaffNoticeRow>(c,staffNoticePageSql(filters.mode,!!filters.q),...staffNoticePageArgs(id,v.id,filters));
+  const name=rows.find(r=>r.id===0)?.board_name;if(name===null||name===undefined)return error(c,'접근 권한이 없습니다.',403);
+  const {posts,next}=staffNoticePage(rows),path='/staff/boards/'+id,back='<input type="hidden" name="mode" value="'+e(filters.mode)+'"><input type="hidden" name="q" value="'+e(filters.q)+'">'+(filters.before===Number.MAX_SAFE_INTEGER?'':'<input type="hidden" name="before" value="'+filters.before+'">');
+  return page(c,name+' 공지 관리','<p class="muted">공개·무료 열람 글만 관리합니다. 제목 검색과 공지 필터를 이용할 수 있으며 비밀글·유료 제한 글, 삭제·이동·회원 관리는 허용되지 않습니다.</p><form method="get" action="'+path+'"><div class="form-grid">'+input('제목 검색','q',filters.q,'search','maxlength="80"')+radioOptions('글 종류','mode',[['all','전체'],['pinned','공지']],filters.mode)+'</div>'+button('검색')+'</form>'+table(['제목','상태','관리'],posts.map(p=>[e(p.title),p.pinned?'공지':'일반',form(path+'/pin',token(c),back+'<input type="hidden" name="post_id" value="'+p.id+'"><input type="hidden" name="revision" value="'+p.bulk_revision+'"><input type="hidden" name="pinned" value="'+(p.pinned?0:1)+'">'+button(p.pinned?'공지 해제':'공지 설정'))]))+'<div class="pagination">'+(filters.before!==Number.MAX_SAFE_INTEGER?link(staffNoticeUrl(id,filters,Number.MAX_SAFE_INTEGER),'처음'):'')+(next?link(staffNoticeUrl(id,filters,next),'다음 검색 구간'):'')+'</div>'+link('/staff','위임 관리','btn secondary'));
  });
  app.post('/staff/boards/:id/pin',async c=>{
   const v=viewer(c),id=idOf(c.req.param('id')),post=idOf(field(c,'post_id')),revision=Number(field(c,'revision')),raw=field(c,'pinned');
   if(!v||!id||!post||!/^\d{1,16}$/.test(field(c,'revision'))||!Number.isSafeInteger(revision)||!['0','1'].includes(raw))return error(c,'요청 조건을 확인하세요.',403);
+  const filters=staffNoticeFilters(field(c,'mode')||undefined,field(c,'q')||undefined,field(c,'before')||undefined);if(!filters)return error(c,'검색 조건을 확인하세요.');
   if(!await rate(c,'staff-pin:'+v.id,30,3600))return error(c,'요청이 너무 많습니다.',429);
   const pin=Number(raw),results=await c.env.DB.batch([stmt(c,staffPinSql,pin,post,id,revision,pin,v.id),staffAudit(c,pin?'staff.pin':'staff.unpin',String(post))]);
   if(!results[0].results.length)return error(c,'권한 또는 게시글 상태가 변경되었습니다.',409);
-  return redirect(c,'/staff/boards/'+id);
+  return redirect(c,staffNoticeUrl(id,filters));
  });
  app.get('/account/inquiries',async c=>{
   const v=viewer(c);if(!v||isAdmin(c))return error(c,'일반 회원만 문의할 수 있습니다.',403);
@@ -106,22 +109,32 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
  });
  // The existing /admin/* middleware must be registered before mounting this module.
  app.get('/admin/staff',async c=>{
-  const grants=await all<Grant&{username:string}>(c,'SELECT g.*,u.username FROM staff_grants g JOIN users u ON u.id=g.user_id ORDER BY g.user_id,g.capability,g.scope_id LIMIT 500');
+  const rawAfter=c.req.query('after'),after=idOf(rawAfter);if(rawAfter!==undefined&&!after)return error(c,'회원 목록 조건을 확인하세요.');
+  const result=await c.env.DB.batch([stmt(c,'SELECT g.*,u.username FROM staff_grants g JOIN users u ON u.id=g.user_id ORDER BY g.user_id,g.capability,g.scope_id LIMIT 500'),stmt(c,staffOverviewSql,after)]);
+  const grants=result[0].results as (Grant&{username:string})[],members=result[1].results as StaffOverviewRow[],rows=members.slice(0,50);
+  const overview='<h2>회원별 통합 권한 관리</h2><p class="muted">문의·공지·메뉴·FAQ·설문·게시판 표시 위임을 회원별로 한 화면에서 관리합니다.</p>'+link('/admin/users?role=member&status=1','회원 검색 및 선택','btn secondary')+table(['회원','닉네임','권한 수','관리'],rows.map(u=>[e(u.username)+' (#'+u.id+')',e(u.display_name),e(u.n),link(staffMemberPath(u.id),'권한 관리')]))+'<div class="pagination">'+(after?link('/admin/staff','처음'):'')+(members.length>50?link('/admin/staff?after='+rows.at(-1)!.id,'다음'):'')+'</div>';
   const label=(k:string)=>k==='inquiry'?'문의 답변':k==='board'?'게시판 공지':'그룹 공지';
-  return page(c,'위임 권한 관리',table(['회원','권한','범위 ID','관리'],grants.map(g=>[e(g.username),e(label(g.capability)),e(g.scope_id),form('/admin/staff/revoke',token(c),'<input type="hidden" name="user_id" value="'+g.user_id+'"><input type="hidden" name="capability" value="'+e(g.capability)+'"><input type="hidden" name="scope_id" value="'+g.scope_id+'">'+button('회수'))]))+'<h2>권한 추가</h2>'+form('/admin/staff',token(c),'<div class="form-grid">'+input('회원 ID','user_id','','number','required min="1"')+radioOptions('권한','capability',[['inquiry','문의 답변'],['board','게시판 공지'],['group','그룹 공지']],'inquiry')+input('범위 ID (문의는 0)','scope_id',0,'number','required min="0"')+'</div>'+button('위임'))+'<p class="muted">최고관리자 권한은 위임하지 않습니다. 게시판·그룹 권한은 공개 글 공지 설정·해제로 제한합니다.</p>'+link('/staff','위임 관리 화면','btn secondary'),200,true);
+  return page(c,'위임 권한 관리',overview+'<h2>문의·공지 위임 내역</h2>'+table(['회원','권한','범위 ID','관리'],grants.map(g=>[link(staffMemberPath(g.user_id),g.username),e(label(g.capability)),e(g.scope_id),form('/admin/staff/revoke',token(c),'<input type="hidden" name="user_id" value="'+g.user_id+'"><input type="hidden" name="capability" value="'+e(g.capability)+'"><input type="hidden" name="scope_id" value="'+g.scope_id+'">'+button('회수'))]))+'<h2>권한 추가</h2>'+form('/admin/staff',token(c),'<div class="form-grid">'+input('회원 ID','user_id','','number','required min="1"')+radioOptions('권한','capability',[['inquiry','문의 답변'],['board','게시판 공지'],['group','그룹 공지']],'inquiry')+input('범위 ID (문의는 0)','scope_id',0,'number','required min="0"')+'</div>'+button('위임'))+'<p class="muted">최고관리자 권한은 위임하지 않습니다. 게시판·그룹 권한은 공개 글 공지 설정·해제로 제한합니다.</p>'+link('/staff','위임 관리 화면','btn secondary'),200,true);
+ });
+ app.get('/admin/staff/member/:id',async c=>{
+  const id=idOf(c.req.param('id'));if(!id)return error(c,'회원을 확인하세요.');
+  const member=await one<StaffMember>(c,staffMemberSql,id);if(!member)return error(c,'일반 회원을 찾을 수 없습니다.',404);
+  const eligible=member.active===1&&member.withdrawn_at===null;
+  const result=await c.env.DB.batch([stmt(c,staffMemberGrantsSql,id,id,id,id),stmt(c,staffMemberGroupsSql,id),...(eligible?staffTargetsSql.map(sql=>stmt(c,sql)):[])]);
+  return page(c,'회원별 통합 권한 관리',staffMemberMarkup(member,result[0].results as StaffMemberGrant[],result.slice(2).map(r=>r.results as StaffTarget[]),result[1].results as StaffGroup[],token(c)),200,true);
  });
  app.post('/admin/staff',async c=>{
   const user=idOf(field(c,'user_id')),scope=Number(field(c,'scope_id')),kind=grantInput(field(c,'capability'),scope);
   if(!user||!kind||!/^\d{1,16}$/.test(field(c,'scope_id')))return error(c,'위임 정보를 확인하세요.');
   try{const r=await c.env.DB.batch([stmt(c,'INSERT INTO staff_grants(user_id,capability,scope_id) SELECT ?,?,? WHERE '+adminGuard+' ON CONFLICT DO NOTHING RETURNING user_id',user,kind,scope,viewer(c)!.id),staffAudit(c,'staff.grant',user+':'+kind+':'+scope)]);
   if(!r[0].results.length)return error(c,'이미 위임되었거나 권한이 변경되었습니다.',409);}catch(err){if(String(err).includes('staff_grant_invalid'))return error(c,'활성 일반 회원, 범위 ID 및 위임 한도를 확인하세요.');throw err;}
-  return redirect(c,'/admin/staff');
+  return redirect(c,staffMemberReturn(c.get('fields'),user,'/admin/staff'));
  });
  app.post('/admin/staff/revoke',async c=>{
   const user=idOf(field(c,'user_id')),scope=Number(field(c,'scope_id')),kind=grantInput(field(c,'capability'),scope);
   if(!user||!kind||!/^\d{1,16}$/.test(field(c,'scope_id')))return error(c,'위임 정보를 확인하세요.');
   await c.env.DB.batch([stmt(c,'DELETE FROM staff_grants WHERE user_id=? AND capability=? AND scope_id=? AND '+adminGuard,user,kind,scope,viewer(c)!.id),staffAudit(c,'staff.revoke',user+':'+kind+':'+scope)]);
-  return redirect(c,'/admin/staff');
+  return redirect(c,staffMemberReturn(c.get('fields'),user,'/admin/staff'));
  });
  app.get('/admin/polls',async c=>{
   const rows=await all<Poll>(c,'SELECT * FROM polls ORDER BY id DESC LIMIT 100');

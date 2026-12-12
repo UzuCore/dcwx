@@ -3,6 +3,7 @@ import type {C,Bindings,Vars} from './index.ts';
 import {escapeHtml as e} from './security.ts';
 import {radioOptions,input,select,button,form,link,table,fmtDate} from './views.ts';
 import {groupMemberInput,GROUP_MEMBER_LIMIT} from './group-access.ts';
+import {staffMemberReturn} from './staff-overview.ts';
 export const MENU_LABELS={storage:'저장소 사용량',stats:'방문 집계',polls:'설문 운영 현황',content:'사이트 콘텐츠 현황'} as const;
 export type StaffMenu=keyof typeof MENU_LABELS;
 export const staffMenu=(raw:string):StaffMenu|null=>Object.hasOwn(MENU_LABELS,raw)?raw as StaffMenu:null;
@@ -49,13 +50,13 @@ export function mountGroupAccessRoutes(app:Hono<{Bindings:Bindings;Variables:Var
    const r=await c.env.DB.batch([stmt(c,'INSERT INTO group_members(group_id,user_id) SELECT ?,? WHERE EXISTS(SELECT 1 FROM board_groups WHERE id=?) AND '+adminGuard+' ON CONFLICT DO NOTHING RETURNING user_id',id,user,id,uid(c)),audit(c,'group.grant',id+':'+user)]);
    if(!r[0].results.length)return error(c,'이미 허용된 회원이거나 권한을 확인할 수 없습니다.',409);
   }catch(err){if(String(err).includes('group_member_invalid'))return error(c,'활성 일반 회원 또는 허용 한도를 확인하세요.',409);throw err;}
-  return redir(c,'/admin/group-access/'+id);
+  return redir(c,staffMemberReturn(c.get('fields'),user,'/admin/group-access/'+id));
  });
  app.post('/admin/group-access/:id/revoke',async c=>{
   const id=idOf(c.req.param('id')),user=idOf(field(c,'user_id'));
   if(!id||!user)return error(c,'그룹과 회원을 확인하세요.');
   await c.env.DB.batch([stmt(c,'DELETE FROM group_members WHERE group_id=? AND user_id=? AND '+adminGuard,id,user,uid(c)),audit(c,'group.revoke',id+':'+user)]);
-  return redir(c,'/admin/group-access/'+id);
+  return redir(c,staffMemberReturn(c.get('fields'),user,'/admin/group-access/'+id));
  });
  app.get('/admin/staff-menus',async c=>{
   const rows=await all<{user_id:number;username:string;menu:StaffMenu}>(c,'SELECT m.user_id,u.username,m.menu FROM staff_menu_grants m JOIN users u ON u.id=m.user_id ORDER BY m.user_id,m.menu LIMIT 500');
@@ -69,12 +70,12 @@ export function mountGroupAccessRoutes(app:Hono<{Bindings:Bindings;Variables:Var
    const r=await c.env.DB.batch([stmt(c,'INSERT INTO staff_menu_grants(user_id,menu) SELECT ?,? WHERE '+adminGuard+' ON CONFLICT DO NOTHING RETURNING menu',user,menu,uid(c)),audit(c,'staff.menu_grant',user+':'+menu)]);
    if(!r[0].results.length)return error(c,'이미 위임했거나 권한이 변경되었습니다.',409);
   }catch(err){if(String(err).includes('staff_menu_invalid'))return error(c,'활성 일반 회원 또는 위임 한도를 확인하세요.',409);throw err;}
-  return redir(c,'/admin/staff-menus');
+  return redir(c,staffMemberReturn(c.get('fields'),user,'/admin/staff-menus'));
  });
  app.post('/admin/staff-menus/revoke',async c=>{
   const user=idOf(field(c,'user_id')),menu=staffMenu(field(c,'menu'));if(!user||!menu)return error(c,'회원과 메뉴를 확인하세요.');
   await c.env.DB.batch([stmt(c,'DELETE FROM staff_menu_grants WHERE user_id=? AND menu=? AND '+adminGuard,user,menu,uid(c)),audit(c,'staff.menu_revoke',user+':'+menu)]);
-  return redir(c,'/admin/staff-menus');
+  return redir(c,staffMemberReturn(c.get('fields'),user,'/admin/staff-menus'));
  });
  app.get('/staff/console',async c=>{
   const rows=await all<{menu:StaffMenu}>(c,staffMenuListSql,uid(c));

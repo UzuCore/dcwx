@@ -1,4 +1,4 @@
-import {escapeHtml as e} from './security.ts';
+import {escapeHtml as e,escapeLike} from './security.ts';
 import {groupGate} from './group-access.ts';
 import {extraLabel,type ExtraLabels} from './post-extras.ts';
 import {settingsSection,settingsNav,radioOptions,checkOption,input,area,select,button,form,link,table,fmtDate} from './views.ts';
@@ -29,6 +29,31 @@ export const inquiryAnswerSql="UPDATE inquiries SET answer=?,answered_by=?,answe
 export const staffBoardListSql="SELECT b.id,b.name,b.slug FROM boards b WHERE "+boardStaffGate+" ORDER BY b.id LIMIT 100";
 export const staffPostListSql="WITH recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=? AND deleted=0 ORDER BY id DESC LIMIT 500) SELECT p.id,p.title,p.pinned,p.bulk_revision FROM recent r CROSS JOIN posts p ON p.id=r.id CROSS JOIN boards b ON b.id=p.board_id WHERE p.deleted=0 AND p.secret=0 AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1') AND "+boardStaffGate+" ORDER BY p.id DESC LIMIT 50";
 export const staffPinSql="UPDATE posts SET pinned=?,updated_at=unixepoch() WHERE id=? AND board_id=? AND bulk_revision=? AND deleted=0 AND secret=0 AND pinned<>? AND EXISTS(SELECT 1 FROM boards b WHERE b.id=posts.board_id AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1') AND "+boardStaffGate+") RETURNING id";
+// Check the board and grant once before scanning a bounded chronological window.
+// A metadata row provides a continuation even when every row in the window is secret.
+export const STAFF_NOTICE_WINDOW=500,STAFF_NOTICE_TAKE=50;
+export const staffNoticeModes=['all','pinned'] as const;
+export type StaffNoticeMode=typeof staffNoticeModes[number];
+export function staffNoticeFilters(mode:unknown,query:unknown,before:unknown){
+ if(mode!==undefined&&mode!=='all'&&mode!=='pinned'||query!==undefined&&(typeof query!=='string'||query.length>80)||before!==undefined&&(typeof before!=='string'||!/^[1-9]\d{0,15}$/.test(before)||!Number.isSafeInteger(Number(before))))return null;
+ return {mode:(mode??'all') as StaffNoticeMode,q:(query as string|undefined??'').trim(),before:before===undefined?Number.MAX_SAFE_INTEGER:Number(before)};
+}
+export function staffNoticePageSql(mode:StaffNoticeMode,search:boolean){
+ const index=mode==='pinned'?'posts_board_idx':'posts_board_recent_idx';
+ return "WITH authorized AS MATERIALIZED (SELECT b.id,b.name,(b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1') AS free FROM boards b WHERE b.id=? AND "+boardStaffGate+"),recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY "+index+" WHERE board_id=(SELECT id FROM authorized WHERE free=1) AND deleted=0 AND id<?"+(mode==='pinned'?' AND pinned=1':'')+" ORDER BY id DESC LIMIT "+STAFF_NOTICE_WINDOW+"),visible AS (SELECT p.id,p.title,p.pinned,p.bulk_revision,0 AS boundary,NULL AS board_name FROM recent r CROSS JOIN posts p ON p.id=r.id WHERE p.secret=0"+(search?" AND p.title LIKE ? ESCAPE '\\'":"")+" ORDER BY p.id DESC LIMIT "+(STAFF_NOTICE_TAKE+1)+") SELECT * FROM visible UNION ALL SELECT 0,'',0,0,CASE WHEN COUNT(*)="+STAFF_NOTICE_WINDOW+" THEN MIN(id) ELSE 0 END,(SELECT name FROM authorized) FROM recent ORDER BY id DESC";
+}
+export type StaffNoticeRow={id:number;title:string;pinned:number;bulk_revision:number;boundary:number;board_name:string|null};
+export function staffNoticePageArgs(board:number,actor:number,f:NonNullable<ReturnType<typeof staffNoticeFilters>>){
+ return [board,actor,f.before,...(f.q?['%'+escapeLike(f.q)+'%']:[])];
+}
+export function staffNoticePage(rows:StaffNoticeRow[]){
+ const visible=rows.filter(r=>r.id>0),posts=visible.slice(0,STAFF_NOTICE_TAKE);
+ return {posts,next:visible.length>STAFF_NOTICE_TAKE?posts.at(-1)!.id:rows.find(r=>r.id===0)?.boundary??0};
+}
+export function staffNoticeUrl(board:number,f:NonNullable<ReturnType<typeof staffNoticeFilters>>,before=f.before){
+ const q=new URLSearchParams();if(f.mode==='pinned')q.set('mode','pinned');if(f.q)q.set('q',f.q);if(before!==Number.MAX_SAFE_INTEGER)q.set('before',String(before));
+ return '/staff/boards/'+board+(q.size?'?'+q.toString():'');
+}
 export function inquiryList(rows:Inquiry[],base:string){
  return table(['번호','제목','등록일','상태'],rows.map(r=>[e(r.id),link(base+'/'+r.id,r.title),fmtDate(r.created_at),r.answered_at?'답변 완료':'답변 대기']));
 }

@@ -4,6 +4,7 @@ import {escapeHtml as e} from './security.ts';
 import {radioOptions,input,area,select,button,form,link,table} from './views.ts';
 import {groupMemberInput} from './group-access.ts';
 import {itemRevision} from './staff-item-access.ts';
+import {staffMemberReturn} from './staff-overview.ts';
 import {PRESENTATION_GRANT_CAP,presentationPermission,presentationEligible,presentationInput,presentationListSql,presentationDetailSql,presentationGrantSql,presentationRevokeSql,presentationWriteSql,type PresentationRow,type PresentationPermission} from './board-presentation.ts';
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>};
 const admin='/admin/staff-board-display',staff='/staff/board-display';
@@ -30,7 +31,7 @@ export function mountBoardPresentationRoutes(app:Hono<{Bindings:Bindings;Variabl
   try{
    const rows=await c.env.DB.batch([stmt(c,revoke?presentationRevokeSql:presentationGrantSql,user,board,permission,uid(c)),audit(c,revoke?'staff.board_display_revoke':'staff.board_display_grant',user+':'+board+':'+permission)]);
    if(!rows[0].results.length)return error(c,'현재 권한 상태를 확인하세요.',409);
-   return c.redirect(admin,303);
+   return c.redirect(staffMemberReturn(c.get('fields'),user,admin),303);
   }catch(err){if(String(err).includes('board_presentation_grant_invalid'))return error(c,'회원·게시판 조건 또는 권한 한도를 확인하세요.',409);throw err;}
  };
  app.post(admin,c=>grantChange(c,false));app.post(admin+'/revoke',c=>grantChange(c,true));

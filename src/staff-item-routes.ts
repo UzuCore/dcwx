@@ -3,6 +3,7 @@ import type {C,Bindings,Vars} from './index.ts';
 import {escapeHtml as e} from './security.ts';
 import {radioOptions,input,area,select,button,form,link,table} from './views.ts';
 import {groupMemberInput} from './group-access.ts';
+import {staffMemberReturn} from './staff-overview.ts';
 import {STAFF_ITEM_LIMIT,itemKind,itemPermission,itemRevision,faqText,faqEligible,pollEligible,itemListSql,faqItemSql,pollItemSql,faqWriteSql,faqHideSql,pollVisibilitySql,type ItemKind,type ItemPermission,type ItemRow} from './staff-item-access.ts';
 
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>};
@@ -38,13 +39,13 @@ export function mountStaffItemRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}
    const r=await c.env.DB.batch([stmt(c,'INSERT INTO staff_item_grants(user_id,kind,item_id,permission) SELECT ?,?,?,? WHERE '+adminGuard+' ON CONFLICT DO NOTHING RETURNING user_id',user,kind,id,permission,uid(c)),audit(c,'staff.item_grant',user+':'+kind+':'+id+':'+permission)]);
    if(!r[0].results.length)return error(c,'이미 위임되었거나 권한이 변경되었습니다.',409);
   }catch(err){if(String(err).includes('staff_item_invalid'))return error(c,'활성 일반 회원 및 현재 위임 가능 항목을 확인하세요.',409);throw err;}
-  return redir(c,adminPath);
+  return redir(c,staffMemberReturn(c.get('fields'),user,adminPath));
  });
  app.post(adminPath+'/revoke',async c=>{
   const user=groupMemberInput(field(c,'user_id')),id=groupMemberInput(field(c,'item_id')),kind=itemKind(field(c,'kind')),permission=itemPermission(field(c,'permission'));
   if(!user||!id||!kind||!permission)return error(c,'회원, 항목과 권한을 확인하세요.');
   await c.env.DB.batch([stmt(c,'DELETE FROM staff_item_grants WHERE user_id=? AND kind=? AND item_id=? AND permission=? AND '+adminGuard,user,kind,id,permission,uid(c)),audit(c,'staff.item_revoke',user+':'+kind+':'+id+':'+permission)]);
-  return redir(c,adminPath);
+  return redir(c,staffMemberReturn(c.get('fields'),user,adminPath));
  });
  app.get(staffPath,async c=>{
   const rows=await all<ItemRow>(c,itemListSql,uid(c));
