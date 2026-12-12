@@ -1,4 +1,4 @@
-# 그누보드5 전용 오프라인 컨버터 (12차)
+# 그누보드5 전용 오프라인 컨버터 (13차)
 
 ## 범위
 
@@ -333,6 +333,14 @@ pnpm migrate:legacy --review=D:/private/source-review.sqlite --review-sha=APPROV
 필요할 때 검증된 대응 목록 `--mapping=D:/private/approved-identities.json --mapping-sha=APPROVED_MAPPING_SHA256`을 추가합니다. 기본 미리보기는 원본 호환 수량, 연결된 작성자 및 실제 준비 수량을 구분하고, 영구 중간 검토본을 만들지 않습니다. 미리보기는 대상 운영 계정 확인이나 일반 첨부 본체 전송을 의미하지 않습니다. 출력은 동일 승인 자료에 `--snapshot=D:/private/original-target.sql --snapshot-sha=APPROVED_TARGET_SHA256 --output=D:/private/final-review --confirm=stage-private-complete` 및 필요 시 `--presentation-sha=APPROVED_SHA256`을 추가합니다. 대상 SQL은 신뢰할 수 있는 최신 스키마의 로컬 백업이어야 합니다. 원본과 대상 계정 대응 검증은 기존 도구와 동일합니다. 전체 자료를 변환할 수 없으면 complete 모드는 실패하고, 명시 stage-private-subset은 로컬 일부 검증 전용입니다.
 
 새 출력에는 최종 review.sqlite, 검증된 이미지가 있으면 image-r2/, 일반 첨부가 있으면 attachment-objects/, 완료 complete.json만 남깁니다. 각각의 로컬 저장 형식은 기존 도구와 동일하며 두 저장소를 운영 R2에 병합한 배포본은 아닙니다. 실제 파일 요구·연결·예약 및 DB 무결성 검사 후에만 완료 영수증이 생성됩니다. 임시 작업은 비공개 상위 폴더에서 수행하고 정상 종료 및 일반 예외 시 삭제합니다. 기존 출력 덮어쓰기 및 운영 공개는 제공하지 않습니다. 강제 종료의 미완성 폴더는 완료 영수증이 없으면 검토 후 폐기합니다. 기존 사용자/관리자 및 비밀·제한 글을 임의로 공개하거나 회원을 생성하지 않습니다.
+
+### 비활성 회원 보존 모드 (0038)
+
+실제 원본의 작성자를 확인할 수 없는 경우 임의로 관리자나 다른 회원에게 글을 귀속시키지 않습니다. 통합 도구에 명시적으로 `--archive-members=inactive`를 추가하면 승인된 원본 검토 DB의 전체 회원별 고유 번호, 원래 이름·등급·포인트·가입 시간·상태 메타데이터를 보존하고, 새 대상 DB에 별도의 비활성 보존용 사용자 행을 생성합니다. 원래 아이디는 `legacy_archived_members`에 보존하며 로그인용 ID와 이메일은 충돌 검증된 별도의 `legacy_` 식별자 및 `invalid.test` 주소로 구성합니다. 비밀번호나 실제 이메일 주소를 가져오지 않습니다.
+
+이 옵션은 기존 확인된 신원 연결 또는 `--mapping`과 동시에 사용할 수 없습니다. 보존용 레코드는 모두 inactive, member, level 1, point 0, email 미인증, 메시지/알림 차단 상태입니다. 과거 관리자나 탈퇴 회원도 자동 활성화되지 않으며 기존 계정에 대한 권한·포인트·비밀번호 변경이 없습니다. DB 보호 규칙으로 보존용 계정의 일반 수정·활성화·세션·삭제 및 일반 게시판 글쓰기를 거부합니다. 원본 배치에 대한 승인된 오프라인 생성 과정에서만 비활성 작성자를 연결하고, 검토본 저장 전에 모든 배치를 비공개로 봉인합니다.
+
+미리보기의 `archived_members`와 `attribution_mode`는 소유권이 확인된 `linked_members`와 다릅니다. 실제 원본의 일부 게시글을 정상 테이블에 옮기는 로컬 검증은 `--confirm=stage-private-subset` 및 필요한 서식 승인 해시로 실행할 수 있습니다. 기존 원본은 별도로 유지해야 하며 누락·비밀·제한 자료는 계속 보류됩니다. 이 모드는 계정 재활성화나 운영 공개를 구현하지 않으며, 최종 배포본으로 사용하면 안 됩니다.
 
 ### 검증 및 남은 범위
 

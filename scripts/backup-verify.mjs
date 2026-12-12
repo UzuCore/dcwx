@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {fileRequirementDigest} from './legacy-review-files.mjs';
 import {imageRequirementDigest,renderImageRehearsal,imageObjectIdentity} from './legacy-review-images.mjs';
 import {legacyRich} from './legacy-rich.mjs';
+import {archiveMemberIdentity,archiveMemberDigest} from './legacy-archived-members.mjs';
 export const MAX_DUMP_BYTES=64*1024*1024;
 export function restoreTrustedDump(file){
  const bytes=statSync(file).size;
@@ -92,6 +93,21 @@ export function verifyDatabase(db){
   }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_import_batches'").get()){
    if(db.prepare("SELECT 1 FROM legacy_import_batches b WHERE b.board_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='board') OR b.post_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='post') OR b.comment_count<>(SELECT COUNT(*) FROM legacy_import_items i WHERE i.source=b.source AND i.kind='comment') LIMIT 1").get())throw Error('Legacy import provenance mismatch');
+   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_archived_members'").get()){
+    for(const batch of db.prepare('SELECT x.source,x.group_id,x.archived_members,s.identity_digest FROM legacy_import_batches x LEFT JOIN legacy_review_service_stages s ON s.source=x.source').all()){
+     const roster=db.prepare('SELECT m.*,u.username,u.email,u.display_name,u.password_hash,u.role,u.level,u.active,u.created_at,u.withdrawn_at,u.email_verified_at,u.point_balance,u.profile_public,u.receive_messages,u.receive_notifications,u.recovery_blocked FROM legacy_archived_members m JOIN users u ON u.id=m.user_id WHERE m.source=? ORDER BY m.source_no LIMIT 5001').all(batch.source);
+     if(roster.length!==batch.archived_members)throw Error('Archived member count mismatch');
+     if(!roster.length)continue;
+     if(archiveMemberDigest(batch.source,roster)!==batch.identity_digest)throw Error('Archived member provenance mismatch');
+     for(const row of roster){
+      const expected=archiveMemberIdentity(batch.source,row);
+      if(row.username!==expected.username||row.email!==expected.email||row.display_name!==expected.display_name||row.created_at!==expected.created_at||row.password_hash!=='!legacy-archive-locked'||row.role!=='member'||row.level!==1||row.active!==0||row.withdrawn_at!==null||row.email_verified_at!==null||row.point_balance!==0||row.profile_public!==0||row.receive_messages!==0||row.receive_notifications!==0||row.recovery_blocked!==0)throw Error('Archived account lock mismatch');
+     }
+     if(db.prepare("SELECT 1 FROM sessions s JOIN legacy_archived_members m ON m.user_id=s.user_id WHERE m.source=? LIMIT 1").get(batch.source))throw Error('Archived account session exists');
+     if(db.prepare("SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id WHERE b.group_id=? AND NOT EXISTS(SELECT 1 FROM legacy_archived_members m WHERE m.source=? AND m.user_id=p.author_id) UNION ALL SELECT 1 FROM comments c JOIN posts p ON p.id=c.post_id JOIN boards b ON b.id=p.board_id WHERE b.group_id=? AND NOT EXISTS(SELECT 1 FROM legacy_archived_members m WHERE m.source=? AND m.user_id=c.author_id) LIMIT 1").get(batch.group_id,batch.source,batch.group_id,batch.source))throw Error('Archived author provenance mismatch');
+     if(db.prepare("SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id JOIN legacy_archived_members m ON m.user_id=p.author_id WHERE m.source=? AND b.group_id<>? UNION ALL SELECT 1 FROM comments c JOIN posts p ON p.id=c.post_id JOIN boards b ON b.id=p.board_id JOIN legacy_archived_members m ON m.user_id=c.author_id WHERE m.source=? AND b.group_id<>? LIMIT 1").get(batch.source,batch.group_id,batch.source,batch.group_id))throw Error('Archived author outside archive');
+    }
+   }
    if(db.prepare("SELECT 1 FROM pragma_table_info('legacy_import_batches') WHERE name='reviewed_deep_comments'").get()){
     const deepBatches=db.prepare('SELECT source FROM legacy_import_batches WHERE reviewed_deep_comments=1').all();
     for(const {source} of deepBatches){

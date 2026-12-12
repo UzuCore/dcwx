@@ -368,6 +368,29 @@ test('verified editor image package binds each original image occurrence to held
  writeFileSync(blob,Buffer.alloc(data.length,0));assert.throws(()=>loadReviewedImages(review,source,pkg,raw.imageSha),/editor_object_hash/);
 });
 
+
+test('inactive historical roster preserves authors without granting accounts, privileges, or points',t=>{
+ const review=dbFixture(),target=dbFixture();t.after(()=>{review.close();target.close()});
+ const staged=normalizePrivateStage(fixture(true));applyPrivateStage(review,staged,1);
+ const before=target.prepare('SELECT * FROM users ORDER BY id').all(),ledger=target.prepare('SELECT COUNT(*) AS n FROM point_ledger').get().n;
+ const result=buildMaterialization(review,source,staged.digest,540,undefined,{archiveMembers:true,deepComments:true});
+ assert.equal(result.summary.ready_posts,1);assert.equal(result.summary.archived_members,3);
+ assert.equal(result.summary.linked_members,0);assert.equal(result.summary.active_accounts_created,0);
+ assert.throws(()=>applyImport(target,result.plan,1,review),/reviewed_author_changed/);
+ assert.equal(applyImport(target,result.plan,1,review,{archiveMembers:true,deepComments:true}).archived_members,3);
+ const rows=target.prepare('SELECT m.*,u.username,u.role,u.active,u.point_balance,u.password_hash FROM legacy_archived_members m JOIN users u ON u.id=m.user_id ORDER BY m.source_no').all();
+ assert.equal(rows.length,3);assert.ok(rows.every(r=>r.role==='member'&&r.active===0&&r.point_balance===0&&r.password_hash==='!legacy-archive-locked'));
+ assert.deepEqual(target.prepare('SELECT * FROM users WHERE id<=3 ORDER BY id').all(),before);
+ assert.equal(target.prepare('SELECT COUNT(*) AS n FROM point_ledger').get().n,ledger);
+ const old=rows.find(r=>r.source_id==='old_admin'),post=target.prepare("SELECT p.* FROM posts p JOIN boards b ON b.id=p.board_id WHERE b.slug='patch'").get();
+ assert.equal(post.author_id,old.user_id);assert.equal(post.pinned,1);
+ assert.throws(()=>target.prepare('UPDATE users SET active=1 WHERE id=?').run(old.user_id),/legacy_archived_account_locked/);
+ assert.throws(()=>target.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('archive-test',?,unixepoch()+60)").run(old.user_id),/legacy_archived_account_locked/);
+ assert.throws(()=>target.prepare("INSERT INTO posts(board_id,author_id,title,body) VALUES(2,?,'Ordinary post','Forbidden')").run(old.user_id),/post_forbidden/);
+ assert.throws(()=>target.prepare("INSERT INTO comments(post_id,author_id,body) VALUES(1,?,'Forbidden')").run(old.user_id),/comment_forbidden/);
+ assert.equal(applyImport(target,result.plan,1,review,{archiveMembers:true,deepComments:true}).status,'already_imported');
+ verifyDatabase(target);
+});
 test('reviewed deep replies keep exact parent IDs without enabling ordinary deep comments',t=>{
  const raw=fixture(true),base=raw.content.writes.find(w=>w.row.wr_id===6).row;
  for(const [wr_id,wr_comment_reply] of [[7,'A'],[8,'AA'],[9,'AAA']])raw.content.writes.push({source_board:'free',row:{...base,wr_id,wr_comment_reply,wr_content:'Deep reply '+wr_id}});
