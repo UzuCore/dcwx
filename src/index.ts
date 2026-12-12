@@ -10,6 +10,7 @@ import { mailBox, mailCondition, messageFailure, type MailBox } from './communic
 import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mailReady, issueEmailChallenge, confirmEmailChallenge, memberState, type ChallengeConfig, type ChallengeAction, type MailConfig } from './identity';
 import { editorEnabled, editorField, editorImageScope, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
 import {privateEditorAsset} from './editor-assets';
+import {tryRecoverLegacyMember} from './legacy-member-recovery';
 import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImages, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
 import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH_TAKE, type SearchMode } from './search';
@@ -113,6 +114,7 @@ async function startSession(c:C,uid:number,passwordHash:string,admin=false){
  const t=randomToken(),ttl=admin?43200:SESSION_TTL;
  const created=await one<{token_hash:string}>(c,'INSERT INTO sessions(token_hash,user_id,expires_at) SELECT ?,id,? FROM users WHERE id=? AND password_hash=? AND active=1 RETURNING token_hash',await digest(t),now()+ttl,uid,passwordHash);
  if(!created)return false;
+ if(!admin)await tryRecoverLegacyMember(c.env,uid);
  cookie(c,'cb_session',t,ttl);cookie(c,'cb_csrf',randomToken(),SESSION_TTL);return true;
 }
 async function findBoard(c:C,slug:string){return one<Board>(c,boardSql,slug,isAdmin(c)?1:0,isAdmin(c)?1:0,viewer(c)?.id??0);}
@@ -922,6 +924,7 @@ app.post('/account/email/confirm',async c=>{
  const v=viewer(c);if(!v||v.role!=='member'||!mailReady(c.env))return error(c,'이메일 인증을 사용할 수 없습니다.',403);
  if(!await rate(c,'email-confirm:'+v.id,10,900))return error(c,'인증 요청이 너무 많습니다.',429);
  if(!await confirmEmailChallenge(c.env.DB,v.id,field(c,'code').trim()))return error(c,'인증 코드가 올바르지 않거나 만료되었습니다.',409);
+ await tryRecoverLegacyMember(c.env,v.id);
  return redir(c,'/account/email');
 });
 
