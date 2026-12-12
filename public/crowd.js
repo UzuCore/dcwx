@@ -1,0 +1,131 @@
+/* Original little walkers: a local, decorative Canvas 2D scene. */
+(()=>{
+ 'use strict';
+ const sides=[...document.querySelectorAll('canvas[data-crowd-side]')],toggle=document.querySelector('[data-crowd-toggle]');
+ if(sides.length!==2||!toggle)return;
+ const eligible=matchMedia('(min-width:1360px) and (prefers-reduced-motion:no-preference)');
+ const key='cb-crowd-paused',period=1000/24;
+ let paused=false,alive=true,frame=0,last=0,worlds=[];
+ try{paused=localStorage.getItem(key)==='1'}catch{}
+ const random=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const colors=[
+  {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce'},
+  {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce',hair:'#383a39'},
+  {face:'#f5d78a',body:'#f7d88c',shade:'#d8b86a'},
+  {face:'#a3bec9',body:'#a9c4ce',shade:'#829fac'},
+  {face:'#cf7869',body:'#d18070',shade:'#a95d52'}
+ ];
+ const sprites=new Map(),PHASES=8;
+ // Eight directions are derived from an original rounded figure, not a
+ // downloaded 3D model or sprite. Render its walking poses only once.
+ function sprite(palette,direction,phase){
+  const id=palette+':'+direction+':'+phase;
+  if(sprites.has(id))return sprites.get(id);
+  const canvas=document.createElement('canvas');canvas.width=96;canvas.height=112;
+  const g=canvas.getContext('2d');g.scale(2,2);g.lineJoin='round';g.lineCap='round';
+  const c=colors[palette],angle=direction*Math.PI/4,side=Math.cos(angle),front=Math.sin(angle);
+  const swing=phase===PHASES?0:Math.sin(phase*Math.PI*2/PHASES),lift=phase===PHASES?0:Math.abs(swing)*.65;
+  const ink='#343634';
+  const shape=(fill,path,width=.83)=>{g.beginPath();path();g.fillStyle=fill;g.fill();if(width){g.lineWidth=width;g.strokeStyle=ink;g.stroke()}};
+  const oval=(x,y,rx,ry,fill,width=.83)=>shape(fill,()=>g.ellipse(x,y,rx,ry,0,0,Math.PI*2),width);
+  const headX=24+side*2,headY=14-lift;
+  const shoulder=24-side*.65,hipY=36-lift,bodyW=6.5+2*Math.abs(front);
+  const stepX=swing*side*4.8,stepY=swing*(front*2.8-.5);
+  // Detached soft contact shadow stays under the feet.
+  g.fillStyle='rgba(55,55,47,.095)';g.beginPath();g.ellipse(24,47,10.8,2.5,0,0,Math.PI*2);g.fill();
+  const limb=(x,y,ex,ey,r,fill)=>shape(fill,()=>{
+   const dx=ex-x,dy=ey-y,n=Math.hypot(dx,dy)||1,nx=-dy/n*r,ny=dx/n*r;
+   g.moveTo(x+nx,y+ny);g.quadraticCurveTo((x+ex)/2+nx,(y+ey)/2+ny,ex+nx,ey+ny);
+   g.quadraticCurveTo(ex+dx/n*r,ey+dy/n*r,ex-nx,ey-ny);
+   g.quadraticCurveTo((x+ex)/2-nx,(y+ey)/2-ny,x-nx,y-ny);g.quadraticCurveTo(x-dx/n*r,y-dy/n*r,x+nx,y+ny);g.closePath();
+  });
+  const legGap=3.2+Math.abs(front)*1.6,armGap=bodyW-.8;
+  // Far limbs first, with opposite swings and subtle occlusion.
+  limb(24+legGap,hipY,24+legGap-stepX,44-stepY,3.0,c.shade);
+  limb(shoulder+armGap,25-lift,shoulder+armGap+side*1.4+stepX*.45,35+stepY*.45-lift,2.35,c.shade);
+  limb(24-legGap,hipY,24-legGap+stepX,44+stepY,3.15,c.body);
+  shape(c.body,()=>{
+   g.moveTo(shoulder-3.8,20-lift);g.bezierCurveTo(shoulder-bodyW-1,22-lift,shoulder-bodyW-1,30-lift,24-bodyW,36-lift);
+   g.bezierCurveTo(24-bodyW+1,41-lift,24+bodyW-1,41-lift,24+bodyW,36-lift);
+   g.bezierCurveTo(shoulder+bodyW+1,31-lift,shoulder+bodyW+1,23-lift,shoulder+4.1,20-lift);g.closePath();
+  });
+  // Fine shading rather than clothing detail.
+  shape(c.shade,()=>{g.moveTo(shoulder+bodyW-2,24-lift);g.quadraticCurveTo(shoulder+bodyW+1,30-lift,24+bodyW-.65,36-lift);g.quadraticCurveTo(24+bodyW-3.6,39-lift,24+bodyW-4.5,37-lift);g.quadraticCurveTo(shoulder+bodyW-.8,31-lift,shoulder+bodyW-2,24-lift);g.closePath()},0);
+  limb(shoulder-armGap,25-lift,shoulder-armGap+side*1.4-stepX*.5,35-stepY*.5-lift,2.65,c.body);
+  oval(headX,headY,8.7,9.15,c.face,1);
+  if(c.hair)shape(c.hair,()=>{g.moveTo(headX-8.1,headY+1);g.bezierCurveTo(headX-10,headY-11,headX+7,headY-13,headX+8.7,headY-1);g.quadraticCurveTo(headX+2,headY-3,headX-8.1,headY+1);g.closePath()},.65);
+  if(front>-.38){
+   const eyeX=headX+side*4.3,eyeY=headY+.6+Math.max(0,front)*1.4;
+   if(Math.abs(side)<.8)oval(eyeX-2.1,eyeY,.75,.9,ink,0);
+   oval(eyeX+1.2,eyeY,.75,.9,ink,0);
+  }
+  sprites.set(id,canvas);return canvas;
+ }
+ function makePerson(w,h,index,count){
+  const size=random(33,42),margin=size*.55+5;
+  const y=clamp((index+.5)*h/count+random(-28,28),margin,h-margin);
+  const roll=Math.random(),palette=roll<.68?0:roll<.81?1:roll<.89?2:roll<.96?3:4;
+  return {x:random(margin,Math.max(margin,w-margin)),y,size,palette,angle:random(0,Math.PI*2),speed:random(10,21),phase:random(0,8),until:random(2,7),rest:0};
+ }
+ function createWorld(canvas){
+  const {width:w,height:h}=canvas.getBoundingClientRect();
+  if(w<65||h<180)return null;
+  const scale=Math.min(devicePixelRatio||1,1.5,Math.sqrt(950000/(w*h)));
+  canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+  const g=canvas.getContext('2d',{alpha:true});if(!g)return null;
+  g.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
+  const count=clamp(Math.round(w*h/39000),2,12);
+  return {canvas,g,w,h,people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count))};
+ }
+ function advance(world,dt){
+  const {people,w,h,g}=world;
+  for(const p of people){
+   if(p.rest>0){p.rest=Math.max(0,p.rest-dt);continue}
+   p.until-=dt;
+   if(p.until<=0){p.until=random(3.5,9);p.angle+=random(-1.15,1.15);if(Math.random()<.23){p.rest=random(.8,2.8);continue}}
+   const margin=p.size*.55+5,dx=Math.cos(p.angle)*p.speed*dt,dy=Math.sin(p.angle)*p.speed*dt*.75;
+   const nx=p.x+dx,ny=p.y+dy;
+   if(nx<margin||nx>w-margin)p.angle=Math.PI-p.angle;
+   if(ny<margin||ny>h-margin)p.angle=-p.angle;
+   p.x=clamp(nx,margin,w-margin);p.y=clamp(ny,margin,h-margin);
+   p.phase=(p.phase+dt*(4.2+p.speed*.13))%PHASES;
+  }
+  g.clearRect(0,0,w,h);
+  // Nearer walkers overlap farther ones naturally.
+  people.sort((a,b)=>a.y-b.y);
+  for(const p of people){
+   const dir=(Math.round(p.angle/(Math.PI/4))%8+8)%8,pose=p.rest>0?PHASES:Math.floor(p.phase);
+   const img=sprite(p.palette,dir,pose);
+   g.drawImage(img,p.x-p.size*24/56,p.y-p.size*47/56,p.size*48/56,p.size);
+  }
+ }
+ const running=()=>alive&&eligible.matches&&!paused&&!document.hidden&&worlds.length>0;
+ function stop(){if(frame)cancelAnimationFrame(frame);frame=0;last=0}
+ function tick(t){
+  frame=0;if(!eligible.matches){refresh();return}if(!running())return;
+  if(!last||t-last>=period){const dt=last?Math.min((t-last)/1000,.1):0;last=t;for(const w of worlds)advance(w,dt)}
+  frame=requestAnimationFrame(tick);
+ }
+ function start(){if(!frame&&running())frame=requestAnimationFrame(tick)}
+ function refresh(){
+  stop();toggle.hidden=!eligible.matches;
+  toggle.setAttribute('aria-pressed',String(paused));toggle.textContent=paused?'배경 움직임 켜기':'배경 움직임 끄기';
+  if(!eligible.matches){worlds=[];sprites.clear();for(const c of sides){c.width=1;c.height=1}return}
+  if(document.hidden)return;
+  worlds=sides.map(createWorld).filter(Boolean);
+  for(const w of worlds)advance(w,0);
+  start();
+ }
+ toggle.addEventListener('click',()=>{
+  paused=!paused;try{localStorage.setItem(key,paused?'1':'0')}catch{}
+  toggle.setAttribute('aria-pressed',String(paused));toggle.textContent=paused?'배경 움직임 켜기':'배경 움직임 끄기';
+  if(paused)stop();else start();
+ });
+ let resize=0;
+ addEventListener('resize',()=>{if(resize)cancelAnimationFrame(resize);resize=requestAnimationFrame(()=>{resize=0;refresh()})});
+ eligible.addEventListener('change',refresh);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else if(!worlds.length)refresh();else start()});
+ addEventListener('pagehide',()=>{alive=false;stop();if(resize)cancelAnimationFrame(resize);resize=0});
+ addEventListener('pageshow',event=>{if(event.persisted){alive=true;refresh()}});
+ refresh();
+})();

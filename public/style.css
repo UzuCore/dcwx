@@ -267,14 +267,16 @@ html[data-mode="light"]{
 .appearance-toggle span{display:flex;align-items:center}
 .appearance-toggle .mode-moon,html[data-mode="light"] .appearance-toggle .mode-sun{display:none}
 html[data-mode="light"] .appearance-toggle .mode-moon{display:flex}
-/* Community presentation: full-width horizontal navigation, calm white surfaces, no console sidebar or pill tabs. */
+/* Community presentation: centered horizontal navigation, calm white surfaces, no console sidebar or pill tabs. */
 html[data-ui="public"]{
  --cb-bg:#f4f6f9;--cb-chrome:#ffffff;--cb-panel:#ffffff;--cb-card:#ffffff;--cb-raised:#f2f5f9;--cb-input:#ffffff;
  --cb-primary:#245db1;--cb-primary-hover:#184a96;--cb-primary-text:#ffffff;--cb-cyan:#245db1;--cb-accent:#245db1;
  --cb-brand-line:#c8d9f0;--cb-brand-start:#e9f1fc;--cb-brand-end:#e9f1fc;--cb-brand-ink:#245db1;--cb-avatar-bg:#e9f1fc;--cb-avatar-ink:#245db1;
  --cb-selected:#eaf1fa;--cb-hover:#edf3fb;--cb-gutter:clamp(12px,1.6vw,32px);--cb-gap:clamp(14px,1.6vw,26px);--cb-radius:6px;--cb-control-radius:5px;
+ --cb-public-width:1180px;
 }
-html[data-ui="public"] header{position:static}
+html[data-ui="public"] body{isolation:isolate}
+html[data-ui="public"] header{position:static;max-width:var(--cb-public-width);margin-inline:auto}
 html[data-ui="public"] .header-inner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0;min-height:0;padding:0 var(--cb-gutter)}
 html[data-ui="public"] .brand{font-size:23px;padding:18px 0;grid-column:1;grid-row:1;letter-spacing:-.5px}
 html[data-ui="public"] .brand-mark{border-radius:5px}
@@ -288,6 +290,7 @@ html[data-ui="public"] .header-inner>nav{grid-column:1/-1;grid-row:2;justify-sel
 .public-nav a:hover,.public-nav a.active{color:var(--cb-cyan);border-color:var(--cb-cyan);text-decoration:none}
 .public-nav .ui-icon{width:15px;height:15px;flex-basis:15px}
 html[data-ui="public"] .shell{display:block;margin-block:var(--cb-gap)}
+html[data-ui="public"] .shell.public-shell{max-width:var(--cb-public-width)}
 html[data-ui="public"] .shell main{min-height:calc(100dvh - 180px);padding:clamp(14px,1.8vw,30px)}
 html[data-ui="public"] .shell.narrow{max-width:590px;margin-block:clamp(20px,5vw,64px)}
 html[data-ui="public"] .shell.narrow main{min-height:0;padding:clamp(16px,3vw,32px)}
@@ -300,7 +303,19 @@ html[data-ui="public"] td a{color:var(--cb-cyan)}
 html[data-ui="public"] .card{padding:19px;background:#fff;border-radius:6px}
 html[data-ui="public"] .metric::after{display:none}
 html[data-ui="public"] .metric{background:var(--cb-card)}
-html[data-ui="public"] footer{text-align:left;padding-block:4px 24px}
+html[data-ui="public"] footer{text-align:left;padding-block:4px 24px;max-width:var(--cb-public-width);margin-inline:auto}
+/* Both canvases are confined to the exterior gutters, never the reading area. */
+.public-crowd{display:none;position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;user-select:none}
+.public-crowd canvas{position:absolute;top:0;bottom:0;width:max(0px,calc((100% - var(--cb-public-width))/2));height:100%;display:block;pointer-events:none}
+.public-crowd canvas[data-crowd-side="left"]{left:0}
+.public-crowd canvas[data-crowd-side="right"]{right:0}
+.crowd-toggle{display:none;padding:3px 7px;margin-inline-start:10px;border:1px solid var(--cb-line);background:transparent;color:var(--cb-muted);font-size:11px;font-weight:500}
+.crowd-toggle:hover{background:var(--cb-hover);color:var(--cb-text)}
+.crowd-toggle[hidden]{display:none}
+@media(min-width:1360px) and (prefers-reduced-motion:no-preference){
+ html[data-ui="public"] .public-crowd{display:block}
+ html[data-ui="public"] .crowd-toggle:not([hidden]){display:inline-flex}
+}
 @media(max-width:1000px){html[data-ui="admin"] .header-inner{grid-template-columns:minmax(0,1fr) auto}}
 @media(max-width:720px){
  html[data-ui="public"] .brand{font-size:19px;padding-block:12px}
