@@ -5,7 +5,8 @@
  if(sides.length!==2||!toggle)return;
  const eligible=matchMedia('(min-width:1360px) and (prefers-reduced-motion:no-preference)');
  const key='cb-crowd-paused',period=1000/24;
- let paused=false,alive=true,frame=0,last=0,worlds=[];
+ const layer=sides[0].parentElement;
+ let paused=false,alive=true,frame=0,last=0,worlds=[],threeWorld=null,threeModule=null,loading=false,failed=false;
  try{paused=localStorage.getItem(key)==='1'}catch{}
  const random=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const colors=[
@@ -99,19 +100,34 @@
    g.drawImage(img,p.x-p.size*24/56,p.y-p.size*47/56,p.size*48/56,p.size);
   }
  }
- const running=()=>alive&&eligible.matches&&!paused&&!document.hidden&&worlds.length>0;
+ const running=()=>alive&&eligible.matches&&!paused&&!document.hidden&&(threeWorld!==null||worlds.length>0);
  function stop(){if(frame)cancelAnimationFrame(frame);frame=0;last=0}
  function tick(t){
   frame=0;if(!eligible.matches){refresh();return}if(!running())return;
-  if(!last||t-last>=period){const dt=last?Math.min((t-last)/1000,.1):0;last=t;for(const w of worlds)advance(w,dt)}
+  if(!last||t-last>=period){const dt=last?Math.min((t-last)/1000,.1):0;last=t;if(threeWorld){try{threeWorld.render(dt)}catch{fallback();return}}else for(const w of worlds)advance(w,dt)}
   frame=requestAnimationFrame(tick);
  }
  function start(){if(!frame&&running())frame=requestAnimationFrame(tick)}
+ function release3d(){const previous=threeWorld;threeWorld=null;previous?.dispose();delete layer.dataset.crowdRenderer}
+ function clear2d(){worlds=[];sprites.clear();for(const c of sides){c.width=1;c.height=1}}
+ function fallback(){failed=true;release3d();refresh()}
+ function load3d(){
+  if(loading)return;loading=true;
+  import('/crowd-3d.js?v=1').then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
+ }
  function refresh(){
   stop();toggle.hidden=!eligible.matches;
   toggle.setAttribute('aria-pressed',String(paused));toggle.textContent=paused?'배경 움직임 켜기':'배경 움직임 끄기';
-  if(!eligible.matches){worlds=[];sprites.clear();for(const c of sides){c.width=1;c.height=1}return}
+  if(!eligible.matches||!alive){release3d();clear2d();return}
   if(document.hidden)return;
+  if(!failed){
+   if(!threeModule){load3d();return}
+   try{
+    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback);clear2d();layer.dataset.crowdRenderer='three'}
+    threeWorld.resize();start();return;
+   }catch{failed=true;release3d()}
+  }
+  layer.dataset.crowdRenderer='2d';
   worlds=sides.map(createWorld).filter(Boolean);
   for(const w of worlds)advance(w,0);
   start();
@@ -124,8 +140,8 @@
  let resize=0;
  addEventListener('resize',()=>{if(resize)cancelAnimationFrame(resize);resize=requestAnimationFrame(()=>{resize=0;refresh()})});
  eligible.addEventListener('change',refresh);
- document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else if(!worlds.length)refresh();else start()});
- addEventListener('pagehide',()=>{alive=false;stop();if(resize)cancelAnimationFrame(resize);resize=0});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else if(!threeWorld&&!worlds.length)refresh();else start()});
+ addEventListener('pagehide',()=>{alive=false;stop();if(resize)cancelAnimationFrame(resize);resize=0;release3d();clear2d()});
  addEventListener('pageshow',event=>{if(event.persisted){alive=true;refresh()}});
  refresh();
 })();

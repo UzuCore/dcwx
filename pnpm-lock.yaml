@@ -14,6 +14,9 @@ importers:
       parse5:
         specifier: 8.1.1
         version: 8.1.1
+      three:
+        specifier: 0.187.0
+        version: 0.187.0
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^4.20250822.0
@@ -659,6 +662,9 @@ packages:
     resolution: {integrity: sha512-SS+jx45GF1QjgEXQx4NJZV9ImqmO2NPz5FNsIHrsDjh2YsHnawpan7SNQ1o8NuhrbHZy9AZhIoCUiCeaW/C80g==}
     engines: {node: '>=18'}
 
+  three@0.187.0:
+    resolution: {integrity: sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==}
+
   tinymce-i18n@26.12.7:
     resolution: {integrity: sha512-YKYTso6ie8k2at2m87DFHaTIvNxbj8qKm/iTkwwW6MQBg3JH/bBxsZ55wESTGph/c7MIMjOTRc/Ai2Lo+CiFeQ==}
 
@@ -1240,6 +1246,8 @@ snapshots:
       '@types/node': 26.6.11
 
   supports-color@10.2.2: {}
+
+  three@0.187.0: {}
 
   tinymce-i18n@26.12.7: {}
 

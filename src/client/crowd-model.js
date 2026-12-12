@@ -1,0 +1,129 @@
+import {BufferGeometry,Float32BufferAttribute,Uint16BufferAttribute,Bone,Skeleton,SkinnedMesh,Group,Mesh,MeshBasicMaterial,MeshToonMaterial,SphereGeometry,DataTexture,RedFormat,NearestFilter,BackSide,DoubleSide,PlaneGeometry} from 'three';
+
+// Original, smoothly blended humanoid. The SDF and joint rig are authored
+// here; no external geometry, weights, animation, or textures are included.
+const blend=(a,b,k)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const ease=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+function ellipsoid(x,y,z,rx,ry,rz){
+ const k0=Math.hypot(x/rx,y/ry,z/rz);
+ const k1=Math.hypot(x/(rx*rx),y/(ry*ry),z/(rz*rz));
+ return k1>1e-8?k0*(k0-1)/k1:-Math.min(rx,ry,rz);
+}
+function capsule(x,y,z,ax,ay,az,bx,by,bz,r0,r1){
+ const dx=bx-ax,dy=by-ay,dz=bz-az;
+ const t=clamp(((x-ax)*dx+(y-ay)*dy+(z-az)*dz)/(dx*dx+dy*dy+dz*dz),0,1);
+ return Math.hypot(x-ax-dx*t,y-ay-dy*t,z-az-dz*t)-(r0+(r1-r0)*t);
+}
+const arm=(x,y,z)=>capsule(Math.abs(x),y,z,.32,1.42,0,.46,.91,.035,.144,.135);
+const leg=(x,y,z)=>capsule(Math.abs(x),y,z,.175,.69,0,.196,.19,.055,.168,.151);
+function surface(x,y,z){
+ // Round, slightly pear-shaped torso, neck buried in the head, no clothes.
+ const torso=ellipsoid(x,y-1.065,z,.387,.593,.292);
+ const head=ellipsoid(x,y-1.905,z-.004,.445,.437,.414);
+ return blend(blend(blend(torso,leg(x,y,z),.145),arm(x,y,z),.095),head,.13);
+}
+const offsets=[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]];
+const tetra=[[0,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]];
+// Indexed marching tetrahedra with analytical-gradient normals. Build once
+// per scene, and share the resulting skinned mesh geometry across all walkers.
+export function makeBodyGeometry(){
+ const nx=18,ny=31,nz=14,step=.08,x0=-nx*step/2,y0=-.085,z0=-nz*step/2;
+ const sx=nx+1,sy=ny+1,grid=new Float32Array(sx*sy*(nz+1));
+ const index=(i,j,k)=>i+sx*(j+sy*k);
+ for(let k=0;k<=nz;k++)for(let j=0;j<=ny;j++)for(let i=0;i<=nx;i++)grid[index(i,j,k)]=surface(x0+i*step,y0+j*step,z0+k*step);
+ const verts=[],normals=[],indices=[],weights=[],joints=[],edgeCache=new Map();
+ function edge(a,b,points,ids,values){
+  const key=Math.min(ids[a],ids[b])*grid.length+Math.max(ids[a],ids[b]);
+  if(edgeCache.has(key))return edgeCache.get(key);
+  const t=values[a]/(values[a]-values[b]),p=points[a],q=points[b],x=p[0]+(q[0]-p[0])*t,y=p[1]+(q[1]-p[1])*t,z=p[2]+(q[2]-p[2])*t;
+  const n=.001,dx=surface(x+n,y,z)-surface(x-n,y,z),dy=surface(x,y+n,z)-surface(x,y-n,z),dz=surface(x,y,z+n)-surface(x,y,z-n),len=Math.hypot(dx,dy,dz)||1;
+  const vi=verts.length/3;verts.push(x,y,z);normals.push(dx/len,dy/len,dz/len);
+  // Smooth skinning in shoulder, neck and hip regions. Joint order:
+  // root, head, left arm, right arm, left leg, right leg.
+  const h=ease(1.48,1.76,y),armWeight=ease(.265,.45,Math.abs(x))*(1-ease(1.42,1.62,y))*ease(.69,.88,y);
+  const l=(1-ease(.57,.82,y))*(1-armWeight),head=h*(1-armWeight)*(1-l),body=Math.max(0,1-armWeight-l-head);
+  joints.push(0,1,x<0?2:3,x<0?4:5);weights.push(body,head,armWeight,l);
+  edgeCache.set(key,vi);return vi;
+ }
+ function triangle(a,b,c){
+  if(a===b||a===c||b===c)return;
+  const ai=a*3,bi=b*3,ci=c*3,ux=verts[bi]-verts[ai],uy=verts[bi+1]-verts[ai+1],uz=verts[bi+2]-verts[ai+2],vx=verts[ci]-verts[ai],vy=verts[ci+1]-verts[ai+1],vz=verts[ci+2]-verts[ai+2];
+  const dx=uy*vz-uz*vy,dy=uz*vx-ux*vz,dz=ux*vy-uy*vx;
+  if(dx*dx+dy*dy+dz*dz===0)return;
+  if(dx*normals[ai]+dy*normals[ai+1]+dz*normals[ai+2]<0)indices.push(a,c,b);else indices.push(a,b,c);
+ }
+ for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+  const ids=offsets.map(([a,b,c])=>index(i+a,j+b,k+c)),v=ids.map(id=>grid[id]);
+  if(v.every(n=>n>=0)||v.every(n=>n<0))continue;
+  const points=offsets.map(([a,b,c])=>[x0+(i+a)*step,y0+(j+b)*step,z0+(k+c)*step]);
+  for(const t of tetra){
+   const inside=t.filter(n=>v[n]<0),outside=t.filter(n=>v[n]>=0);
+   if(inside.length===0||inside.length===4)continue;
+   const e=(a,b)=>edge(a,b,points,ids,v);
+   if(inside.length===1)triangle(...outside.map(b=>e(inside[0],b)));
+   else if(inside.length===3)triangle(...inside.map(a=>e(a,outside[0])));
+   else{
+    const a=e(inside[0],outside[0]),b=e(inside[0],outside[1]),c=e(inside[1],outside[0]),d=e(inside[1],outside[1]);
+    triangle(a,b,c);triangle(b,d,c);
+   }
+  }
+ }
+ const mesh=new BufferGeometry();
+ mesh.setAttribute('position',new Float32BufferAttribute(verts,3));mesh.setAttribute('normal',new Float32BufferAttribute(normals,3));
+ mesh.setAttribute('skinIndex',new Uint16BufferAttribute(joints,4));mesh.setAttribute('skinWeight',new Float32BufferAttribute(weights,4));mesh.setIndex(indices);mesh.computeBoundingSphere();
+ return mesh;
+}
+
+const palette=[0xf5f3eb,0xf5f3eb,0xf4c96e,0x85a6b8,0xc65d4e];
+export function createModelResources(){
+ const body=makeBodyGeometry(),outline=body.clone(),pos=outline.attributes.position,n=outline.attributes.normal;
+ for(let i=0;i<pos.count;i++)pos.setXYZ(i,pos.getX(i)+.022*n.getX(i),pos.getY(i)+.022*n.getY(i),pos.getZ(i)+.022*n.getZ(i));
+ outline.computeBoundingSphere();
+ const gradient=new DataTexture(new Uint8Array([175,211,244,255]),4,1,RedFormat);gradient.minFilter=gradient.magFilter=NearestFilter;gradient.generateMipmaps=false;gradient.needsUpdate=true;
+ const materials=palette.map(color=>new MeshToonMaterial({color,gradientMap:gradient}));
+ const ink=new MeshBasicMaterial({color:0x282923,side:BackSide}),eyeMaterial=new MeshBasicMaterial({color:0x20211d}),hairMaterial=new MeshToonMaterial({color:0x3a3a35,gradientMap:gradient});
+ const eyeGeometry=new SphereGeometry(.035,8,6);
+ // Rounded hair cap is a distinct accessory on a minority of walkers.
+ const hairGeometry=new SphereGeometry(1,20,12,0,Math.PI*2,0,Math.PI*.48);hairGeometry.scale(.455,.44,.424);
+ const shadowGeometry=new PlaneGeometry(1.5,.95);
+ // Analytic soft ground-contact shadow: no external image or shadow map.
+ const shadowMaterial=new MeshBasicMaterial({color:0x625c4e,transparent:true,opacity:.12,depthWrite:false,side:DoubleSide});
+ shadowMaterial.onBeforeCompile=shader=>{
+  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 cbUv;').replace('#include <begin_vertex>','#include <begin_vertex>\ncbUv=uv;');
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 cbUv;').replace('#include <opaque_fragment>','diffuseColor.a *= 1.0-smoothstep(0.05,1.0,length((cbUv-0.5)*2.0));\n#include <opaque_fragment>');
+ };
+ return {body,outline,gradient,materials,ink,eyeMaterial,hairMaterial,eyeGeometry,hairGeometry,shadowGeometry,shadowMaterial,dispose(){
+  for(const g of [body,outline,eyeGeometry,hairGeometry,shadowGeometry])g.dispose();
+  for(const m of [...materials,ink,eyeMaterial,hairMaterial,shadowMaterial])m.dispose();
+  gradient.dispose();
+ }};
+}
+function bone(name,x,y,z,parent){
+ const b=new Bone();b.name=name;b.position.set(x,y,z);if(parent)parent.add(b);return b;
+}
+export function createPerson(resources,color){
+ const root=new Group(),body=new SkinnedMesh(resources.body,resources.materials[color]),outline=new SkinnedMesh(resources.outline,resources.ink);
+ body.frustumCulled=false;outline.frustumCulled=false;
+ const pelvis=bone('body',0,0,0,body),head=bone('head',0,1.53,0,pelvis),leftArm=bone('left-arm',-.32,1.42,0,pelvis),rightArm=bone('right-arm',.32,1.42,0,pelvis),leftLeg=bone('left-leg',-.175,.69,0,pelvis),rightLeg=bone('right-leg',.175,.69,0,pelvis);
+ const skeleton=new Skeleton([pelvis,head,leftArm,rightArm,leftLeg,rightLeg]);
+ root.add(body,outline);root.updateMatrixWorld(true);body.bind(skeleton);outline.bind(skeleton,body.bindMatrix);
+ for(const x of [-.103,.103]){
+  const eye=new Mesh(resources.eyeGeometry,resources.eyeMaterial);
+  eye.position.set(x,1.943-1.53,.004+.414*Math.sqrt(1-(x/.445)**2-(.038/.437)**2));eye.scale.set(.9,1.05,.48);head.add(eye);
+ }
+ if(color===1){const hair=new Mesh(resources.hairGeometry,resources.hairMaterial);hair.position.set(0,1.905-1.53,.004);head.add(hair)}
+ const shadow=new Mesh(resources.shadowGeometry,resources.shadowMaterial);
+ shadow.rotation.x=-Math.PI/2;shadow.position.y=.008;shadow.renderOrder=-1;
+ const group=new Group();group.add(shadow,root);
+ return {group,root,head,leftArm,rightArm,leftLeg,rightLeg,pelvis,skeleton,dispose(){skeleton.dispose()}};
+}
+export function posePerson(p,phase,amount){
+ const t=phase*Math.PI*2,s=Math.sin(t),c=Math.cos(t);
+ p.leftLeg.rotation.x=s*.49*amount;p.rightLeg.rotation.x=-s*.49*amount;
+ p.leftArm.rotation.x=-s*.37*amount;p.rightArm.rotation.x=s*.37*amount;
+ p.leftArm.rotation.z=-.045*amount;p.rightArm.rotation.z=.045*amount;
+ p.pelvis.rotation.z=c*.028*amount;
+ p.root.position.y=(.022+.045*Math.abs(s))*amount;
+ p.head.rotation.x=-.025+c*.027*amount;p.head.rotation.z=-c*.018*amount;
+}

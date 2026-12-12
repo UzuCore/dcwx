@@ -4,6 +4,7 @@ import {resolve,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {PAGES_HOST,LOCAL_PAGES_NAME,resolvePagesProject} from './pages-target.mjs';
 import {writeLicenseAssets} from './license-assets.mjs';
+import {buildCrowd} from './build-crowd.mjs';
 const live=process.argv.includes('--live'),personal=process.argv.includes('--private-editor'),editor=personal||process.argv.includes('--editor');
 if(live&&(!editor||personal))throw Error('Live builds require the licensed public editor configuration');
 const input=JSON.parse(readFileSync(live?'wrangler.preview.jsonc':'wrangler.jsonc','utf8'));
@@ -26,6 +27,8 @@ if(bundles.length!==1)throw Error('Unexpected bundled modules: '+bundles.join(',
 copyFileSync(join(bundle,bundles[0]),join(out,'_worker.js'));
 const assets=['style.css','upload.js','editor.js','site-popup.js','appearance.js','admin.css','profile-photo.js','raster-variant.js','drafts.js','share.js','crowd.js'];
 for(const file of assets)copyFileSync(join('public',file),join(out,file));
+await buildCrowd(out);
+assets.push('crowd-3d.js');
 if(editor){
  const source=resolve('.wrangler/editor-assets/vendor');
  if(!existsSync(source))throw Error('Run pnpm editor:prepare first');

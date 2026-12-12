@@ -31,7 +31,7 @@ export function writeLicenseAssets(out,live){
  const license=readFileSync('LICENSE','utf8');
  if(!license.includes('GNU GENERAL PUBLIC LICENSE')||!license.includes('Version 3, 29 June 2007')||license.length<30000)throw Error('Missing GPL license text');
  copyFileSync('LICENSE',join(out,'LICENSE.txt'));
- const notices=['CloudBoard third-party notices','TinyMCE Community 8.11.1 and language pack 26.12.7 retain original licenses and notices. See /vendor/tinymce-8.11.1/license.md, notices.txt, lang-license.md, lang-notice.md.',...['hono','parse5','entities'].map(dependencyNotice)].join('\n\n');
+ const notices=['CloudBoard third-party notices','TinyMCE Community 8.11.1 and language pack 26.12.7 retain original licenses and notices. See /vendor/tinymce-8.11.1/license.md, notices.txt, lang-license.md, lang-notice.md.','Three.js 0.187.0 (MIT), source: https://github.com/mrdoob/three.js/tree/r187',...['hono','parse5','entities','three'].map(dependencyNotice)].join('\n\n');
  writeFileSync(join(out,'THIRD-PARTY.txt'),notices);
  const vendor=join(out,'vendor','tinymce-8.11.1');
  writeFileSync(join(vendor,'SOURCE.txt'),readFileSync(join(vendor,'SOURCE.txt'),'utf8')+'\nCloudBoard corresponding source: '+source+'\nTinyMCE exact source: '+upstream+'\nLanguage pack exact source: '+language+'\nLicense and source index: /open-source\n');

@@ -1,6 +1,7 @@
 import {copyFileSync,cpSync,mkdirSync,readdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {buildCrowd} from './build-crowd.mjs';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const source=join(root,'node_modules','tinymce'),lang=join(root,'node_modules','tinymce-i18n');
 const version=JSON.parse(readFileSync(join(source,'package.json'),'utf8')).version;
@@ -13,6 +14,7 @@ for(const item of readdirSync(join(root,'public'))){
  cpSync(join(root,'public',item),join(localAssets,item),{recursive:true});
 }
 const target=join(localAssets,'vendor','tinymce-'+version);
+await buildCrowd(localAssets);
 const files=['tinymce.min.js','license.md','notices.txt','themes/silver/theme.min.js','icons/default/icons.min.js','models/dom/model.min.js','skins/ui/oxide/skin.min.css','skins/ui/oxide/content.min.css','skins/content/default/content.min.css','skins/ui/oxide-dark/skin.min.css','skins/ui/oxide-dark/content.min.css','skins/content/dark/content.min.css',...['lists','link','table','fullscreen','wordcount'].map(n=>'plugins/'+n+'/plugin.min.js')];
 let total=0;
 function copy(from,to){const dest=join(target,to);mkdirSync(dirname(dest),{recursive:true});copyFileSync(from,dest);total+=statSync(dest).size;}

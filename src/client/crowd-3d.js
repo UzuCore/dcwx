@@ -1,0 +1,104 @@
+import {WebGLRenderer,Scene,OrthographicCamera,AmbientLight,DirectionalLight} from 'three';
+import {createModelResources,createPerson,posePerson} from './crowd-model.js';
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),random=(a,b)=>a+Math.random()*(b-a);
+const turn=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
+const tilt=Math.PI/5.4,vertical=Math.sin(tilt),pixelsPerUnit=18;
+const chooseColor=()=>{const r=Math.random();return r<.70?0:r<.82?1:r<.90?2:r<.96?3:4};
+export function createCrowd3d(layer,onLost){
+ const canvas=document.createElement('canvas');canvas.setAttribute('data-crowd-webgl','');canvas.setAttribute('aria-hidden','true');
+ let renderer,resources,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
+ const lost=event=>{event.preventDefault();if(!disposed)onLost()};
+ canvas.addEventListener('webglcontextlost',lost);
+ try{
+  const gl=canvas.getContext('webgl2',{alpha:true,antialias:true,powerPreference:'low-power',premultipliedAlpha:true,depth:true,stencil:false});
+  if(!gl)throw new Error('WebGL2 unavailable');
+  renderer=new WebGLRenderer({canvas,context:gl,alpha:true,antialias:true,powerPreference:'low-power'});
+  renderer.setClearColor(0x000000,0);renderer.autoClear=false;renderer.sortObjects=true;renderer.shadowMap.enabled=false;
+  resources=createModelResources();
+  layer.appendChild(canvas);
+ }catch(error){
+  disposed=true;canvas.removeEventListener('webglcontextlost',lost);resources?.dispose();renderer?.dispose();renderer?.forceContextLoss();canvas.remove();
+  throw error;
+ }
+ const makeWorld=()=>{
+  const scene=new Scene(),camera=new OrthographicCamera(-1,1,1,-1,.1,400);
+  camera.position.set(0,200*vertical,200*Math.cos(tilt));camera.lookAt(0,0,0);
+  scene.add(new AmbientLight(0xffffff,1.25));
+  const sun=new DirectionalLight(0xfff7e8,1.45);sun.position.set(-3,8,5);scene.add(sun);
+  return {scene,camera,people:[],x:0,w:0,h:0};
+ };
+ worlds=[makeWorld(),makeWorld()];
+ function makeWalker(world,index,count){
+  const color=chooseColor(),person=createPerson(resources,color),scale=random(.90,1.13);
+  person.group.scale.setScalar(scale);
+  const margin=26*scale+6,angle=random(0,Math.PI*2);
+  const p={...person,scale,x:random(margin,Math.max(margin,world.w-margin)),y:clamp((index+.5)*world.h/count+random(-22,22),margin,world.h-margin),angle,heading:angle,speed:random(12,24),phase:Math.random(),amount:1,rest:0,until:random(3,8)};
+  world.scene.add(person.group);return p;
+ }
+ function place(world,p){
+  p.group.position.set((p.x-world.w/2)/pixelsPerUnit,0,(p.y-world.h/2)/(pixelsPerUnit*vertical));
+  p.group.rotation.y=Math.atan2(Math.cos(p.heading),Math.sin(p.heading));
+  posePerson(p,p.phase,p.amount);
+ }
+ function sizeWorld(world,x,w,h){
+  const oldW=world.w,oldH=world.h;
+  world.x=x;world.w=w;world.h=h;
+  const halfW=w/(2*pixelsPerUnit),halfH=h/(2*pixelsPerUnit);
+  Object.assign(world.camera,{left:-halfW,right:halfW,top:halfH,bottom:-halfH});
+  world.camera.updateProjectionMatrix();
+  const count=w<64||h<180?0:clamp(Math.round(w*h/30000),2,12);
+  while(world.people.length>count){const p=world.people.pop();world.scene.remove(p.group);p.dispose()}
+  for(const p of world.people){const margin=26*p.scale+6;p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,margin,h-margin);place(world,p)}
+  while(world.people.length<count){const p=makeWalker(world,world.people.length,count);world.people.push(p);place(world,p)}
+ }
+ function resize(){
+  const bounds=layer.getBoundingClientRect(),shell=document.querySelector('.public-shell')?.getBoundingClientRect();
+  width=Math.floor(bounds.width);height=Math.floor(bounds.height);
+  if(!width||!height||!shell)return;
+  // One shared WebGL2 context. Only the two exterior scissor rectangles
+  // are rendered. The center is cleared transparent and stays untouched.
+  const gutterLeft=Math.max(0,Math.floor(shell.left-bounds.left)),gutterRight=Math.max(0,Math.floor(bounds.right-shell.right));
+  pixelRatio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(1900000/(width*height)));
+  renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);
+  sizeWorld(worlds[0],0,gutterLeft,height);
+  sizeWorld(worlds[1],width-gutterRight,gutterRight,height);
+  render(0);
+ }
+ function update(world,dt){
+  for(const p of world.people){
+   const margin=26*p.scale+6;
+   p.until-=dt;
+   if(p.rest>0)p.rest=Math.max(0,p.rest-dt);
+   else if(p.until<=0){
+    p.until=random(3.5,9);p.angle+=random(-1.2,1.2);
+    if(Math.random()<.22)p.rest=random(.9,2.4);
+   }
+   p.heading+=turn(p.heading,p.angle)*Math.min(1,dt*4);
+   p.amount+=(Number(p.rest<=0)-p.amount)*Math.min(1,dt*7);
+   const dx=Math.cos(p.heading)*p.speed*dt*p.amount,dy=Math.sin(p.heading)*p.speed*dt*.72*p.amount;
+   const nx=p.x+dx,ny=p.y+dy;
+   if(nx<margin&&Math.cos(p.angle)<0||nx>world.w-margin&&Math.cos(p.angle)>0)p.angle=Math.PI-p.angle;
+   if(ny<margin&&Math.sin(p.angle)<0||ny>world.h-margin&&Math.sin(p.angle)>0)p.angle=-p.angle;
+   p.x=clamp(nx,margin,world.w-margin);p.y=clamp(ny,margin,world.h-margin);
+   p.phase=(p.phase+dt*(.75+p.speed*.019)*p.amount)%1;
+   place(world,p);
+  }
+ }
+ function render(dt){
+  if(disposed||!width||!height)return;
+  renderer.setScissorTest(false);renderer.setViewport(0,0,width,height);renderer.clear(true,true,false);
+  renderer.setScissorTest(true);
+  for(const w of worlds){
+   if(!w.people.length||!w.w)continue;
+   update(w,dt);renderer.setViewport(w.x,0,w.w,w.h);renderer.setScissor(w.x,0,w.w,w.h);renderer.render(w.scene,w.camera);
+  }
+  renderer.setScissorTest(false);
+ }
+ function dispose(){
+  if(disposed)return;disposed=true;canvas.removeEventListener('webglcontextlost',lost);
+  for(const w of worlds){for(const p of w.people)p.dispose();w.scene.clear();w.people.length=0}
+  resources.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();worlds=[];
+ }
+ return {resize,render,dispose};
+}
