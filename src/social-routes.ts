@@ -25,6 +25,10 @@ const audit=(c:C,actor:number,action:string)=>stmt(c,"INSERT INTO audit_log(acto
 const now=()=>Math.floor(Date.now()/1000);
 const safeCookie=(c:C)=>({path:'/',httpOnly:true,sameSite:'Lax' as const,secure:new URL(c.req.url).protocol==='https:',maxAge:TTL});
 const secretHeaders=(c:C)=>{c.header('Cache-Control','private, no-store');c.header('Referrer-Policy','no-referrer');};
+// Native form POSTs from a no-referrer document can have Origin: null.
+// Preserve the exact Origin/CSRF checks. Same-origin still prevents sending
+// the local page URL to a provider; callback/redirect responses stay no-referrer.
+const formHeaders=(c:C)=>{c.header('Cache-Control','private, no-store');c.header('Referrer-Policy','same-origin');};
 const confirmation=(p:OAuthProvider)=>'<label><input type="checkbox" name="confirm" value="1" required> '+e(OAUTH_LABELS[p])+' 계정과 연결 또는 로그인에 동의합니다.</label>';
 const passwordInput=()=>input('현재 CloudBoard 비밀번호','password','','password','required maxlength="128" autocomplete="current-password"');
 const ip=(c:C)=>c.req.header('CF-Connecting-IP')||'local';
@@ -50,7 +54,7 @@ export function oauthAdminCard(x:OAuthEntry,siteOrigin:string,csrfToken:string,k
 }
 export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{page,error,rate,challenge}:Services){
  app.get(admin,async c=>{
-  secretHeaders(c);
+  formHeaders(c);
   if(c.get('viewer')?.role!=='admin')return error(c,'관리자만 접근할 수 있습니다.',403);
   const [rows,counts]=await Promise.all([entries(c),one<{linked:number;pending:number}>(c,'SELECT (SELECT COUNT(*) FROM social_accounts) AS linked,(SELECT COUNT(*) FROM social_pending WHERE expires_at>unixepoch()) AS pending')]);
   return page(c,'소셜 로그인 연동','<p class="muted">연동 설정을 저장해도 실제 제공자 인증은 테스트하지 않습니다. 각 제공자 콘솔에 정확한 Redirect URI를 등록하세요. 비밀키는 암호화하여 저장하며 화면에 다시 표시하지 않습니다.</p>'+settingsNav(OAUTH_PROVIDERS.map(p=>['oauth-'+p,OAUTH_LABELS[p]]))+rows.map(x=>oauthAdminCard(x,origin(c),csrf(c),oauthKeyReady(c.env))).join('')+'<p class="muted">연결 계정 '+e(counts?.linked??0)+' / '+SOCIAL_MAX_LINKS+' · 진행 중 요청 '+e(counts?.pending??0)+' / 1000. 기존 인증된 일반 회원이 비밀번호를 확인한 뒤 한 제공자 계정을 직접 연결합니다. 관리자 로그인, 자동 가입, 이메일만으로 자동 연결은 지원하지 않습니다.</p>',200,true);
@@ -79,7 +83,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
  });
  app.get(account,async c=>{
   if(c.get('viewer')?.role!=='member')return error(c,'일반 회원만 이용할 수 있습니다.',403);
-  secretHeaders(c);
+  formHeaders(c);
   const row=await one<{email_verified_at:number|null;created_at:number|null}>(c,socialLinkStatusSql,uid(c));
   if(!row)return error(c,'회원 상태를 확인하세요.',403);
   const note=c.req.query('result')==='failed'?'<p class="error">소셜 계정 연결을 완료하지 못했습니다. 계정 상태와 등록 이메일을 확인하세요.</p>':'';
@@ -93,7 +97,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   const path=auth(p);
   app.get(path,async c=>{
    if(uid(c)||!await ready(c,p))return error(c,'소셜 로그인을 이용할 수 없습니다.',403);
-   secretHeaders(c);
+   formHeaders(c);
    return page(c,OAUTH_LABELS[p]+' 로그인',(c.req.query('result')==='failed'?'<p class="error">로그인을 완료하지 못했습니다. 기존 계정에 먼저 연결했는지 확인하세요.</p>':'')+'<p>기존 CloudBoard 회원정보에서 직접 연결한 소셜 계정만 이용할 수 있습니다. 신규 계정을 자동으로 생성하지 않습니다.</p>'+form(path,csrf(c),confirmation(p)+challengeMarkup(c.env,'login')+button(OAUTH_LABELS[p]+'로 이동'))+link('/login','비밀번호 로그인','btn secondary'));
   });
   app.post(path,async c=>{

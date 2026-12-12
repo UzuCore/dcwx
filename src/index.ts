@@ -130,7 +130,12 @@ app.use('*',async(c,next)=>{
  const challengePage=challengeMode(c.env)==='ready'&&['/login','/register','/account/recover','/password-reset','/auth/google','/auth/naver','/auth/kakao'].includes(c.req.path);
  const richEditorPage=c.req.method==='GET'&&editorEnabled(c.env,true)&&(/^(?:\/board\/[a-z0-9-]+\/(?:write|post\/\d+\/edit)|\/admin\/site-content\/page(?:\/\d+)?)$/.test(c.req.path));
  const origin=challengePage?' https://challenges.cloudflare.com':'';
- c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'"+origin+"; style-src 'self'"+(richEditorPage?" 'unsafe-inline'":"")+"; img-src 'self' data:; frame-src "+(challengePage?"https://challenges.cloudflare.com":richEditorPage?"'self'":"'none'")+"; connect-src 'self'"+origin+"; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+ // Chromium also checks form-action against the destination of a POST
+ // redirect. Permit only the fixed OAuth authorization hosts, only on
+ // the corresponding consent forms; all other forms remain same-origin.
+ const oauthForms:Record<string,string>={'/auth/google':' https://accounts.google.com','/auth/naver':' https://nid.naver.com','/auth/kakao':' https://kauth.kakao.com','/account/social':' https://accounts.google.com https://nid.naver.com https://kauth.kakao.com'};
+ const oauthRedirect=c.req.method==='GET'?(Object.hasOwn(oauthForms,c.req.path)?oauthForms[c.req.path]:''):'';
+ c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'"+origin+"; style-src 'self'"+(richEditorPage?" 'unsafe-inline'":"")+"; img-src 'self' data:; frame-src "+(challengePage?"https://challenges.cloudflare.com":richEditorPage?"'self'":"'none'")+"; connect-src 'self'"+origin+"; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"+oauthRedirect);
  c.header('X-Frame-Options','DENY');
  c.header('Cache-Control','private, no-store'); if(secure(c))c.header('Strict-Transport-Security','max-age=31536000');
  if(c.env.DEVELOPMENT_PREVIEW==='1')c.header('X-Robots-Tag','noindex, nofollow');
