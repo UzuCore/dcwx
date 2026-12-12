@@ -24,7 +24,7 @@
   language_load:false,
   skin:dark?'oxide-dark':'oxide',
   content_css:dark?'dark':'default',
-  content_style:'body{background-color:'+(dark?'#11151b':'#ffffff')+';color:'+(dark?'#e8ebf0':'#20262e')+';font-family:system-ui,-apple-system,Segoe UI,Malgun Gothic,sans-serif;font-size:14px;line-height:1.6}a{color:'+(dark?'#5fc5ed':'#245db1')+'}',
+  content_style:':root{color-scheme:light;--editor-bg:#ffffff;--editor-text:#20262e;--editor-link:#245db1}:root[data-cb-mode="dark"]{color-scheme:dark;--editor-bg:#11151b;--editor-text:#e8ebf0;--editor-link:#8dbaff}body{background-color:var(--editor-bg);color:var(--editor-text);font-family:system-ui,-apple-system,Segoe UI,Malgun Gothic,sans-serif;font-size:14px;line-height:1.6}a{color:var(--editor-link)}',
   promotion:false,
   branding:false,
   menubar:false,
@@ -71,6 +71,22 @@
     }});
    }
    editor.on('init',()=>{
+    // Switch only the known, bundled skin CSS. Do not recreate the editor,
+    // change its document body or lose unsaved edits, selection or undo.
+    const syncAppearance=()=>{
+     const mode=document.documentElement.dataset.mode==='dark'?'dark':'light',doc=editor.getDoc();
+     if(!doc)return;
+     doc.documentElement.dataset.cbMode=mode;
+     for(const owner of [document,doc])for(const link of owner.querySelectorAll('link[rel="stylesheet"]')){
+      const url=new URL(link.href,location.href);
+      if(url.origin!==location.origin||!url.pathname.startsWith('/vendor/tinymce-8.11.1/skins/'))continue;
+      const next=url.pathname.replace(/\/ui\/oxide(?:-dark)?\//,'/ui/'+(mode==='dark'?'oxide-dark':'oxide')+'/').replace(/\/content\/(?:default|dark)\//,'/content/'+(mode==='dark'?'dark':'default')+'/');
+      if(next!==url.pathname){url.pathname=next;link.href=url.href}
+     }
+    };
+    syncAppearance();
+    document.addEventListener('cb-appearance-change',syncAppearance);
+    editor.on('remove',()=>document.removeEventListener('cb-appearance-change',syncAppearance));
     editor.setContent(format.value==='html'?textarea.value:plainToHtml(textarea.value));
     textarea.removeAttribute('required');textarea.maxLength=50000;
     format.value='html';ready=true;

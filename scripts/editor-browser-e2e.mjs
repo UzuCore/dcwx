@@ -66,7 +66,7 @@ try{
  await captureUi('admin-light');
  await call('Page.navigate',{url:base+'/board/free'});
  await waitFor("location.pathname==='/board/free'&&document.readyState==='complete'");
- assert.ok(await evalJS("document.documentElement.dataset.ui==='public'&&!document.querySelector('#cb-appearance,.nav-pill,.shell aside')&&!!document.querySelector('.public-nav')&&!document.querySelector('link[href^=\"/admin.css\"]')"));
+ assert.ok(await evalJS("document.documentElement.dataset.ui==='public'&&!!document.querySelector('#cb-appearance')&&document.documentElement.dataset.mode==='light'&&!document.querySelector('.nav-pill,.shell aside')&&!!document.querySelector('.public-nav')&&!document.querySelector('link[href^=\"/admin.css\"]')"));
  await call('Page.navigate',{url:base+'/admin'});
  await waitFor("location.pathname==='/admin'&&document.readyState==='complete'");
  assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'light');

@@ -128,10 +128,53 @@ try{
  await wait("document.querySelector('.public-crowd')?.dataset.crowdRenderer==='2d'&&!document.querySelector('[data-crowd-webgl]')&&document.querySelector('[data-crowd-side]').width>1");
  check('context loss gracefully uses 2D fallback',await ev("(()=>[...document.querySelectorAll('[data-crowd-side]')].every(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((v,i)=>i%4===3&&v>0)}))()"));
  check('fallback retains a single pair of clipped conversation overlays',await ev("document.querySelectorAll('.crowd-talk-area').length===2&&document.querySelectorAll('.crowd-talk').length===4"));
+ const mode=()=>ev("document.documentElement.dataset.mode");
+ const toggle=()=>ev("document.querySelector('#cb-appearance').click()");
+ const palette=wanted=>"document.documentElement.dataset.mode==="+JSON.stringify(wanted)+"&&getComputedStyle(document.documentElement).colorScheme==="+JSON.stringify(wanted)+"&&getComputedStyle(document.body).backgroundColor==="+JSON.stringify(wanted==='light'?'rgb(244, 246, 249)':'rgb(32, 37, 45)')+"&&getComputedStyle(document.querySelector('main')).backgroundColor==="+JSON.stringify(wanted==='light'?'rgb(255, 255, 255)':'rgb(23, 28, 36)')+"&&!document.querySelector('#cb-appearance').hidden";
+ check('guest uses original light palette',await ev(palette('light')));
+ await nav('/');await wait(ready3d);
+ await ev("window.__themeCanvas=document.querySelector('[data-crowd-webgl]')");
+ await toggle();
+ check('dark mode keeps the existing 3D canvas',await ev(palette('dark')+"&&window.__themeCanvas===document.querySelector('[data-crowd-webgl]')&&localStorage.getItem('cloudboard.public.appearance')==='dark'"));
+ await capture('public-dark-1920');
+ await nav('/board/free');check('dark preference persists across public pages',await ev(palette('dark')));
+ for(const wanted of ['dark','light']){
+  if(await mode()!==wanted)await toggle();
+  for(const size of [320,390,768,1366]){
+   await width(size);await wait('innerWidth==='+size);
+   for(const path of ['/','/board/free','/search','/polls','/login']){
+    await nav(path);
+    const valid=await ev("(()=>{const d=document.documentElement,m=document.querySelector('main').getBoundingClientRect(),h=document.querySelector('header').getBoundingClientRect(),b=document.querySelector('#cb-appearance').getBoundingClientRect(),auth=document.querySelector('.shell.narrow');return ("+palette(wanted)+")&&d.scrollWidth<=d.clientWidth+1&&m.left>=-1&&m.right<=d.clientWidth+1&&b.left>=0&&b.right<=d.clientWidth+1&&b.width>=30&&(auth||Math.abs(h.left-m.left)<1&&Math.abs(h.right-m.right)<1)&&[...document.querySelectorAll('.card,.home-feed-panel')].every(c=>getComputedStyle(c).backgroundColor!=="+JSON.stringify(wanted==='dark'?'rgb(255, 255, 255)':'rgb(28, 34, 44)')+")})()");
+    check(wanted+' '+size+'px '+path,valid);
+    if(size===390&&path==='/')await capture('public-'+wanted+'-390');
+   }
+  }
+ }
+ await ev("localStorage.setItem('cloudboard.admin.appearance','dark');dispatchEvent(new StorageEvent('storage',{key:'cloudboard.admin.appearance',newValue:'dark'}))");
+ check('admin preference does not affect public mode',await ev(palette('light')));
+ await ev("localStorage.setItem('cloudboard.public.appearance','dark');dispatchEvent(new StorageEvent('storage',{key:'cloudboard.public.appearance',newValue:'dark'}))");
+ check('public storage event updates visible theme',await ev(palette('dark')));
  await width(1920);await nav('/login');check('login contains no crowd assets or layer',await ev("!document.querySelector('[data-crowd-side]')&&!document.querySelector('script[src^=\"/crowd.js\"]')"));
  await ev("(()=>{const f=document.querySelector('form[action=\"/login\"]');f.elements.account.value="+JSON.stringify(creds.username)+";f.elements.password.value="+JSON.stringify(creds.password)+";f.requestSubmit()})()");
  await wait("location.pathname!=='/login'&&document.readyState==='complete'");
+ // Administrator sign-in redirects to the independent admin console.
+ await nav('/board/free');check('signed-in public dark mode persists',await ev(palette('dark')));
  await nav('/admin');const admin=await info();check('admin keeps full-width layout and no background',admin.shell.width===admin.viewport&&admin.header.width===admin.viewport&&admin.canvas.length===0&&await ev("document.documentElement.dataset.ui==='admin'&&!document.querySelector('script[src^=\"/crowd.js\"]')"));
+ check('admin remains independently dark',await ev("document.documentElement.dataset.mode==='dark'"));
+ await toggle();await width(1366);await nav('/board/free/write');
+ check('admin light choice does not affect public editor',await ev(palette('dark')));
+ await wait("!!window.tinymce?.get('cb-post-body')?.initialized");
+ const editor="tinymce.get('cb-post-body')";
+ await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(17, 21, 27)'");
+ await ev("(()=>{const ed="+editor+";ed.setContent('<p>Unsaved theme fixture</p>');ed.undoManager.add();window.__themeEditor=ed;window.__themeHtml=ed.getContent();window.__themeUndo=ed.undoManager.hasUndo()})()");
+ await toggle();
+ await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(255, 255, 255)'&&[...document.querySelectorAll('link[rel=stylesheet]')].some(l=>l.href.includes('/skins/ui/oxide/skin.min.css')&&l.sheet)");
+ check('live editor light switch keeps unsaved content and undo',await ev(editor+"===window.__themeEditor&&"+editor+".getContent()===window.__themeHtml&&"+editor+".undoManager.hasUndo()===window.__themeUndo"));
+ await toggle();
+ await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(17, 21, 27)'&&[...document.querySelectorAll('link[rel=stylesheet]')].some(l=>l.href.includes('/skins/ui/oxide-dark/skin.min.css')&&l.sheet)");
+ check('live editor dark switch keeps unsaved content and undo',await ev(editor+"===window.__themeEditor&&"+editor+".getContent()===window.__themeHtml&&"+editor+".undoManager.hasUndo()===window.__themeUndo"));
+ await capture('public-editor-dark');
+ await nav('/admin');check('admin light choice persists independently',await ev("document.documentElement.dataset.mode==='light'"));
  check('all requested assets are local',requests.every(url=>url.startsWith(base+'/')||url.startsWith('data:')));
  check('no browser JavaScript exceptions',errors.length===0);
  console.log('Crowd browser E2E '+count+' passed');
