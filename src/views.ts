@@ -4,7 +4,7 @@ import {ENGINE_VERSION} from './version.ts';
 import type {BoardOptions} from './community';
 import type {AuthorPolicy} from './community-services';
 export type Viewer={id:number;username:string;display_name:string;role:'admin'|'member';level:number;active:number};
-export type Board=BoardOptions & AuthorPolicy & {id:number;slug:string;group_id:number;name:string;description:string;skin:string;categories:string;page_size:number;list_level:number;read_level:number;write_level:number;comment_level:number;download_level:number;enabled:number;sort_order:number};
+export type Board=BoardOptions & AuthorPolicy & {id:number;slug:string;group_id:number;name:string;description:string;skin:string;categories:string;page_size:number;list_level:number;read_level:number;write_level:number;comment_level:number;download_level:number;enabled:number;sort_order:number;legacy_live?:number};
 export const csrfField=(token:string)=>'<input type="hidden" name="csrf" value="'+e(token)+'">';
 export const input=(label:string,name:string,value:unknown='',type='text',extra='')=>'<label>'+e(label)+'<input name="'+e(name)+'" type="'+e(type)+'" value="'+e(value)+'" '+extra+'></label>';
 export const area=(label:string,name:string,value:unknown='',extra='')=>'<label>'+e(label)+'<textarea name="'+e(name)+'" '+extra+'>'+e(value)+'</textarea></label>';

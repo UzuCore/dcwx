@@ -82,6 +82,6 @@ export async function readRaster(stream:ReadableStream<Uint8Array>,bytes:number)
  }catch{return null;}finally{signal.removeEventListener('abort',stop);reader.releaseLock();}
 }
 export const mediaPath=(post:number,id:number)=>'/media/'+post+'/'+id;
-export async function postImages(db:D1Database,post:number){
- return (await db.prepare("SELECT id,name,image_mime FROM attachments WHERE post_id=? AND state='active' AND image_mime IS NOT NULL ORDER BY id LIMIT 10").bind(post).all<{id:number;name:string;image_mime:RasterMime}>()).results;
-}
+export const postImagesSql="SELECT id,name,image_mime FROM attachments WHERE post_id=? AND state='active' AND image_mime IS NOT NULL ORDER BY id LIMIT 10";
+export type PostImageRow={id:number;name:string;image_mime:RasterMime};
+export async function postImages(db:D1Database,post:number){return (await db.prepare(postImagesSql).bind(post).all<PostImageRow>()).results;}

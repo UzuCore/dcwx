@@ -32,11 +32,16 @@ type BoardCount={id:number;name:string;n:number};
 const activitySources=['users','posts','comments'] as const;
 const activityAt=(counts:Count[][],day:number)=>({users:counts[0].find(x=>x.day===day)?.n??0,posts:counts[1].find(x=>x.day===day)?.n??0,comments:counts[2].find(x=>x.day===day)?.n??0});
 const activityLimited=(counts:Count[][],limit:number)=>counts.map(x=>x.reduce((s,v)=>s+v.n,0)>=limit);
-export async function loadDashboardTrend(db:D1Database,ts:number){
+export function dashboardTrendStatements(db:D1Database,ts:number){
  const start=dayStart(kstDay(ts)-6);
- const result=await db.batch(activitySources.map(s=>db.prepare(activitySql(s,DASHBOARD_LIMIT)).bind(start,ts)));
+ return activitySources.map(s=>db.prepare(activitySql(s,DASHBOARD_LIMIT)).bind(start,ts));
+}
+export function dashboardTrendResult(result:Pick<D1Result,'results'>[],ts:number){
  const counts=result.map(x=>x.results as Count[]);
  return {rows:Array.from({length:7},(_,i)=>{const day=kstDay(ts)-i;return {day,...activityAt(counts,day)};}),limited:activityLimited(counts,DASHBOARD_LIMIT)};
+}
+export async function loadDashboardTrend(db:D1Database,ts:number){
+ return dashboardTrendResult(await db.batch(dashboardTrendStatements(db,ts)),ts);
 }
 export async function loadStats(db:D1Database,ts:number,days:7|30){
  const start=dayStart(kstDay(ts)-days+1),bucket=visitBucket(ts);

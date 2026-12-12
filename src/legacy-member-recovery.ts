@@ -12,7 +12,9 @@ export async function legacyRecoveryKey(secret:string,kind:'email'|'google',valu
  const mac=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('CloudBoard:legacy-member:v1:'+kind+':'+value));
  return Array.from(new Uint8Array(mac),v=>v.toString(16).padStart(2,'0')).join('');
 }
-const memberSql="SELECT email FROM users WHERE id=? AND role='member' AND active=1 AND withdrawn_at IS NULL AND email_verified_at IS NOT NULL";
+// Once every released roster has a claim, no HMAC work or no-op INSERT is
+// needed on routine logins. A future imported/released roster is still seen.
+const memberSql="SELECT u.email FROM users u WHERE u.id=? AND u.role='member' AND u.active=1 AND u.withdrawn_at IS NULL AND u.email_verified_at IS NOT NULL AND EXISTS(SELECT 1 FROM legacy_live_releases r WHERE NOT EXISTS(SELECT 1 FROM legacy_content_claims c WHERE c.source=r.source AND c.user_id=u.id))";
 // Prefer stable Google identity. A different known Google identity must not
 // claim by email, or claim a second historical account. Verified email-only
 // members can recover without a Google binding.

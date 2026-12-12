@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { escapeHtml as e, randomToken, digest, hashPassword, verifyPassword, validPassword, validUsername, validSlug, validEmail, canAccess, sameOrigin, escapeLike, intRange, equal } from './security';
 import { layout, csrfField, form, input, area, select, checkOption, radioOptions, settingsSection, settingsNav, button, link, table, fmtDate, type Viewer, type Board } from './views';
-import { MAX_FILE_BYTES, OP_LIMITS, safeFileName, disposition, reserveOperation, quota, attachmentList, reserveAttachment, activateAttachment, deleteAttachment, storageLimitMessage, utcKeys, type Attachment } from './storage';
+import { MAX_FILE_BYTES, OP_LIMITS, safeFileName, disposition, reserveOperation, quota, attachmentList, attachmentListSql, type AttachmentListRow, reserveAttachment, activateAttachment, deleteAttachment, storageLimitMessage, utcKeys, type Attachment } from './storage';
 import { maintain } from './maintenance';
 import { boardOptions, defaultBoardOptions, optionKeys, newSecret, profileBio } from './community';
 import { TRASH_SECONDS, signedPoints, pointMessage, writeFailure } from './operations';
@@ -11,13 +11,13 @@ import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mail
 import { editorEnabled, editorField, editorImageScope, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
 import {privateEditorAsset} from './editor-assets';
 import {tryRecoverLegacyMember} from './legacy-member-recovery';
-import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImages, mediaPath } from './images';
+import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImagesSql, type PostImageRow, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
 import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH_TAKE, type SearchMode } from './search';
 import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
 import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent } from './site-content';
 import { loadPageFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, type NavBoard, type Setting } from './page-data';
-import {visitEvent, recordVisit, statsDays, loadStats, loadDashboardTrend, dayStart, DASHBOARD_LIMIT, type OperationStatus} from './stats';
+import {visitEvent, recordVisit, statsDays, loadStats, dashboardTrendStatements, dashboardTrendResult, dayStart, DASHBOARD_LIMIT, type OperationStatus} from './stats';
 import {statsMarkup, backupMarkup} from './stats-views';
 import {contentPolicy,policyGuard,reportReason,reportState,reportTargetSql,targetArgs,reportContent,blockAuthor,reviewReport,reportListSql,literalTerm,moderationFailure,type ReportTarget,type ReportRow,type Policy} from './moderation';
 import {reportLinks,reportForm,reportTable,reportLabels,policyMarkup} from './moderation-views';
@@ -50,7 +50,7 @@ import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
 import {homeConfig,validHomeConfig,HOME_KEYS,loadHomeRows,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListQuery,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchivePresentation,archiveAdminSourceSql,archiveSourceBoardSql,archiveSourcePostSql,archiveInventorySql,type ArchiveInventoryRow,type ArchiveListMode,type ArchiveMediaRow,type PublishedArchiveBoard,type PublishedArchivePost} from './legacy-archive';
-import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql,liveArchiveBoardSql} from './legacy-archive';
+import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql} from './legacy-archive';
 import {legacySourceLocation,type LegacySourceBody} from './legacy-presentation';
 
 export type Bindings=ChallengeConfig & MailConfig & SocialConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
@@ -69,6 +69,14 @@ const stmt=(c:C,sql:string,...args:unknown[])=>c.env.DB.prepare(sql).bind(...arg
 async function all<T>(c:C,sql:string,...args:unknown[]){return (await stmt(c,sql,...args).all<T>()).results;}
 async function one<T>(c:C,sql:string,...args:unknown[]){return stmt(c,sql,...args).first<T>();}
 const run=(c:C,sql:string,...args:unknown[])=>stmt(c,sql,...args).run();
+// Read related rows from a single D1 transport. Disabled features contribute
+// no statements; every enabled query keeps its existing authorization gates.
+async function readBundle<T extends readonly unknown[]>(c:C,slots:{[K in keyof T]:D1PreparedStatement|null}):Promise<{[K in keyof T]:T[K][]}>{
+ const active=slots.filter((s):s is D1PreparedStatement=>s!==null);
+ const results=active.length?await c.env.DB.batch(active):[];
+ let i=0;
+ return slots.map(s=>s?results[i++].results:[]) as {[K in keyof T]:T[K][]};
+}
 const field=(c:C,k:string)=>c.get('fields')?.[k]??'';
 const cut=(s:string,n:number)=>s.trim().slice(0,n);
 const viewer=(c:C)=>c.get('viewer');
@@ -91,9 +99,9 @@ async function pageFrame(c:C,home=false,slug?:string){
  return {settings:s,boards,groups,board};
 }
 async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|500=200,admin=false){
- const {settings:s,boards}=await pageFrame(c);
+ const {settings:s,boards}=admin?{settings:await settings(c),boards:[]}:await pageFrame(c);
  c.header('Cache-Control','private, no-store');
- const menus=s.site_content_enabled==='1'?await publishedMenu(c.env.DB,level(c),now()):[];
+ const menus=!admin&&s.site_content_enabled==='1'?await publishedMenu(c.env.DB,level(c),now()):[];
  if(!admin&&s.visit_stats_enabled==='1'){
   const event=visitEvent(c.req.method,c.req.path,status,now(),getCookie(c,'cb_visit_bucket')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''),!!viewer(c));
   if(event){cookie(c,'cb_visit_bucket',String(event.bucket),172800);c.executionCtx.waitUntil(recordVisit(c.env.DB,event).catch(()=>console.warn('CloudBoard visit aggregation failed')));}
@@ -275,7 +283,7 @@ app.get('/search',async c=>{
  const q=cut(c.req.query('q')||'',80),board=cut(c.req.query('board')||'',40),mode=c.req.query('mode')||'all',raw=c.req.query('before')||'',category=cut(c.req.query('category')||'',50),period=c.req.query('period')||'all';
  const since=period==='all'?0:dayStart(Math.floor((now()+32400)/86400)-Number(period)+1);
  if(!['all','title','body','author'].includes(mode)||!['all','7','30'].includes(period)||(board&&!validSlug(board))||(raw&&!searchCursor(raw)))return error(c,'검색 조건을 확인하세요.');
- const boards=isAdmin(c)?await all<Board>(c,'SELECT * FROM boards ORDER BY sort_order,id LIMIT 100'):await visibleBoards(c);
+ const boards=isAdmin(c)?await all<Board>(c,'SELECT * FROM boards ORDER BY sort_order,id LIMIT 100'):(await pageFrame(c)).boards;
  const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자 닉네임']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+input('분류 (정확히 일치)','category',category,'text','maxlength="50"')+radioOptions('기간 (한국 시간)','period',[['all','전체'],['7','최근 7일'],['30','최근 30일']],period)+'</div>'+button('검색')+'</form>';
  const popularEnabled=(await settings(c)).popular_search_enabled==='1',day=searchDay(now());
  const popular=async()=>popularEnabled?popularMarkup(await all<PopularTerm>(c,popularSql,day-6,day)):'';
@@ -331,11 +339,11 @@ async function publishedArchiveDetail(c:C){
 }
 app.get('/board/:slug',async c=>{
  const {board:b}=await pageFrame(c,false,c.req.param('slug'));if(!b)return publishedArchiveList(c);if(!allow(c,b.list_level))return error(c,'게시판에 접근할 수 없습니다.',403);
- const live=!!await one(c,liveArchiveBoardSql,b.id);
+ const live=b.legacy_live===1;
  const order=boardOrder(c.req.query('sort')||'latest'),mode=c.req.query('mode')||'all';
  if(!order||!['all','title','body'].includes(mode))return error(c,'검색 및 정렬 조건을 확인하세요.');
- const cursorRaw=live?'':c.req.query('cursor')||'',parsed=/^([np])\.([01])\.([1-9]\d{0,15})$/.exec(cursorRaw);
- const cursor=parsed&&Number.isSafeInteger(Number(parsed[3]))?{previous:parsed[1]==='p',pinned:Number(parsed[2]),id:Number(parsed[3])}:null;
+ const cursorRaw=c.req.query('cursor')||'',parsed=live?/^([np])\.([01])\.(\d{1,16})\.([1-9]\d{0,15})$/.exec(cursorRaw):/^([np])\.([01])\.([1-9]\d{0,15})$/.exec(cursorRaw);
+ const cursor=parsed&&Number.isSafeInteger(Number(parsed[live?4:3]))&&(!live||Number.isSafeInteger(Number(parsed[3])))?{previous:parsed[1]==='p',pinned:Number(parsed[2]),id:Number(parsed[live?4:3]),createdAt:live?Number(parsed[3]):0}:null;
  if(cursorRaw&&(!cursor||order!=='latest'))return error(c,'페이지 이동 정보가 올바르지 않습니다.');
  const p=intRange(c.req.query('page'),1,order==='latest'?(cursor?1000000:500):Math.ceil(DISCOVERY_WINDOW/b.page_size),1),q=cut(c.req.query('q')||'',80),cat=cut(c.req.query('category')||'',50);
  const bodyAllowed=allow(c,b.read_level)&&(isAdmin(c)||b.read_cost===0||(await settings(c)).points_enabled!=='1');
@@ -351,12 +359,12 @@ app.get('/board/:slug',async c=>{
  let posts:Post[];
  if(order!=='latest'){
   posts=await all<Post>(c,boardCandidatesSql+query+' ORDER BY p.pinned DESC,'+rankedOrderSql(order)+' LIMIT ? OFFSET ?',b.id,...args,take,(p-1)*b.page_size);
- }else if(live){
+ }else if(live&&!cursor){
   posts=await all<Post>(c,query+" ORDER BY p.pinned DESC,p.created_at DESC,p.id DESC LIMIT ? OFFSET ?",...args,take,(p-1)*b.page_size);
  }else if(cursor){
   // Seek within one pinned segment using equality on pinned and a range on id; cross at most one segment.
   const direction=cursor.previous?'ASC':'DESC',comparison=cursor.previous?'>':'<';
-  const seek=(pinned:number,id:number|null,count:number)=>all<Post>(c,query+' AND p.pinned=?'+(id===null?'':' AND p.id'+comparison+'?')+' ORDER BY p.id '+direction+' LIMIT ?',...args,pinned,...(id===null?[]:[id]),count);
+  const seek=(pinned:number,id:number|null,count:number)=>all<Post>(c,query+' AND p.pinned=?'+(id===null?'':live?' AND (p.created_at,p.id)'+comparison+'(?,?)':' AND p.id'+comparison+'?')+' ORDER BY '+(live?'p.created_at '+direction+',':'')+'p.id '+direction+' LIMIT ?',...args,pinned,...(id===null?[]:live?[cursor.createdAt,id]:[id]),count);
   posts=await seek(cursor.pinned,cursor.id,take);
   const nextSegment=cursor.previous?(cursor.pinned===0?1:null):(cursor.pinned===1?0:null);
   if(nextSegment!==null&&posts.length<take)posts.push(...await seek(nextSegment,null,take-posts.length));
@@ -370,7 +378,7 @@ app.get('/board/:slug',async c=>{
  const hasNext=rows.length>0&&(cursor?.previous?true:more);
  const url='/board/'+b.slug;
  const firstLink=url+'?'+new URLSearchParams({q,category:cat,sort:order,mode});
- const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,sort:order,mode,...(order==='latest'&&!live?{cursor:direction+'.'+x.pinned+'.'+x.id}:{})});
+ const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,sort:order,mode,...(order==='latest'?{cursor:direction+'.'+x.pinned+'.'+(live?x.created_at+'.':'')+x.id}:{})});
  const title=(x:Post)=>(x.secret?'<span class="notice">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+(x.comment_count?' <span class="muted">['+x.comment_count+']</span>':'')+(showViews&&!x.secret?' <span class="muted">조회 '+e(x.view_count)+'</span>':'');
  const galleryIds=bodyAllowed&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups g WHERE g.id=? AND g.members_only=0',b.group_id)?rows.filter(x=>!x.secret).slice(0,4).map(x=>x.id):[];
  const galleryImages=galleryIds.length?await all<{id:number;post_id:number;thumbnail:number}>(c,galleryPreviewSql,JSON.stringify(galleryIds)):[];
@@ -419,12 +427,20 @@ app.get('/board/:slug/post/:id',async c=>{
  const url='/board/'+b.slug+'/post/'+p.id;
  const showViews=(await settings(c)).post_views_enabled==='1'&&!p.secret&&b.list_level===0&&b.read_level===0&&(!b.read_cost||(await settings(c)).points_enabled!=='1');
  const replyOn=!p.secret&&replyEnabled(b,(await settings(c)).points_enabled==='1');
- const root=replyOn&&p.parent_post_id?await one<ReplyLink>(c,replyRootSql,p.parent_post_id,b.id,level(c),level(c),isAdmin(c)?1:0,viewer(c)?.id??0):null;
- const children=replyOn&&!p.parent_post_id?await all<ReplyLink>(c,replyChildrenSql,b.id,p.id,level(c),level(c),isAdmin(c)?1:0,viewer(c)?.id??0):[];
- const replies=replyOn?replyMarkup(b.slug,p,root,children,!!viewer(c)&&allow(c,b.write_level)):'';
  const after=idOf(c.req.query('comments_after')),before=after?0:idOf(c.req.query('comments_before'));
  const commentQuery='SELECT c.id,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases live WHERE live.source=lr.source)) AS legacy_original,c.author_id,c.body,c.created_at,c.parent_id,c.edited_at,u.display_name,u.profile_public*u.active AS profile_public FROM comments c JOIN users u ON u.id=c.author_id WHERE c.post_id=? AND c.deleted=0'+(after?' AND c.id>?':before?' AND c.id<?':'')+' ORDER BY c.id '+(before?'DESC':'ASC')+' LIMIT 31';
- const [commentRows,files,interaction,archiveMedia,archiveSource]=await Promise.all([all<Comment>(c,commentQuery,p.id,...(after||before?[after||before]:[])),attachmentList(c.env.DB,p.id),viewer(c)?one<{reaction:number|null;saved:number}>(c,'SELECT (SELECT kind FROM post_reactions WHERE post_id=? AND user_id=?) AS reaction,EXISTS(SELECT 1 FROM scraps WHERE post_id=? AND user_id=?) AS saved',p.id,viewer(c)!.id,p.id,viewer(c)!.id):Promise.resolve(null),p.legacy_original?(b.enabled===0&&isAdmin(c)?all<ArchiveMediaRow>(c,archiveMediaListSql,viewer(c)!.id,p.id):all<ArchiveMediaRow>(c,liveArchivePresentationSql,...liveArchiveArgs(c),b.slug,p.id)):Promise.resolve([]),p.legacy_original?(b.enabled===0&&isAdmin(c)?one<LegacySourceBody>(c,archiveAdminSourceSql,viewer(c)!.id,p.id):one<LegacySourceBody>(c,liveArchiveSourceSql,...liveArchiveArgs(c),b.slug,p.id)):Promise.resolve(null)]);
+ const heldAdmin=b.enabled===0&&isAdmin(c),uid=viewer(c)?.id??0;
+ const [commentRows,files,interactions,archiveMedia,sources,roots,children]=await readBundle<[Comment,AttachmentListRow,{reaction:number|null;saved:number},ArchiveMediaRow,LegacySourceBody,ReplyLink,ReplyLink]>(c,[
+  stmt(c,commentQuery,p.id,...(after||before?[after||before]:[])),
+  stmt(c,attachmentListSql,p.id),
+  viewer(c)?stmt(c,'SELECT (SELECT kind FROM post_reactions WHERE post_id=? AND user_id=?) AS reaction,EXISTS(SELECT 1 FROM scraps WHERE post_id=? AND user_id=?) AS saved',p.id,uid,p.id,uid):null,
+  p.legacy_original?(heldAdmin?stmt(c,archiveMediaListSql,uid,p.id):stmt(c,liveArchivePresentationSql,...liveArchiveArgs(c),b.slug,p.id)):null,
+  p.legacy_original?(heldAdmin?stmt(c,archiveAdminSourceSql,uid,p.id):stmt(c,liveArchiveSourceSql,...liveArchiveArgs(c),b.slug,p.id)):null,
+  replyOn&&p.parent_post_id?stmt(c,replyRootSql,p.parent_post_id,b.id,level(c),level(c),isAdmin(c)?1:0,uid):null,
+  replyOn&&!p.parent_post_id?stmt(c,replyChildrenSql,b.id,p.id,level(c),level(c),isAdmin(c)?1:0,uid):null
+ ]);
+ const interaction=interactions[0]??null,archiveSource=sources[0]??null;
+ const replies=replyOn?replyMarkup(b.slug,p,roots[0]??null,children,!!viewer(c)&&allow(c,b.write_level)):'';
  const originalFiles=archiveFilesOnly(archiveMedia);
  const archiveFiles=originalFiles.length?'<h2>첨부파일</h2><ul>'+originalFiles.map(f=>'<li>'+(f.available?link(b.enabled===0&&isAdmin(c)?'/admin/legacy-archive/'+p.id+'/'+f.id:url+'/archive/'+f.id,f.name):e(f.name)+' · 원본 미확보')+(f.bytes?' · '+e(f.bytes.toLocaleString('ko-KR'))+' B':'')+'</li>').join('')+'</ul>':'';
  const archiveImages=archiveMedia.filter(f=>f.kind==='image'&&f.available&&rasterMime(f.image_mime));
@@ -439,10 +455,18 @@ app.get('/board/:slug/post/:id',async c=>{
  return page(c,p.title,'<div class="muted">'+authorLink(p)+' · '+fmtDate(p.created_at)+(showViews?' · 조회 '+e(p.view_count):'')+'</div>'+extraMarkup(p)+'<div class="post-body'+(p.body_html||archiveSource&&archiveSource.source_format!=='text'?' rich-body':'')+'">'+(archiveSource?await renderArchivePresentation(p,archiveMedia,archiveSource):renderBody(p,imageScope))+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+actions+replies+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c))+interactionSection(c,b,p,url,interaction)+(p.legacy_original?archiveFiles+(!p.download_unlocked?purchaseForm(c,url,'download',p.download_cost):''):fileSection(c,b,p,url,files))+'<h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+(canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+button('등록')):'')+link('/board/'+b.slug,'목록','btn secondary'));
 });
 async function historicalEdit(c:C,b:Board,p:Post){
- const items=await postImages(c.env.DB,p.id);
- const media=p.legacy_live?await all<ArchiveMediaRow>(c,liveArchivePresentationSql,...liveArchiveArgs(c),b.slug,p.id):[];
- const images:EditorImages={postId:p.id,items:items.map(f=>({id:f.id,name:f.name})),...(p.legacy_live?{legacy:true,archiveIds:media.filter(f=>f.kind==='image'&&f.available&&rasterMime(f.image_mime)).map(f=>f.id)}:{})};
- const source=p.legacy_live?await one<LegacySourceBody>(c,liveArchiveSourceSql,...liveArchiveArgs(c),b.slug,p.id):null;
+ const [items,media,sources]=await readBundle<[PostImageRow,ArchiveMediaRow,LegacySourceBody]>(c,[
+  stmt(c,postImagesSql,p.id),
+  p.legacy_live?stmt(c,liveArchivePresentationSql,...liveArchiveArgs(c),b.slug,p.id):null,
+  p.legacy_live?stmt(c,liveArchiveSourceSql,...liveArchiveArgs(c),b.slug,p.id):null
+ ]);
+ const originals=media.filter(f=>f.kind==='image'&&f.available&&rasterMime(f.image_mime));
+ const imageItems=new Map(items.map(f=>[f.id,{id:f.id,name:f.name}]));
+ // The historical import can contain more than ten inline images. Include
+ // every verified binding for this post, not just the normal upload limit.
+ for(const f of originals)if(f.inline_id&&!imageItems.has(f.inline_id))imageItems.set(f.inline_id,{id:f.inline_id,name:f.name});
+ const images:EditorImages={postId:p.id,items:[...imageItems.values()],...(p.legacy_live?{legacy:true,archiveIds:originals.map(f=>f.id)}:{})};
+ const source=sources[0]??null;
  const shown=source?{...p,body_html:await renderArchivePresentation(p,media,source)}:p;
  const scope=editorImageScope(images);
  const canonical=shown.body_html?sanitizeRich(shown.body_html,scope):null;
@@ -1205,7 +1229,12 @@ app.get('/admin/storage',async c=>{
 });
 app.get('/admin',async c=>{
  if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);
- const [counts,s,q,logs,trend,ops,reports]=await Promise.all([one<{users:number;boards:number;posts:number;comments:number}>(c,countSql),settings(c),quota(c.env.DB),all<AuditRow>(c,auditSelect+' ORDER BY a.id DESC LIMIT 8'),loadDashboardTrend(c.env.DB,now()),one<OperationStatus>(c,'SELECT maintenance_at,backup_verified_at,backup_bytes FROM operation_status WHERE id=1'),one<{open_count:number}>(c,'SELECT open_count FROM report_quota WHERE id=1')]);
+ const ts=now(),result=await c.env.DB.batch([stmt(c,countSql),stmt(c,settingsSql),stmt(c,'SELECT used_bytes,max_bytes,warning_bytes FROM storage_quota WHERE id=1'),stmt(c,auditSelect+' ORDER BY a.id DESC LIMIT 8'),stmt(c,'SELECT maintenance_at,backup_verified_at,backup_bytes FROM operation_status WHERE id=1'),stmt(c,'SELECT open_count FROM report_quota WHERE id=1'),...dashboardTrendStatements(c.env.DB,ts)]);
+ const counts=(result[0].results[0] as {users:number;boards:number;posts:number;comments:number}|undefined)??null;
+ const s=asSettings(result[1].results as Setting[]);c.set('settingsPromise',Promise.resolve(s));
+ const q=(result[2].results[0] as Awaited<ReturnType<typeof quota>>|undefined)??null,logs=result[3].results as AuditRow[];
+ const ops=(result[4].results[0] as OperationStatus|undefined)??null,reports=(result[5].results[0] as {open_count:number}|undefined)??null;
+ const trend=dashboardTrendResult(result.slice(6),ts);
  const metrics:[string,number,string,string,string][]=[['회원 기록',counts?.users??0,'/admin/users','users','보존 회원 기록'],['게시판',counts?.boards??0,'/admin/boards','boards','등록된 게시판'],['게시글 기록',counts?.posts??0,'/admin/posts','post','보존 게시글 기록'],['댓글 기록',counts?.comments??0,'/admin/posts','message','보존 댓글 기록']];
  const shortcuts=[['/admin/boards','게시판 설정','boards'],['/admin/users','회원 관리','users'],['/admin/posts?trash=1','휴지통','trash'],['/admin/points','포인트 내역','points'],['/admin/storage','파일·비용 관리','storage'],['/admin/settings','환경설정','settings'],['/admin/permissions','게시판 권한 비교','matrix'],['/admin/reports','신고 관리','report'],['/admin/moderation','스팸·금지어','shield']];
  const flags=[['회원가입',s.registration==='1'],['포인트',s.points_enabled==='1'],['쪽지',s.messages_enabled==='1'],['알림',s.notifications_enabled==='1']];
