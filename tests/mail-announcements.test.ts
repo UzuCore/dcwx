@@ -61,7 +61,7 @@ test('review records aggregate only; changes in consent do not rewrite history o
  assert.throws(()=>d.prepare('DELETE FROM mail_announcement_plans WHERE id=?').run(id),/mail_plan_preserved/);
  assert.deepEqual(d.prepare('SELECT * FROM mail_usage').get(),before);
  assert.deepEqual(d.prepare('PRAGMA table_info(mail_announcement_plans)').all().map(r=>r.name),['id','subject','body','status','revision','created_by','last_actor_id','created_at','updated_at','reviewed_by','reviewed_at','reviewed_count']);
- assert.equal(d.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name LIKE 'mail_%'").get()!.n,3);
+ assert.equal(d.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name LIKE 'mail_%'").get()!.n,5);
  verifyDatabase(d);d.close();
 });
 test('DB guards reject forged review count, invalid revisions, content changes and role downgrade',()=>{

@@ -33,6 +33,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0049_thread_privacy.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0050_visit_details_post_links.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0051_guest_writing.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0052_mail_announcement_delivery.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO legacy_content_claims(source,source_id,user_id,actor_id) VALUES(?,?,?,1)').run(source,sourceId,target);
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprint(),before);
  for(const p of posts)assert.equal(db.prepare('SELECT author_id FROM posts WHERE id=?').get(p.id).author_id,target);

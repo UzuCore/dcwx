@@ -1,6 +1,6 @@
 import {digest,validEmail} from './security.ts';
 export type MailBinding={send(message:{to:string;from:string;subject:string;text:string}):Promise<unknown>};
-export type MailConfig={EMAIL?:MailBinding;EMAIL_FROM?:string;MAIL_PROVIDER?:string;RESEND_API_KEY?:string;MAIL_DAILY_LIMIT?:string;MAIL_MONTHLY_LIMIT?:string};
+export type MailConfig={EMAIL?:MailBinding;EMAIL_FROM?:string;MAIL_PROVIDER?:string;RESEND_API_KEY?:string;MAIL_DAILY_LIMIT?:string;MAIL_MONTHLY_LIMIT?:string;MAIL_ANNOUNCEMENTS_ENABLED?:string;MAIL_PUBLIC_ORIGIN?:string};
 export type MailKind='verification'|'reset';
 export type MailMode='off'|'invalid'|'binding'|'resend';
 export const DEFAULT_MAIL_DAY=20,DEFAULT_MAIL_MONTH=300,MAX_MAIL_DAY=100,MAX_MAIL_MONTH=1000;
@@ -50,20 +50,26 @@ async function accepted(response:Response){
   return typeof value?.id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(value.id);
  }catch{return false;}finally{reader.releaseLock();}
 }
-// One reservation per attempt, even if the provider rejects or times out. No retry or fallback.
-// Only account-requested fixed messages are supported; no arbitrary mail sender.
+// Internal transport for already reserved, single-recipient messages. Never mount as a route.
+export async function deliverReservedMail(config:MailConfig,message:{to:string;subject:string;text:string},idempotency:string,fetcher:typeof fetch=fetch){
+ const mode=mailMode(config);
+ if((mode!=='binding'&&mode!=='resend')||!mailbox(message.to)||!mailbox(config.EMAIL_FROM))return false;
+ const payload={from:config.EMAIL_FROM,...message};
+ try{
+  if(mode==='binding'){await config.EMAIL!.send(payload);return true;}
+  const response=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+config.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':idempotency},body:JSON.stringify({...payload,to:[message.to]})});
+  return await accepted(response);
+ }catch{return false;}
+}
+// One reservation per account attempt, even if the provider rejects or times out.
 export async function sendAccountMail(config:MailConfig,db:D1Database,kind:MailKind,userId:number,email:string,code:string,fetcher:typeof fetch=fetch){
  const mode=mailMode(config),limits=mailLimits(config);
  if((mode!=='binding'&&mode!=='resend')||!limits||!mailbox(email)||!Number.isSafeInteger(userId)||userId<1||!Object.hasOwn(messages,kind)||!/^[a-f0-9]{64}$/.test(code))return false;
  const hash=await digest(code);
  const reserved=await db.prepare(reserveMailSql(kind)).bind(limits.daily,limits.monthly,userId,email,hash).first();
  if(!reserved)return false;
- const template=messages[kind],message={from:config.EMAIL_FROM!,to:email,subject:template.subject,text:template.intro+'\n\n'+code+'\n\n15분 동안 유효하며, 요청하지 않았다면 무시하세요. 코드를 다른 사람에게 알려주지 마세요.'};
- try{
-  if(mode==='binding'){await config.EMAIL!.send(message);return true;}
-  const response=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+config.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'cloudboard/'+kind+'/'+hash},body:JSON.stringify({...message,to:[email]})});
-  return await accepted(response);
- }catch{return false;}
+ const template=messages[kind],message={to:email,subject:template.subject,text:template.intro+'\n\n'+code+'\n\n15분 동안 유효하며, 요청하지 않았다면 무시하세요. 코드를 다른 사람에게 알려주지 마세요.'};
+ return deliverReservedMail(config,message,'cloudboard/'+kind+'/'+hash,fetcher);
 }
 export const subscriptionSql="SELECT u.email_verified_at,u.active,u.role,u.withdrawn_at,s.consent_at FROM users u LEFT JOIN mail_subscriptions s ON s.user_id=u.id WHERE u.id=?";
 export const subscribeSql="INSERT INTO mail_subscriptions(user_id) SELECT id FROM users WHERE id=? AND active=1 AND role='member' AND withdrawn_at IS NULL AND email_verified_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM mail_subscriptions WHERE user_id=users.id) RETURNING user_id";

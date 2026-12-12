@@ -5,7 +5,7 @@ export type MailPlan={id:number;subject:string;body:string;status:PlanStatus;rev
 export const announcementAudienceSql="SELECT COUNT(*) AS n FROM mail_subscriptions s CROSS JOIN users u ON u.id=s.user_id WHERE u.active=1 AND u.role='member' AND u.withdrawn_at IS NULL AND u.email_verified_at IS NOT NULL";
 const admin="EXISTS(SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin')";
 const scalars=(s:string)=>!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(s);
-// No HTML or external transport is generated. The preview is displayed as escaped text.
+// The preview and outbound message use normalized plain text, never HTML.
 export function planText(subject:unknown,body:unknown){
  if(typeof subject!=='string'||typeof body!=='string'||subject.length>120||body.length>4000||/[\x00-\x1f\x7f-\x9f]/.test(subject)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(body)||!scalars(subject)||!scalars(body))return null;
  const s=subject.trim(),b=body.replace(/\r\n?/g,'\n').trim();

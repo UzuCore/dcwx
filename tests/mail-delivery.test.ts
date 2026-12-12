@@ -1,0 +1,110 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {digest} from '../src/security.ts';
+import {mailUsageSql} from '../src/mail.ts';
+import {planCreateSql,planReviewSql,planReopenSql,planCancelSql} from '../src/mail-announcements.ts';
+import {announcementOrigin,dispatchAnnouncement,deliveryStatsSql,deliveryRemainingSql,unsubscribeSql} from '../src/mail-delivery.ts';
+import {verifyDatabase} from '../scripts/backup-verify.mjs';
+const cfg={MAIL_PROVIDER:'resend',EMAIL_FROM:'mail@invalid.test',RESEND_API_KEY:'re_fixture_test_only',MAIL_ANNOUNCEMENTS_ENABLED:'1',MAIL_PUBLIC_ORIGIN:'https://fixture.invalid'};
+const files=readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort();
+const migration=(name:string)=>readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8');
+function fixture(before='9999'){
+ const sql=new DatabaseSync(':memory:');
+ for(const f of files.filter(f=>f<before))sql.exec(migration(f));
+ sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'admin','admin@invalid.test','Admin','fixture','admin',10)");
+ for(let i=2;i<=9;i++)sql.prepare("INSERT INTO users(id,username,email,display_name,password_hash,role,level,email_verified_at) VALUES(?,?,?,?,?,'member',2,unixepoch())").run(i,'member'+i,'member'+i+'@invalid.test','Member '+i,'fixture');
+ sql.exec('INSERT INTO mail_subscriptions(user_id) SELECT id FROM users WHERE id BETWEEN 2 AND 8');
+ const plan=Number(sql.prepare(planCreateSql).get('Notice','Plain <text>',1,1,1)!.id);
+ sql.prepare(planReviewSql).get(1,1,plan,0,1);
+ const db={prepare(query:string){return {bind(...args:any[]){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)};}};}} as unknown as D1Database;
+ return {sql,db,plan};
+}
+const usage=(sql:DatabaseSync)=>({...sql.prepare(mailUsageSql).get()});
+const stats=(sql:DatabaseSync,plan:number)=>({...sql.prepare(deliveryStatsSql).get(plan)});
+const ok=()=>new Response('{"id":"fixture"}');
+test('announcement activation is separate from account mail, with explicit HTTPS origin',()=>{
+ assert.equal(announcementOrigin(cfg),'https://fixture.invalid');
+ for(const override of [{MAIL_ANNOUNCEMENTS_ENABLED:'0'},{MAIL_PUBLIC_ORIGIN:'http://fixture.invalid'},{MAIL_PUBLIC_ORIGIN:'https://fixture.invalid/path'},{MAIL_PUBLIC_ORIGIN:'https://user@fixture.invalid'},{MAIL_PROVIDER:'off'},{MAIL_PUBLIC_ORIGIN:'https://fixture.invalid/'}])assert.equal(announcementOrigin({...cfg,...override}),null);
+});
+test('additive upgrade preserves existing plans, consent and budgets and backfills consent generations',()=>{
+ const {sql}=fixture('0052');
+ const tables=['mail_usage','mail_subscriptions','mail_announcement_plans','users','audit_log'];
+ const before=tables.map(t=>sql.prepare('SELECT * FROM '+t).all());
+ sql.exec(migration('0052_mail_announcement_delivery.sql'));
+ assert.deepEqual(tables.map(t=>sql.prepare('SELECT * FROM '+t).all()),before);
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM mail_consent_generations').get()!.n,7);
+ verifyDatabase(sql);sql.close();
+});
+test('bounded batch, exact consent, shared budget, no raw token or address retained, and stale click rejected',async()=>{
+ const {sql,db,plan}=fixture();const sent:string[]=[],tokens:string[]=[];
+ const fetcher=(async(url,init)=>{
+  assert.equal(url,'https://api.resend.com/emails');assert.equal(init?.redirect,'manual');assert.ok(init?.signal);
+  const p=JSON.parse(String(init?.body));assert.equal(p.to.length,1);assert.equal(p.subject,'[CloudBoard 공지] Notice');assert.ok(p.text.startsWith('Plain <text>'));
+  const token=p.text.match(/https:\/\/fixture\.invalid\/mail\/unsubscribe\?token=([a-f0-9]{64})$/)[1];tokens.push(token);sent.push(p.to[0]);
+  const hash=await digest(token);assert.equal(new Headers(init?.headers).get('Idempotency-Key'),'cloudboard/announcement/'+hash);
+  assert.ok(sql.prepare("SELECT 1 FROM mail_announcement_deliveries WHERE token_hash=? AND state='reserved'").get(hash));
+  assert.equal(usage(sql).day_attempts,sent.length);
+  return ok();
+ }) as typeof fetch;
+ assert.equal((await dispatchAnnouncement({...cfg,MAIL_ANNOUNCEMENTS_ENABLED:'0'},db,plan,1,1,0,fetcher)).stop,'disabled');
+ assert.equal((await dispatchAnnouncement(cfg,db,plan,1,2,0,fetcher)).processed,0);
+ sql.exec("DELETE FROM mail_subscriptions WHERE user_id=2; UPDATE users SET active=0 WHERE id=3; INSERT INTO mail_subscriptions(user_id,consent_at) VALUES(9,unixepoch()+1)");
+ const first=await dispatchAnnouncement(cfg,db,plan,1,1,0,fetcher);
+ assert.equal(first.accepted,5);assert.deepEqual(sent,[4,5,6,7,8].map(i=>'member'+i+'@invalid.test'));
+ assert.deepEqual(stats(sql,plan),{attempts:5,accepted:5,uncertain:0,invalid:0});
+ assert.equal(sql.prepare(deliveryRemainingSql).get(plan)!.n,0);
+ assert.equal((await dispatchAnnouncement(cfg,db,plan,1,1,0,fetcher)).processed,0);
+ assert.equal((await dispatchAnnouncement(cfg,db,plan,1,1,5,fetcher)).processed,0);
+ assert.equal(sent.length,5);
+ const stored=JSON.stringify(sql.prepare('SELECT * FROM mail_announcement_deliveries').all());
+ for(const t of tokens)assert.ok(!stored.includes(t));for(const address of sent)assert.ok(!stored.includes(address));
+ assert.throws(()=>sql.prepare(planReopenSql).get(1,plan,1,1),/mail_plan_already_dispatched/);
+ assert.throws(()=>sql.exec('DELETE FROM mail_announcement_deliveries'),/mail_delivery_preserved/);
+ assert.ok(sql.prepare(planCancelSql).get(1,plan,1,1));
+ verifyDatabase(sql);sql.close();
+});
+test('provider uncertainty consumes budget once, stops batch, and never retries that member',async()=>{
+ const {sql,db,plan}=fixture();let calls=0;
+ const fail=(async()=>{calls++;throw Error('fixture timeout')}) as typeof fetch;
+ const r=await dispatchAnnouncement({...cfg,MAIL_DAILY_LIMIT:'2',MAIL_MONTHLY_LIMIT:'2'},db,plan,1,1,0,fail);
+ assert.equal(r.stop,'provider');assert.equal(r.uncertain,1);assert.equal(calls,1);
+ const next=await dispatchAnnouncement({...cfg,MAIL_DAILY_LIMIT:'2',MAIL_MONTHLY_LIMIT:'2'},db,plan,1,1,1,(async()=>{calls++;return ok()}) as typeof fetch);
+ assert.equal(next.accepted,1);assert.equal(next.stop,'budget');assert.equal(calls,2);
+ assert.deepEqual(usage(sql),{day_attempts:2,month_attempts:2});
+ assert.deepEqual(stats(sql,plan),{attempts:2,accepted:1,uncertain:1,invalid:0});
+ assert.deepEqual(sql.prepare('SELECT user_id,state FROM mail_announcement_deliveries ORDER BY user_id').all().map(x=>[x.user_id,x.state]),[[2,'uncertain'],[3,'accepted']]);
+ verifyDatabase(sql);sql.close();
+});
+test('concurrent identical clicks reserve only one batch; cancellation and revocation during provider call stop further attempts',async()=>{
+ const {sql,db,plan}=fixture();let calls=0;
+ const provider=(async()=>{calls++;await new Promise(r=>setTimeout(r,10));return ok()}) as typeof fetch;
+ const results=await Promise.all([dispatchAnnouncement(cfg,db,plan,1,1,0,provider),dispatchAnnouncement(cfg,db,plan,1,1,0,provider)]);
+ assert.equal(results.reduce((n,r)=>n+r.accepted,0),5);assert.equal(calls,5);
+ const cancelled=await dispatchAnnouncement(cfg,db,plan,1,1,5,(async()=>{calls++;assert.ok(sql.prepare(planCancelSql).get(1,plan,1,1));return ok()}) as typeof fetch);
+ assert.equal(cancelled.accepted,1);assert.equal(cancelled.stop,'stale');assert.equal(calls,6);
+ verifyDatabase(sql);sql.close();
+});
+test('unsubscribe bearer is scoped to original consent; renewed consent and account controls remain intact',async()=>{
+ const {sql,db,plan}=fixture();let raw='';
+ const provider=(async(_url,init)=>{raw ||= JSON.parse(String(init?.body)).text.match(/token=([a-f0-9]{64})$/)[1];return ok()}) as typeof fetch;
+ await dispatchAnnouncement({...cfg,MAIL_DAILY_LIMIT:'1',MAIL_MONTHLY_LIMIT:'1'},db,plan,1,1,0,provider);
+ const hash=await digest(raw),gen=sql.prepare('SELECT generation FROM mail_consent_generations WHERE user_id=2').get()!.generation;
+ assert.equal(sql.prepare(unsubscribeSql).run(await digest('f'.repeat(64))).changes,0);
+ assert.equal(sql.prepare(unsubscribeSql).run(hash).changes,1);
+ assert.equal(sql.prepare('SELECT generation FROM mail_consent_generations WHERE user_id=2').get(),undefined);
+ assert.ok(sql.prepare('SELECT email_verified_at FROM users WHERE id=2').get()!.email_verified_at);
+ sql.exec('INSERT INTO mail_subscriptions(user_id) VALUES(2)');
+ assert.notEqual(sql.prepare('SELECT generation FROM mail_consent_generations WHERE user_id=2').get()!.generation,gen);
+ assert.equal(sql.prepare(unsubscribeSql).run(hash).changes,0);
+ assert.ok(sql.prepare('SELECT 1 FROM mail_subscriptions WHERE user_id=2').get());
+ verifyDatabase(sql);sql.close();
+});
+test('invalid verified address is recorded without consuming shared delivery budget',async()=>{
+ const {sql,db,plan}=fixture();sql.exec("UPDATE users SET email='member..two@invalid.test' WHERE id=2; UPDATE users SET email_verified_at=unixepoch() WHERE id=2; INSERT INTO mail_subscriptions(user_id,consent_at) VALUES(2,0)");
+ let calls=0;const result=await dispatchAnnouncement(cfg,db,plan,1,1,0,(async()=>{calls++;return ok()}) as typeof fetch);
+ assert.equal(result.invalid,1);assert.equal(result.accepted,4);assert.equal(calls,4);
+ assert.equal(usage(sql).day_attempts,4);assert.deepEqual(stats(sql,plan),{attempts:5,accepted:4,uncertain:0,invalid:1});
+ verifyDatabase(sql);sql.close();
+});

@@ -31,7 +31,7 @@ try{
  const selects=tables.map(t=>'SELECT '+db.prepare('PRAGMA table_info('+quote(t)+')').all().map(c=>quote(c.name)).join(',')+' FROM '+quote(t));
  const fingerprint=()=>selects.map(q=>createHash('sha256').update(JSON.stringify(db.prepare(q).all())).digest('hex'));
  const before=fingerprint();
- for(const f of ['0047_community_drafts.sql','0048_legacy_service_files.sql','0049_thread_privacy.sql','0050_visit_details_post_links.sql','0051_guest_writing.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0047_community_drafts.sql','0048_legacy_service_files.sql','0049_thread_privacy.sql','0050_visit_details_post_links.sql','0051_guest_writing.sql','0052_mail_announcement_delivery.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprint(),before);check('all existing table data unchanged by upgrade',true);
  db.exec("UPDATE settings SET value='0' WHERE key IN('post_views_enabled','visit_stats_enabled','download_counts_enabled')");
  const admin=session(1),owner=session(419);

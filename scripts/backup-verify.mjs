@@ -109,6 +109,10 @@ export function verifyDatabase(db){
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mail_announcement_plans'").get()){
    if(db.prepare('SELECT COUNT(*) AS n FROM mail_announcement_plans').get().n>100||db.prepare("WITH actions AS MATERIALIZED(SELECT action,target,actor_id FROM audit_log WHERE action IN('mail.plan.create','mail.plan.edit','mail.plan.review','mail.plan.reopen','mail.plan.cancel')) SELECT 1 FROM mail_announcement_plans p WHERE (p.status='reviewed' AND p.reviewed_at IS NULL) OR NOT EXISTS(SELECT 1 FROM actions a WHERE a.action='mail.plan.create' AND a.target=CAST(p.id AS TEXT)||':0' AND a.actor_id=p.created_by) OR NOT EXISTS(SELECT 1 FROM actions a WHERE a.target=CAST(p.id AS TEXT)||':'||CAST(p.revision AS TEXT) AND a.actor_id=p.last_actor_id) LIMIT 1").get())throw Error('Mail announcement plan invariant failed');
   }
+  if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mail_announcement_deliveries'").get()){
+   if(db.prepare("SELECT 1 FROM mail_subscriptions s LEFT JOIN mail_consent_generations g ON g.user_id=s.user_id WHERE g.user_id IS NULL LIMIT 1").get())throw Error('Mail consent generation missing');
+   if(db.prepare("SELECT 1 FROM mail_announcement_deliveries d JOIN mail_announcement_plans p ON p.id=d.plan_id WHERE p.status='draft' OR d.plan_revision>p.revision OR (p.status='reviewed' AND d.plan_revision<>p.revision) OR d.finished_at IS NULL AND d.state<>'reserved' OR d.finished_at IS NOT NULL AND d.state='reserved' LIMIT 1").get()||db.prepare("SELECT plan_id FROM mail_announcement_deliveries GROUP BY plan_id HAVING COUNT(*)>5000 LIMIT 1").get())throw Error('Mail announcement delivery invariant failed');
+  }
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='social_accounts'").get()){
    const adminGoogle=!!db.prepare("SELECT 1 FROM pragma_table_info('social_accounts') WHERE name='admin_email_hash'").get();
    const roleGate=adminGoogle?"((a.admin_email_hash IS NULL AND (u.role<>'member' OR u.email_verified_at IS NULL)) OR (a.admin_email_hash IS NOT NULL AND u.role<>'admin'))":"(u.role<>'member' OR u.email_verified_at IS NULL)";

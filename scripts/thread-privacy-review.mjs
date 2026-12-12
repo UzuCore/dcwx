@@ -35,6 +35,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0049_thread_privacy.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0050_visit_details_post_links.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0051_guest_writing.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0052_mail_announcement_delivery.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);
  check('all existing columns and records unchanged',JSON.stringify(fingerprint())===JSON.stringify(before));
  check('original secret comment flags restored',db.prepare('SELECT count(*) n FROM comments WHERE secret=1').get().n===originalSecret);

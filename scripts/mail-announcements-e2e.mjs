@@ -22,7 +22,7 @@ const draft={subject:'QA service notice',body:'First line\n<script>literal</scri
 check('guest and member cannot see plans',(await req(guest,root)).status===403&&(await req(member,root)).status===403);
 check('mail administration links to planning',(await req(admin,'/admin/mail')).body.includes(root));
 const initial=await req(admin,root);
-check('only aggregate and hypothetical budget shown',initial.status===200&&initial.cache.includes('no-store')&&initial.body.includes('1명')&&initial.body.includes('0 (미구현)')&&!initial.body.includes('@invalid.test')&&!initial.body.includes('qa_service_owner'));
+check('only aggregate and hypothetical budget shown',initial.status===200&&initial.cache.includes('no-store')&&initial.body.includes('1명')&&initial.body.includes('0 (발송 비활성)')&&!initial.body.includes('@invalid.test')&&!initial.body.includes('qa_service_owner'));
 check('guest and member cannot create',(await req(guest,root,draft)).status===403&&(await req(member,root,draft)).status===403);
 check('CSRF and cross-origin create refused',(await req(admin,root,draft,{noCsrf:true})).status===403&&(await req(admin,root,draft,{origin:'https://example.invalid'})).status===403);
 check('invalid text rejected',(await req(admin,root,{...draft,subject:'a\nb'})).status===400&&(await req(admin,root,{...draft,body:'x'.repeat(4001)})).status===400);
@@ -37,6 +37,7 @@ check('edit preserves draft state',(await req(admin,path+'/edit',{revision:'0',s
 check('stale edit and review denied',(await req(admin,path+'/edit',{revision:'0',...draft})).status===409&&(await req(admin,path+'/review',{revision:'0',confirm:'1'})).status===409);
 check('nonadmin review refused',(await req(member,path+'/review',{revision:'1',confirm:'1'})).status===403);
 check('record review with current aggregate',(await req(admin,path+'/review',{revision:'1',confirm:'1',reviewed_count:'5000'})).status===303);
+check('reviewed plan cannot send while provider disabled',(await req(admin,path+'/send',{revision:'2',processed:'0',confirm:'1'})).status===409&&(await req(member,path+'/send',{revision:'2',processed:'0',confirm:'1'})).status===403);
 detail=await req(admin,path);check('reviewed content and actual count frozen',detail.body.includes('검토 완료 (발송 안 됨)')&&detail.body.includes('검토 당시 동의 회원 1명')&&detail.body.includes('수정 번호 2')&&!detail.body.includes(path+'/edit'));
 check('reviewed plan cannot edit or review again',(await req(admin,path+'/edit',{revision:'2',...draft})).status===409&&(await req(admin,path+'/review',{revision:'2',confirm:'1'})).status===409);
 check('withdraw consent immediately reflected',(await req(member,prefs+'/revoke',{})).status===303);
@@ -49,9 +50,14 @@ check('cancel requires confirmation and current revision',(await req(admin,path+
 check('cancel preserves reviewed record',(await req(admin,path+'/cancel',{revision:'4',confirm:'1'})).status===303);
 detail=await req(admin,path);check('cancelled text and history retained, no action forms',detail.body.includes('상태: 취소')&&detail.body.includes('QA revised notice')&&detail.body.includes('검토 당시 동의 회원 0명')&&!detail.body.includes(path+'/reopen')&&!detail.body.includes(path+'/cancel'));
 check('cancelled cannot change or reopen',(await req(admin,path+'/edit',{revision:'5',...draft})).status===409&&(await req(admin,path+'/reopen',{revision:'5',confirm:'1'})).status===409);
-check('no sending or deletion actions',(await req(admin,path+'/send',{revision:'5',confirm:'1'})).status===404&&(await req(admin,path+'/delete',{revision:'5',confirm:'1'})).status===404);
+check('disabled sending and deletion actions',(await req(admin,path+'/send',{revision:'5',processed:'0',confirm:'1'})).status===409&&(await req(admin,path+'/delete',{revision:'5',confirm:'1'})).status===404);
 check('provider remains unused',(await req(admin,'/admin/mail')).body.includes('0 / 20')&&(await req(admin,'/admin/mail')).body.includes('0 / 300'));
 check('restore synthetic member consent',(await req(member,prefs+'/subscribe',{confirm:'1'})).status===303);
 check('retain reviewed plan for export',(await req(admin,root,{subject:'QA second review',body:'Second preview'})).status===303);
 const list=await req(admin,root),id=list.body.match(new RegExp('href="('+root+'/[0-9]+)">QA second review'))?.[1];check('second plan listed',!!id);check('second plan reviewed',(await req(admin,id+'/review',{revision:'0',confirm:'1'})).status===303);
+const unsubscribe='/mail/unsubscribe',raw='f'.repeat(64);
+check('unsubscribe GET is non-mutating and reveals no identity',(await req(guest,unsubscribe+'?token='+raw)).body.includes('수신 거부 확인')&&(await req(admin,'/admin/mail')).body.includes('1 / 5000'));
+check('unsubscribe requires CSRF and same origin',(await req(guest,unsubscribe,{token:raw},{noCsrf:true})).status===403&&(await req(guest,unsubscribe,{token:raw},{origin:'https://invalid.test'})).status===403);
+check('unknown unsubscribe token is indistinguishable and changes no subscription',(await req(guest,unsubscribe,{token:raw})).status===200&&(await req(admin,'/admin/mail')).body.includes('1 / 5000'));
+check('malformed unsubscribe token rejected',(await req(guest,unsubscribe+'?token=bad')).status===400&&(await req(guest,unsubscribe,{token:'bad'})).status===400);
 console.log('Mail announcement planning E2E '+count+' passed');
