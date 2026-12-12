@@ -14,8 +14,8 @@ html[data-ui="admin"] .brand{font-size:19px;font-weight:700;letter-spacing:-.5px
 html[data-ui="admin"] .brand-text small,html[data-ui="admin"] .sidebar-footer small{letter-spacing:0;font-size:10px}
 html[data-ui="admin"] .nav-pill a{font-size:13px;font-weight:600;padding-block:7px}
 html[data-ui="admin"] .sidebar-links a{font-size:13px;font-weight:500;border-radius:7px;min-height:33px;gap:10px}
-html[data-ui="admin"] .sidebar-links a.active{position:relative;font-weight:650;color:var(--cb-text);box-shadow:none}
-html[data-ui="admin"] .sidebar-links a.active::before{content:"";position:absolute;inset-block:6px;inset-inline-start:0;width:2px;background:var(--admin-mint);border-radius:0;pointer-events:none}
+html[data-ui="admin"] .sidebar-links a.active{position:relative;font-weight:650;color:var(--cb-text);box-shadow:none;border:0;border-radius:0}
+html[data-ui="admin"] .sidebar-links a.active::before{content:"";position:absolute;inset-block:0;inset-inline-start:0;width:2px;background:var(--admin-mint);border-radius:0;pointer-events:none}
 html[data-ui="admin"] .admin-nav-label{font-size:11px;font-weight:600;color:var(--cb-muted);letter-spacing:.05px}
 html[data-ui="admin"] .section-title{font-size:13px;font-weight:700}
 html[data-ui="admin"] .admin-nav-group{margin:4px 0;padding:0;border:0}

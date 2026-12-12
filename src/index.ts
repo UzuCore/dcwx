@@ -32,8 +32,8 @@ import {mountStaffItemRoutes} from './staff-item-routes';
 import {mountBoardPresentationRoutes} from './board-presentation-routes';
 import {mountMailRoutes} from './mail-routes';
 import {mountAnnouncementRoutes} from './mail-announcement-routes';
-import {mountSocialRoutes} from './social-routes';
-import {socialMode,type SocialConfig} from './social-login';
+import {mountSocialRoutes,socialLoginLinks} from './social-routes';
+import type {SocialConfig} from './social-login';
 import {registrationPolicy,registrationFields,signupChoice,signupSql} from './registration-policy';
 import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
 import {photoMarkup} from './profile-photo';
@@ -127,7 +127,7 @@ const canManage=(c:C,p:{author_id:number})=>!!viewer(c)&&(isAdmin(c)||viewer(c)!
 
 app.use('*',async(c,next)=>{
  c.header('X-Content-Type-Options','nosniff'); c.header('Referrer-Policy','same-origin');
- const challengePage=challengeMode(c.env)==='ready'&&['/login','/register','/account/recover','/password-reset','/auth/google'].includes(c.req.path);
+ const challengePage=challengeMode(c.env)==='ready'&&['/login','/register','/account/recover','/password-reset','/auth/google','/auth/naver','/auth/kakao'].includes(c.req.path);
  const richEditorPage=c.req.method==='GET'&&editorEnabled(c.env,true)&&(/^(?:\/board\/[a-z0-9-]+\/(?:write|post\/\d+\/edit)|\/admin\/site-content\/page(?:\/\d+)?)$/.test(c.req.path));
  const origin=challengePage?' https://challenges.cloudflare.com':'';
  c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'"+origin+"; style-src 'self'"+(richEditorPage?" 'unsafe-inline'":"")+"; img-src 'self' data:; frame-src "+(challengePage?"https://challenges.cloudflare.com":richEditorPage?"'self'":"'none'")+"; connect-src 'self'"+origin+"; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -190,7 +190,7 @@ app.get('/content/:slug',async c=>{
  const row=await publishedPage(c.env.DB,c.req.param('slug'),level(c),now());
  return row?page(c,row.title,'<div class="post-body'+(row.body_html?' rich-body':'')+'">'+renderBody(row)+'</div>'):error(c,'페이지가 없습니다.',404);
 });
-app.get('/login',c=>page(c,'로그인',form('/login',token(c),input('아이디 또는 이메일','account','','text','required autocomplete="username" maxlength="254"')+input('비밀번호','password','','password','required autocomplete="current-password" maxlength="128"')+challengeMarkup(c.env,'login')+button('로그인'))+link('/account/recover','탈퇴 계정 복구','btn secondary')+link('/password-reset','비밀번호 찾기','btn secondary')+(!viewer(c)&&socialMode(c.env,new URL(c.req.url).origin)==='ready'?link('/auth/google','Google 로그인','btn secondary'):'')));
+app.get('/login',async c=>page(c,'로그인',form('/login',token(c),input('아이디 또는 이메일','account','','text','required autocomplete="username" maxlength="254"')+input('비밀번호','password','','password','required autocomplete="current-password" maxlength="128"')+challengeMarkup(c.env,'login')+button('로그인'))+link('/account/recover','탈퇴 계정 복구','btn secondary')+link('/password-reset','비밀번호 찾기','btn secondary')+await socialLoginLinks(c)));
 app.get('/password-reset',async c=>{
  if((await settings(c)).password_reset_enabled!=='1'||!mailReady(c.env))return error(c,'비밀번호 찾기가 현재 비활성화되어 있습니다.',403);
  return page(c,'비밀번호 찾기',form('/password-reset/request',token(c),input('인증한 이메일','email','','email','required maxlength="254" autocomplete="email"')+challengeMarkup(c.env,'password-reset')+button('재설정 코드 요청'))+'<p class="muted">이메일 인증을 완료한 일반 회원만 이용 가능합니다. 관리자 계정과 탈퇴·차단 계정은 제외합니다.</p><h2>코드로 변경</h2>'+form('/password-reset/confirm',token(c),input('이메일 재설정 코드','code','','text','required minlength="64" maxlength="64" autocomplete="one-time-code"')+input('새 비밀번호','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+button('비밀번호 변경')));

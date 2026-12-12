@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {digest} from '../src/security.ts';
+import {encryptOAuthConfig,decryptOAuthConfig,oauthEntries,oauthSettingKey,saveOAuthConfigSql,credentialShape,type OAuthCredentials,type OAuthProvider} from '../src/oauth-config.ts';
+import {beginProvider,exchangeProvider,providerIdentity,providerClientHash} from '../src/oauth-providers.ts';
+import {oauthAdminCard} from '../src/social-routes.ts';
+import {settingsSql} from '../src/page-data.ts';
 import {socialMode,socialClientHash,beginGoogle,flowSecrets,base64url,verifyGoogleToken,exchangeGoogle,socialMemberSql,identityHash,linkStartSql,loginStartSql,consumeSocialSql,createSocialLinkSql,socialSessionSql,socialLinkStatusSql,unlinkSocialSql,pruneSocialSql} from '../src/social-login.ts';
 
 const origin='http://127.0.0.1:8794',client='1234567890-fixture.apps.googleusercontent.com';
@@ -10,6 +14,84 @@ const config={GOOGLE_OAUTH_ENABLED:'1',GOOGLE_CLIENT_ID:client,GOOGLE_CLIENT_SEC
 const browser='a'.repeat(64),state='b'.repeat(64),clientHash='c'.repeat(64),session='d'.repeat(64),otherSession='e'.repeat(64),subject='f'.repeat(64);
 const time=()=>Math.floor(Date.now()/1000);
 const email='member@invalid.test';
+const keyEnv={OAUTH_CONFIG_KEY:'a'.repeat(64)};
+const credentials:Record<OAuthProvider,OAuthCredentials>={
+ google:{enabled:true,clientId:client,secret:config.GOOGLE_CLIENT_SECRET,origin},
+ naver:{enabled:true,clientId:'fixture-naver-client',secret:'fixture-naver-secret',origin},
+ kakao:{enabled:true,clientId:'b'.repeat(32),secret:'fixture-kakao-secret',origin}
+};
+test('administrator OAuth configuration is encrypted, provider-bound, write-only and fail-closed',async()=>{
+ const rows=[];
+ for(const p of ['google','naver','kakao'] as const){
+  const c=credentials[p],enc=await encryptOAuthConfig(keyEnv,p,c);
+  assert.ok(!enc.includes(c.secret));assert.notEqual(enc,await encryptOAuthConfig(keyEnv,p,c));
+  assert.deepEqual(await decryptOAuthConfig(keyEnv,p,enc),c);
+  assert.equal(await decryptOAuthConfig({},p,enc),null);
+  assert.equal(await decryptOAuthConfig({OAUTH_CONFIG_KEY:'b'.repeat(64)},p,enc),null);
+  assert.equal(await decryptOAuthConfig(keyEnv,p==='google'?'naver':'google',enc),null);
+  const parts=enc.split('.');parts[2]=(parts[2][0]==='A'?'B':'A')+parts[2].slice(1);
+  assert.equal(await decryptOAuthConfig(keyEnv,p,parts.join('.')),null);
+  rows.push({key:oauthSettingKey(p),value:enc});
+ }
+ const entries=await oauthEntries(keyEnv,origin,rows);
+ assert.deepEqual(entries.map(x=>x.mode),['ready','ready','ready']);
+ for(const x of entries){
+  const html=oauthAdminCard(x,origin,'test-csrf',true);
+  assert.ok(!html.includes(x.config!.secret)&&!html.includes(x.stored!));
+  assert.ok(html.includes('name="client_secret" type="password" value=""'));
+  assert.ok(html.includes(origin+'/auth/'+x.provider+'/callback'));
+ }
+ assert.deepEqual((await oauthEntries({},origin,rows)).map(x=>x.mode),['invalid','invalid','invalid']);
+ assert.deepEqual((await oauthEntries(keyEnv,'https://other.invalid',rows)).map(x=>x.mode),['invalid','invalid','invalid']);
+ assert.equal((await oauthEntries(config,origin,[]))[0].mode,'ready');
+ assert.equal(credentialShape('google',{...credentials.google,origin:origin+'/'}),false);
+ assert.equal(credentialShape('kakao',{...credentials.kakao,secret:''}),false);
+});
+test('OAuth configuration CAS requires current administrator session and excludes encrypted public settings',async()=>{
+ const db=fixture(),p='naver',k=oauthSettingKey(p),cipher=await encryptOAuthConfig(keyEnv,p,credentials[p]),next=await encryptOAuthConfig(keyEnv,p,{...credentials[p],enabled:false}),save=db.prepare(saveOAuthConfigSql);
+ assert.equal(save.get(k,cipher,2,'fixture',session,k,''),undefined);
+ assert.equal(save.get(k,cipher,1,'wrong','1'.repeat(64),k,''),undefined);
+ assert.equal(save.get(k,cipher,1,'fixture',session,k,''),undefined);
+ assert.ok(save.get(k,cipher,1,'fixture','1'.repeat(64),k,''));
+ assert.equal(save.get(k,next,1,'fixture','1'.repeat(64),k,''),undefined);
+ assert.ok(save.get(k,next,1,'fixture','1'.repeat(64),k,cipher));
+ assert.ok(!db.prepare(settingsSql).all().some(x=>x.key===k));
+ assert.equal((await oauthEntries(keyEnv,origin,db.prepare('SELECT key,value FROM settings WHERE key=?').all(k) as {key:string;value:string}[]))[1].mode,'off');
+ db.exec("DELETE FROM sessions WHERE user_id=1");
+ assert.equal(save.get(k,cipher,1,'fixture','1'.repeat(64),k,next),undefined);db.close();
+});
+test('Naver and Kakao OAuth use isolated state and fixed provider endpoints with strict profile validation',async()=>{
+ const identities={naver:{resultcode:'00',response:{id:'synthetic-naver-id',email}},kakao:{id:123456,kakao_account:{email,is_email_valid:true,is_email_verified:true}}};
+ const googleFlow=await flowSecrets(state,browser),googleHash=await providerClientHash('google',credentials.google);
+ assert.equal(googleHash,await socialClientHash(config));
+ for(const p of ['naver','kakao'] as const){
+  const c=credentials[p],f=await flowSecrets(state,browser,p),start=await beginProvider(p,c,origin,browser),url=new URL(start.url);
+  assert.notEqual(f.stateHash,googleFlow.stateHash);assert.notEqual(f.browserHash,googleFlow.browserHash);assert.notEqual(await providerClientHash(p,c),googleHash);
+  assert.equal(url.origin,p==='naver'?'https://nid.naver.com':'https://kauth.kakao.com');
+  assert.equal(url.searchParams.get('redirect_uri'),origin+'/auth/'+p+'/callback');assert.equal(url.searchParams.get('client_id'),c.clientId);assert.ok(!start.url.includes(c.secret));
+  let calls=0;
+  const mock=(async(url,init)=>{
+   calls++;assert.equal(init?.redirect,'error');assert.ok(init?.signal);
+   if(calls===1){
+    assert.equal(url,p==='naver'?'https://nid.naver.com/oauth2.0/token':'https://kauth.kakao.com/oauth/token');
+    const body=init!.body as URLSearchParams;assert.equal(init?.method,'POST');assert.equal(body.get('client_secret'),c.secret);assert.equal(body.get('code'),'synthetic-code');
+    assert.equal(body.get(p==='naver'?'state':'redirect_uri'),p==='naver'?state:origin+'/auth/kakao/callback');
+    return new Response(JSON.stringify({token_type:'Bearer',access_token:'fixture-access-token',refresh_token:'discarded'}));
+   }
+   const profile=new URL(String(url));assert.equal(profile.origin+profile.pathname,p==='naver'?'https://openapi.naver.com/v1/nid/me':'https://kapi.kakao.com/v2/user/me');
+   assert.equal((init?.headers as Record<string,string>).Authorization,'Bearer fixture-access-token');
+   return new Response(JSON.stringify(identities[p]));
+  }) as typeof fetch;
+  const identity=await exchangeProvider(p,c,origin,'synthetic-code',state,f,mock);assert.equal(calls,2);assert.equal(identity?.email,email);assert.equal(identity?.subjectHash,await digest(p+'-sub:'+(p==='naver'?'synthetic-naver-id':'123456')));
+  assert.equal(await exchangeProvider(p,{...c,enabled:false},origin,'synthetic-code',state,f,mock),null);
+  assert.equal(await exchangeProvider(p,c,origin,'synthetic-code','invalid',f,mock),null);
+  for(const bad of ['{}','{"token_type":"Bearer","access_token":"x y"}','x'.repeat(32769)])assert.equal(await exchangeProvider(p,c,origin,'synthetic-code',state,f,(async()=>new Response(bad)) as typeof fetch),null);
+ }
+ assert.equal(await providerIdentity('naver',{resultcode:'01',response:{id:'id',email}}),null);
+ assert.equal(await providerIdentity('naver',{resultcode:'00',response:{id:'id'}}),null);
+ assert.equal(await providerIdentity('kakao',{id:123,kakao_account:{email,is_email_valid:true,is_email_verified:false}}),null);
+ assert.equal(await providerIdentity('kakao',{id:9007199254740992,kakao_account:{email,is_email_valid:true,is_email_verified:true}}),null);
+});
 function fixture(before='9999'){
  const db=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')&&f<before).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));

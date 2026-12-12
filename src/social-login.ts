@@ -1,6 +1,6 @@
 import {digest,equal,randomToken} from './security.ts';
 import {mailbox} from './mail.ts';
-export type SocialConfig={GOOGLE_OAUTH_ENABLED?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_OAUTH_ORIGIN?:string};
+export type SocialConfig={GOOGLE_OAUTH_ENABLED?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_OAUTH_ORIGIN?:string;OAUTH_CONFIG_KEY?:string};
 export const SOCIAL_TTL=300,SOCIAL_MAX_LINKS=5000;
 const CALLBACK='/auth/google/callback';
 const AUTH='https://accounts.google.com/o/oauth2/v2/auth',TOKEN='https://oauth2.googleapis.com/token',JWKS='https://www.googleapis.com/oauth2/v3/certs';
@@ -28,9 +28,9 @@ function decode(raw:string,max:number){
 }
 function object(value:unknown):value is Record<string,unknown>{return !!value&&typeof value==='object'&&!Array.isArray(value);}
 async function shaBase64(value:string){return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))));}
-export async function flowSecrets(state:string,csrf:string){
+export async function flowSecrets(state:string,csrf:string,provider:'google'|'naver'|'kakao'='google'){
  if(!hex64(state)||!hex64(csrf))throw Error('invalid_state');
- const [stateHash,browserHash,verifier,nonce]=await Promise.all([digest('google-state:'+state),digest('google-browser:'+csrf),digest('google-pkce:'+state+':'+csrf),digest('google-nonce:'+state+':'+csrf)]);
+ const [stateHash,browserHash,verifier,nonce]=await Promise.all([digest(provider+'-state:'+state),digest(provider+'-browser:'+csrf),digest(provider+'-pkce:'+state+':'+csrf),digest(provider+'-nonce:'+state+':'+csrf)]);
  return {stateHash,browserHash,verifier,nonce,challenge:await shaBase64(verifier)};
 }
 export async function beginGoogle(c:SocialConfig,origin:string,csrf:string){
@@ -40,7 +40,7 @@ export async function beginGoogle(c:SocialConfig,origin:string,csrf:string){
  url.search=new URLSearchParams({client_id:c.GOOGLE_CLIENT_ID!,redirect_uri:origin+CALLBACK,response_type:'code',scope:'openid email',state,nonce:secrets.nonce,code_challenge:secrets.challenge,code_challenge_method:'S256',access_type:'online',prompt:'select_account'}).toString();
  return {...secrets,url:url.href,clientHash:await socialClientHash(c)};
 }
-async function boundedJson(response:Response,max:number){
+export async function boundedJson(response:Response,max:number){
  if(!response.ok){await response.body?.cancel().catch(()=>{});throw Error('provider_failure');}
  const reader=response.body?.getReader();if(!reader)throw Error('provider_failure');
  try{

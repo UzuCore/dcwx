@@ -24,6 +24,8 @@ test('admin navigation has unique paths and opens only the current section witho
  assert.equal(adminActiveSection('/admin'),null);
  const admin={id:1,username:'admin',display_name:'Admin',role:'admin' as const,level:10,active:1};
  const html=layout('Board','',admin,'token','CloudBoard',[],true,'/admin/boards/2');
+ const adminHeader=layout('Board','',admin,'token','CloudBoard',[{slug:'free',name:'Free'}],true,'/admin/boards/2').match(/<nav aria-label="주 메뉴">([\s\S]*?)<\/nav>/)?.[1]??'';
+ assert.deepEqual([...adminHeader.matchAll(/href="([^"]+)"/g)].map(m=>m[1]),['/','/admin']);
  assert.equal((html.match(/class="admin-nav-group" open/g)||[]).length,1);
  for(const url of urls)assert.ok(html.includes('href="'+url+'"'),url);
  assert.ok(!layout('Public','',admin,'token','CloudBoard',[],false,'/').includes('admin-nav-group'));
