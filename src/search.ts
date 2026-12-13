@@ -25,9 +25,16 @@ export function searchNext(before:number,rows:SearchRow[]){
 }
 export function searchQuery(actor:SearchActor,query:string,mode:SearchMode,before:number|null,board='',filters:{category?:string;since?:number}={}){
  const w=before===null?null:searchWindow(before),pattern='%'+escapeLike(query)+'%';
- const archiveGate=publishedArchivePostGate('p','b','max(1,actor.lvl)');
- const gate="((actor.admin=1 OR b.read_level<=actor.lvl) AND "+accessGate('read')+") OR "+archiveGate;
- const body="CASE WHEN "+gate+" THEN p.body LIKE ? ESCAPE '\\' ELSE 0 END";
+ // The actor is resolved by server-side authentication. Specialize the
+ // already-equivalent admin/non-admin predicates, keeping the full archive
+ // gate before matching a non-admin's body. A disabled board surviving the
+ // non-admin WHERE clause has necessarily passed that same archive gate.
+ const archiveGate=actor.admin?'':publishedArchivePostGate('p','b','max(1,actor.lvl)');
+ const normalRead='(b.read_level<=actor.lvl AND '+accessGate('read','actor.uid','0')+')';
+ const normalVisible='(b.search_enabled=1 AND b.list_level<=actor.lvl AND (p.secret=0 OR p.author_id=actor.uid) AND '+groupGate('b.group_id','actor.uid','0')+')';
+ const readable=actor.admin?'1':'CASE WHEN b.enabled=0 OR '+normalRead+' THEN 1 ELSE 0 END';
+ const visible=actor.admin?'1':'(CASE WHEN b.enabled=1 THEN '+normalVisible+' ELSE '+archiveGate+' END)';
+ const body=actor.admin?"p.body LIKE ? ESCAPE '\\'":"CASE WHEN ("+normalRead+" OR "+archiveGate+") THEN p.body LIKE ? ESCAPE '\\' ELSE 0 END";
  const title="p.title LIKE ? ESCAPE '\\'";
  const author="CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END";
  const match=mode==='author'?author+" LIKE ? ESCAPE '\\'":mode==='title'?title:mode==='body'?body:"("+title+" OR "+body+")";
@@ -36,7 +43,11 @@ export function searchQuery(actor:SearchActor,query:string,mode:SearchMode,befor
  // windows retain the existing explicit integer bounds.
  const bounds=w?"":", search_max AS MATERIALIZED (SELECT COALESCE(MAX(id),0) AS n FROM posts), search_bounds AS MATERIALIZED (SELECT CASE WHEN n BETWEEN 1 AND "+Number.MAX_SAFE_INTEGER+" THEN MIN("+Number.MAX_SAFE_INTEGER+",((n-1)/"+SEARCH_SPAN+"+1)*"+SEARCH_SPAN+"+1) ELSE 1 END AS upper_id FROM search_max)";
  const range=w?"p.id>=? AND p.id<?":"p.id>=MAX(1,(SELECT upper_id FROM search_bounds)-"+SEARCH_SPAN+") AND p.id<(SELECT upper_id FROM search_bounds)";
- const sql="WITH actor AS (SELECT CAST(? AS INTEGER) uid,CAST(? AS INTEGER) admin,CAST(? AS INTEGER) lvl)"+bounds+" SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at,p.author_id,"+author+" AS display_name,u.profile_public*u.active AS profile_public,COALESCE((SELECT kind FROM public_author_photos f WHERE f.user_id=u.id),0) AS photo_kind,p.secret,CASE WHEN "+gate+" THEN 1 ELSE 0 END AS readable FROM posts p NOT INDEXED JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=p.author_id CROSS JOIN actor WHERE "+range+" AND p.deleted=0 AND (((actor.admin=1 OR b.search_enabled=1) AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=actor.lvl AND (p.secret=0 OR p.author_id=actor.uid))) AND "+groupGate()+") OR "+archiveGate+")"+(board?" AND b.slug=?":"")+(filters.category?" AND p.category=?":"")+(filters.since?" AND p.created_at>=?":"")+" AND "+match+" ORDER BY p.id DESC LIMIT "+(SEARCH_TAKE+1);
+ // On unscoped scans evaluate board/actor predicates before author lookups.
+ // Board-scoped and author searches retain the optimizer's original join
+ // ordering: forcing that order increased measured D1 rows_read for both.
+ const from=board||mode==='author'?'posts p NOT INDEXED JOIN boards b ON b.id=p.board_id JOIN users u ON u.id=p.author_id CROSS JOIN actor':'posts p NOT INDEXED CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor CROSS JOIN users u ON u.id=p.author_id';
+ const sql="WITH actor AS (SELECT CAST(? AS INTEGER) uid,CAST(? AS INTEGER) admin,CAST(? AS INTEGER) lvl)"+bounds+" SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at,p.author_id,"+author+" AS display_name,u.profile_public*u.active AS profile_public,COALESCE((SELECT kind FROM public_author_photos f WHERE f.user_id=u.id),0) AS photo_kind,p.secret,"+readable+" AS readable FROM "+from+" WHERE "+range+" AND p.deleted=0 AND "+visible+(board?" AND b.slug=?":"")+(filters.category?" AND p.category=?":"")+(filters.since?" AND p.created_at>=?":"")+" AND "+match+" ORDER BY p.id DESC LIMIT "+(SEARCH_TAKE+1);
  const args=[actor.uid,actor.admin?1:0,actor.level,...(w?[w.low,w.before]:[]),...(board?[board]:[]),...(filters.category?[filters.category]:[]),...(filters.since?[filters.since]:[]),...(mode==='all'?[pattern,pattern]:[pattern])];
  return {sql,args};
 }

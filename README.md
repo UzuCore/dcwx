@@ -2,12 +2,20 @@
 
 Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판 엔진입니다. 그누보드식 게시판 그룹, 게시판별 권한 및 관리자 기능을 지향합니다. FreeIDX의 소스를 사용하지 않습니다.
 
-## Pages 메인 사이트 운영 (개발판 v0.35.0-dev.190)
+## Pages 메인 사이트 운영 (개발판 v0.35.0-dev.230)
 
 - 메인 접속 주소: https://dcwxx.pages.dev (사용자가 생성한 프로젝트의 고정 접속 주소; 현재 프로젝트 이름 `dcwx`, 이전 `dcwx-a15.pages.dev` 프로젝트는 삭제 완료). Cloudflare Pages Advanced Mode에서 `src/pages.ts`가 기존 Hono 엔진의 HTTP 요청을 직접 처리합니다. 별도 HTTP Worker 프록시를 호출하지 않습니다. D1·R2는 기존 자원을 연결하며 스키마·계정·파일의 이전이나 복제는 필요하지 않습니다.
 - `pnpm dev:pages`로 로컬 Pages 에디터 개발 서버(http://127.0.0.1:8787)를 실행합니다. `pnpm db:local` 선행. `pnpm build:pages`는 라이선스 제한이 있는 에디터 자산을 제외한 로컬 빌드입니다. `pnpm deploy:pages`는 실제 개발 사이트 직접 업로드이므로 권한과 기존 `wrangler.preview.jsonc`의 바인딩을 확인한 경우에만 실행합니다. 배포 시 고정 호스트와 정확히 일치하는 기존 프로젝트를 조회하여 프로젝트 이름 변경에도 대응하며, 불일치하면 배포하지 않습니다. CI는 배포하지 않고 격리 로컬 DB의 Pages HTTP 및 예약 작업을 검증합니다.
 - 생성된 빌드만 별도 Pages 설정 디렉터리로 복사해 배포합니다. `.wrangler/pages-*`에는 D1/R2 설정과 생성된 번들만 보존하고 비밀값은 포함하지 않습니다. `_routes.json`으로 정적 CSS/JS를 엣지에서 직접 제공하고 엔진 요청을 Functions에서 실행합니다. 소스·설정 파일은 배포하지 않습니다. 미리보기 호스트의 동적 요청은 정식 Pages 주소 외 차단하며, 검색 엔진 노출 및 가입 기본 중지를 유지합니다. 도메인 변경으로 기존 로그인 쿠키는 재사용되지 않아 새 주소에서 로그인해야 합니다.
 - 기존 Worker는 `src/cron.ts`의 30분 간격 자동 정리 전용으로 유지합니다. `node scripts/prepare-cron.mjs --live`로 생성한 `wrangler.cron.preview.jsonc`를 명시적으로 지정하여 배포하며, `workers_dev:false`, `preview_urls:false`로 HTTP 접속을 차단합니다. 기존 전체 Worker 설정과 소스는 향후 복귀를 위해 보존합니다. 개인용 관리자 전용 TinyMCE, 이메일/Turnstile 실제 연결 미완료, 운영 보안 검증 조건은 기존과 같습니다.
+
+## v0.35.0-dev.230 — 검색·깊은 목록·HTML 생성 최적화 (Batch 191~230)
+
+- 통합 검색은 서버에서 확정된 관리자/일반 열람 조건을 분리하고, 범위 미지정 제목·본문 검색에서 불필요한 작성자 조회를 줄입니다. 작성자 및 게시판 지정 검색은 기존 조인 순서를 유지합니다. 기존 검색 500개 후보 범위, 열람·그룹·포인트·비밀글·이관 권한 및 정렬은 그대로입니다.
+- 본문 열람이 불가능한 본문 전용 검색은 게시글 스캔 전에 종료합니다. 이관 목록에서 분류 인덱스의 제한된 탐색으로 결과가 없음을 증명할 수 있을 때만 깊은 페이지 조회를 생략합니다. 일반 결과가 존재하는 목록 및 순위 조회의 범위·정렬은 유지합니다.
+- 공통 테이블 HTML 생성 및 날짜 포맷팅에서 중간 배열과 객체 생성을 줄입니다. 기존 마크업, 접근성, 모바일/관리자 디자인 및 캐릭터 렌더링은 변경하지 않습니다.
+- `node --experimental-strip-types scripts/bench-batch191-search.mjs` 및 `--remote`, `scripts/bench-batch191-list.mjs`, `scripts/bench-batch191-list-remote.mjs`, `scripts/bench-batch191-detail.mjs`로 동일 결과 및 비용을 비교합니다. 운영 SQL은 SELECT만 실행하며 행 내용은 출력하지 않습니다. Pages Tail의 CPU/벽시계 표본은 `scripts/bench-batch191-worker-tail.mjs --deployment=<확인된 Pages 배포 URL>`로 제한된 공개 GET을 측정합니다. 로컬 CPU, D1 SQL 시간, 실제 Workers CPU 및 TTFB를 별도로 해석합니다.
+- 신규 마이그레이션·의존성·정적 자원 및 운영 정책 변경 없음. 효과가 불일치한 조인·상세 게이트·정렬 후보 실험은 채택하지 않았으며, 깊은 페이지에서 실제 결과가 있는 경우 기존 OFFSET 비용은 남습니다.
 
 ## v0.35.0-dev.190 — 상세·필터·최근 활동 최적화 (Batch 161~190)
 

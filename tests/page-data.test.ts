@@ -179,14 +179,20 @@ test('filtered and deep board snapshots preserve ranked candidates, permission g
    for(const [admin,uid,lvl] of [[false,0,0],[false,2,2],[true,1,10]] as const){
     for(const order of ['latest','popular','comments','views'] as const)for(const page of [1,3,20,500,1001])compare(admin,uid,lvl,live,{...basic,order,page,category:'A'});
     for(const mode of ['all','title','body'] as const)compare(admin,uid,lvl,live,{...basic,mode,q:'Needle %',page:3});
-    for(const cursor of (live?['n.1.950.50','p.0.995.5','n.0.800.200','p.1.500.500']:['n.1.50','p.0.695','n.0.500','p.1.500']))compare(admin,uid,lvl,live,{...basic,cursor});
+    for(const cursor of (live?['n.1.950.50','p.0.995.5','n.0.800.200','p.1.500.500']:['n.1.50','p.0.695','n.0.500','p.1.500'])){
+     compare(admin,uid,lvl,live,{...basic,cursor});
+     compare(admin,uid,lvl,live,{...basic,cursor,category:'missing'});
+     compare(admin,uid,lvl,live,{...basic,cursor,mode:'body',q:'Needle %'});
+    }
+    compare(admin,uid,lvl,live,{...basic,page:500,category:'missing'});
    }
   };
   exercise(false);
   db.exec("UPDATE settings SET value='1' WHERE key='post_views_enabled';UPDATE boards SET skin='gallery',gallery_preview=1,download_level=0 WHERE id=2");
   exercise(false);
   db.exec("UPDATE settings SET value='1' WHERE key='points_enabled';UPDATE boards SET read_cost=5 WHERE id=2");exercise(false);
-  db.exec("UPDATE boards SET read_cost=0 WHERE id=2;UPDATE board_groups SET members_only=1 WHERE id=1;INSERT INTO group_members VALUES(1,2)");exercise(false);
+  db.exec("UPDATE boards SET read_cost=0,read_level=3 WHERE id=2");exercise(false);
+  db.exec("UPDATE boards SET read_level=0 WHERE id=2;UPDATE board_groups SET members_only=1 WHERE id=1;INSERT INTO group_members VALUES(1,2)");exercise(false);
   db.exec("UPDATE board_groups SET members_only=0 WHERE id=1;PRAGMA foreign_keys=OFF;DROP TRIGGER legacy_live_release_guard;DROP TRIGGER legacy_live_release_activate;DROP TRIGGER legacy_service_board_policy_guard;INSERT INTO legacy_service_board_policies(source,source_board,board_id,visibility,policy_json,notice_json) VALUES('fixture','free',2,'public','{}','[]');INSERT INTO legacy_live_releases(source,actor_id) VALUES('fixture',1)");exercise(true);
  }finally{db.close()}
 });

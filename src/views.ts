@@ -31,11 +31,15 @@ export const button=(s:string)=>'<button type="submit">'+e(s)+'</button>';
 export const form=(action:string,csrf:string,body:string)=>'<form method="post" action="'+e(action)+'">'+csrfField(csrf)+body+'</form>';
 export const link=(url:string,title:string,cls='')=>'<a class="'+e(cls)+'" href="'+e(url)+'">'+e(title)+'</a>';
 const dateFormatter=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
-export const fmtDate=(n:number)=>dateFormatter.format(new Date(n*1000));
+export const fmtDate=(n:number)=>dateFormatter.format(n*1000);
 export function table(headers:string[],rows:string[][],presentation?:'board'|'search'|'activity',highlight:readonly boolean[]=[]){
- if(!presentation)return '<div class="table-wrap" role="region" aria-label="데이터 표" tabindex="0"><table><thead><tr>'+headers.map(h=>'<th>'+e(h)+'</th>').join('')+'</tr></thead><tbody>'+ (rows.length?rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join(''):'<tr><td colspan="'+headers.length+'" class="empty">등록된 항목이 없습니다.</td></tr>')+'</tbody></table></div>';
+ if(!presentation){
+  let cells='';for(let i=0;i<rows.length;i++){if(!(i in rows))continue;const r=rows[i];cells+='<tr>';for(let j=0;j<r.length;j++)if(j in r)cells+='<td>'+r[j]+'</td>';cells+='</tr>';}
+  return '<div class="table-wrap" role="region" aria-label="데이터 표" tabindex="0"><table><thead><tr>'+headers.map(h=>'<th>'+e(h)+'</th>').join('')+'</tr></thead><tbody>'+(rows.length?cells:'<tr><td colspan="'+headers.length+'" class="empty">등록된 항목이 없습니다.</td></tr>')+'</tbody></table></div>';
+ }
  // Explicit roles preserve table semantics in the mobile row layout.
- return '<div class="table-wrap community-table" data-table="'+presentation+'" role="region" aria-label="게시글 목록" tabindex="0"><table role="table"><thead role="rowgroup"><tr role="row">'+headers.map(h=>'<th role="columnheader" scope="col">'+e(h)+'</th>').join('')+'</tr></thead><tbody role="rowgroup">'+(rows.length?rows.map((r,i)=>'<tr role="row"'+(highlight[i]?' class="pinned-row"':'')+'>'+r.map((c,j)=>'<td role="cell" data-column="'+j+'">'+c+'</td>').join('')+'</tr>').join(''):'<tr role="row"><td role="cell" colspan="'+headers.length+'" class="empty">등록된 항목이 없습니다.</td></tr>')+'</tbody></table></div>';
+ let cells='';for(let i=0;i<rows.length;i++){if(!(i in rows))continue;const r=rows[i];cells+='<tr role="row"'+(highlight[i]?' class="pinned-row"':'')+'>';for(let j=0;j<r.length;j++)if(j in r)cells+='<td role="cell" data-column="'+j+'">'+r[j]+'</td>';cells+='</tr>';}
+ return '<div class="table-wrap community-table" data-table="'+presentation+'" role="region" aria-label="게시글 목록" tabindex="0"><table role="table"><thead role="rowgroup"><tr role="row">'+headers.map(h=>'<th role="columnheader" scope="col">'+e(h)+'</th>').join('')+'</tr></thead><tbody role="rowgroup">'+(rows.length?cells:'<tr role="row"><td role="cell" colspan="'+headers.length+'" class="empty">등록된 항목이 없습니다.</td></tr>')+'</tbody></table></div>';
 }
 export type AdminNavItem=[string,string,string];
 export type AdminNavSection=[string,string,AdminNavItem[]];

@@ -1,4 +1,4 @@
-import {checkOption,radioOptions,adminSections,adminActiveSection,layout} from '../src/views.ts';
+import {checkOption,radioOptions,adminSections,adminActiveSection,layout,table,fmtDate} from '../src/views.ts';
 import {parseFragment} from 'parse5';
 test('native choice controls preserve boolean and enum form semantics, labels and escaping',()=>{
  const markup=checkOption('Use <unsafe>','enabled',1,'Hint <x>');
@@ -46,3 +46,14 @@ test('origin',()=>{assert.ok(sameOrigin('https://site.test','https://site.test/a
 test('literal SQL like',()=>assert.equal(escapeLike('a%b_c\\d'),'a\\%b\\_c\\\\d'));
 test('numeric bounds',()=>{assert.equal(intRange('21',10,50,20),21);assert.equal(intRange('1.5',1,50,20),20);assert.equal(intRange('999',1,50,20),20);});
 test('comparison',()=>{assert.ok(equal('a','a'));assert.ok(!equal('a','b'));assert.ok(!equal('a','aa'));});
+test('table generation retains escaped headers, trusted cell markup, sparse rows and pinned semantics',()=>{
+ const row=['<b>cell</b>'];row[2]='last';const rows:string[][]=[];rows[1]=row;
+ const html=table(['<unsafe>','B','C'],rows,'board',[false,true]);
+ assert.match(html,/&lt;unsafe&gt;/);assert.match(html,/<tr role="row" class="pinned-row"><td role="cell" data-column="0"><b>cell<\/b><\/td><td role="cell" data-column="2">last<\/td><\/tr>/);
+ assert.match(table(['A'],[]),/colspan="1" class="empty"/);
+ assert.match(table(['A'],rows),/<tbody><tr><td><b>cell<\/b><\/td><td>last<\/td><\/tr><\/tbody>/);
+});
+test('date formatting remains equal to Date-based formatting at day boundaries',()=>{
+ const formatter=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
+ for(const seconds of [0,1,1704034799,1704034800,1767225600])assert.equal(fmtDate(seconds),formatter.format(new Date(seconds*1000)));
+});

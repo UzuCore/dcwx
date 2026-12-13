@@ -42,7 +42,11 @@ export function boardPageSnapshotQuery(slug:string,level:number,admin:boolean,ui
  if(o.cursor&&(!cursor||o.order!=='latest'))return null;
  const cursorLive=!!o.cursor&&!!parseBoardCursor(o.cursor,true);
  const points="COALESCE((SELECT value FROM settings WHERE key='points_enabled'),'0')";
- const target="target AS MATERIALIZED (SELECT b.*,b.read_level<=? AND (?=1 OR b.read_cost=0 OR "+points+"<>'1') AS body_allowed FROM ("+boardSql+") b WHERE b.list_level<=?)";
+ // A denied body-only search cannot match any row. Reject the target before
+ // either index seek (including both cursor segments), instead of evaluating
+ // a constant-false CASE over every visible post on a large board.
+ const boardTarget="SELECT b.*,b.read_level<=? AND (?=1 OR b.read_cost=0 OR "+points+"<>'1') AS body_allowed FROM ("+boardSql+") b WHERE b.list_level<=?";
+ const target="target AS MATERIALIZED ("+(o.q&&o.mode==='body'?"SELECT * FROM ("+boardTarget+") WHERE body_allowed=1":boardTarget)+")";
  const args:(number|string)[]=[level,admin?1:0,slug,admin?1:0,admin?1:0,uid,level],ctes=[target];
  const filters:string[]=[],values:(number|string)[]=[];
  if(!admin){filters.push('(p.secret=0 OR p.author_id=?)');values.push(uid)}
@@ -56,9 +60,16 @@ export function boardPageSnapshotQuery(slug:string,level:number,admin:boolean,ui
  const n=intRange(o.page,1,500,1);
  const pageOffset=o.order==='latest'?"COALESCE((SELECT page_size*"+(n-1)+" FROM target),0)":"COALESCE((SELECT page_size*CASE WHEN "+n+"<=("+DISCOVERY_WINDOW+"+page_size-1)/page_size THEN "+(n-1)+" ELSE 0 END FROM target),0)";
  const base=(condition:string,order:string,limit:string,offset?:string,extra='',extraArgs:(number|string)[]=[],ranked=false)=>{
-  args.push(...values,...extraArgs);
+  // The chronological index cannot constrain category. A bounded covering
+  // category-index probe rejects missing categories and provably empty deep
+  // numbered pages, without forcing a sort of large matching categories.
+  // Count only an upper bound on possible matches: permissions, search and
+  // the author join can remove rows but cannot add any. The probe skips at
+  // most 2,048 entries or one tenth of the requested offset, plus one read.
+  const probe=!ranked&&condition==='legacy_live=1'&&o.category?" AND EXISTS(SELECT 1 FROM posts INDEXED BY posts_board_category_idx WHERE board_id=target.id AND deleted=0 AND category=? LIMIT 1 OFFSET "+(cursor?'0':"MIN(2048,COALESCE((SELECT page_size*"+(n-1)+"/10 FROM target),0))")+")":"";
+  args.push(...(probe?[o.category]:[]),...values,...extraArgs);
   const fields=ranked?'p.id':boardListFields+','+(condition==='legacy_live=1'?'p.created_at':'0')+' AS sort_created';
-  return "SELECT "+fields+" FROM "+(ranked?'candidates k CROSS JOIN posts p ON p.id=k.id':'posts p')+" CROSS JOIN users u ON u.id=p.author_id WHERE p.board_id=(SELECT id FROM target WHERE "+condition+") AND p.deleted=0"+predicate+extra+" ORDER BY "+order+" LIMIT "+limit+(offset?" OFFSET "+offset:"");
+  return "SELECT "+fields+" FROM "+(ranked?'candidates k CROSS JOIN posts p ON p.id=k.id':'posts p')+" CROSS JOIN users u ON u.id=p.author_id WHERE p.board_id=(SELECT id FROM target WHERE "+condition+probe+") AND p.deleted=0"+predicate+extra+" ORDER BY "+order+" LIMIT "+limit+(offset?" OFFSET "+offset:"");
  };
  let picked:string,order:string;
  if(o.order!=='latest'){
