@@ -58,7 +58,7 @@ import {REPORT_REASONS} from './moderation';
 import {issuePasswordReset,completePasswordReset} from './password-reset';
 import {commentVisible,commentSecret} from './comment-privacy';
 import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
-import {homeConfig,validHomeConfig,HOME_KEYS,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
+import {homeConfig,validHomeConfig,HOME_KEYS,homeFeed,boardRecentFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
 import {boardListScope} from './board-list';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListQuery,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchivePresentation,archiveAdminSourceSql,archiveSourceBoardSql,archiveSourcePostSql,type ArchiveListMode,type ArchiveMediaRow,type PublishedArchiveBoard,type PublishedArchivePost} from './legacy-archive';
@@ -208,13 +208,11 @@ async function rss(c:C,slug?:string){
 app.get('/rss',c=>rss(c));
 app.get('/board/:slug/rss',c=>rss(c,c.req.param('slug')));
 app.get('/',async c=>{
- const {groups,boards,settings:s}=await pageFrame(c,true);
+ const {boards,settings:s}=await pageFrame(c);
  const enabled=s.site_content_enabled==='1',config=homeConfig(s);
- const {banners,popups,menus,rows}=await loadHomeContent(c.env.DB,config,level(c),now(),enabled);
- const feed=homeFeed(config,rows);
- const hiddenGroups=new Set((s.home_hidden_group_ids||'').slice(0,2000).split(',').filter(x=>/^[1-9][0-9]{0,15}$/.test(x)).map(Number));
- const boardList=groups.filter(g=>!hiddenGroups.has(g.id)).map(g=>'<section class="board-directory"><h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card directory-item" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span><span class="directory-arrow" aria-hidden="true">›</span></a>').join('')+'</div></section>').join('')||(!boards.length?'<p>게시판이 없습니다.</p>':'');
- return page(c,'커뮤니티',homePromotions(banners,popups)+(config.home_layout==='boards-first'?boardList+feed:feed+boardList),200,false,menus);
+ const {banners,popups,menus,rows,boardRows}=await loadHomeContent(c.env.DB,config,level(c),now(),enabled,boards.map(b=>b.id));
+ const feed=homeFeed(config,rows),recent=boardRecentFeed(boardRows);
+ return page(c,'커뮤니티',homePromotions(banners,popups)+(config.home_layout==='boards-first'?recent+feed:feed+recent),200,false,menus);
 });
 app.get('/faq',async c=>{
  if((await settings(c)).site_content_enabled!=='1')return error(c,'페이지가 없습니다.',404);
@@ -1326,7 +1324,7 @@ app.post('/admin/members-export',async c=>{
 app.get('/admin/home',async c=>{
  const cfg=homeConfig(await settings(c));
  const toggle=(label:string,key:'home_latest'|'home_popular'|'home_notice')=>checkOption(label+' 표시',key,cfg[key]);
- return page(c,'메인 페이지 구성',form('/admin/home',token(c),'<div class="form-grid">'+radioOptions('배치 순서','home_layout',[['feed-first','게시글 피드 먼저'],['boards-first','게시판 목록 먼저']],cfg.home_layout)+radioOptions('패널별 표시 수','home_items',[[5,'5개'],[8,'8개'],[10,'10개']],cfg.home_items)+toggle('최신 게시글','home_latest')+toggle('인기 게시글','home_popular')+toggle('공지사항','home_notice')+'</div>'+button('저장'))+'<p class="muted">게시판 그룹과 기존 공지 배너는 유지합니다. 비밀글·현재 열람 제한 글은 피드에 표시하지 않습니다. 피드를 모두 숨기면 추가 게시글 조회가 없습니다.</p>'+link('/','메인 확인','btn secondary'),200,true);
+ return page(c,'메인 페이지 구성',form('/admin/home',token(c),'<div class="form-grid">'+radioOptions('배치 순서','home_layout',[['feed-first','게시글 피드 먼저'],['boards-first','게시판별 최근게시물 먼저']],cfg.home_layout)+radioOptions('패널별 표시 수','home_items',[[5,'5개'],[8,'8개'],[10,'10개']],cfg.home_items)+toggle('최신 게시글 및 게시판별 최근게시물','home_latest')+toggle('인기 게시글','home_popular')+toggle('공지사항','home_notice')+'</div>'+button('저장'))+'<p class="muted">기존 공지 배너는 유지합니다. 별도 게시판 바로가기 카드는 게시판별 최근게시물로 대체됩니다. 비밀글·현재 열람 제한 글은 피드에 표시하지 않습니다. 피드를 모두 숨기면 추가 게시글 조회가 없습니다.</p>'+link('/','메인 확인','btn secondary'),200,true);
 });
 app.post('/admin/home',async c=>{
  const config=validHomeConfig(c.get('fields')??{});

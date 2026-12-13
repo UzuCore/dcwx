@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
-import {homeConfig,validHomeConfig,homeQueries,loadHomeRows,homeFeed,boardCandidatesSql,boardOrder,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW,type HomeRow} from '../src/discovery.ts';
+import {homeConfig,validHomeConfig,homeQueries,loadHomeRows,homeFeed,boardRecentQuery,boardRecentFeed,boardCandidatesSql,boardOrder,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW,type HomeRow,type BoardRecentRow} from '../src/discovery.ts';
 import {searchQuery} from '../src/search.ts';
 import {loadHomeContent} from '../src/home-page-data.ts';
 import {published,publishedMenu} from '../src/site-content.ts';
@@ -122,6 +122,32 @@ test('home respects current board permission, secret, paid and deleted state acr
  db.exec("UPDATE settings SET value='0' WHERE key='points_enabled'");
  assert.ok(rows(db,0).some(x=>x.id===5));db.close();
 });
+test('board recent panels are independent, bounded, permission checked and linked',()=>{
+ const db=fixture(),config=homeConfig({});
+ try{
+  db.exec("INSERT INTO board_groups(id,name,members_only) VALUES(2,'Private',1);INSERT INTO boards(id,slug,group_id,name,list_level,read_level) VALUES(7,'private',2,'Private Board',0,0),(8,'quiet',1,'Quiet & board',0,0);INSERT INTO posts(id,board_id,author_id,title,body) VALUES(9,7,1,'Private group title','hidden'),(10,8,1,'Quiet <title>','body');WITH RECURSIVE n(i) AS(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<700) INSERT INTO posts(id,board_id,author_id,title,body) SELECT 1000+i,2,1,'fixture','body' FROM n");
+  const ids=[1,2,3,4,5,6,7,8],q=boardRecentQuery(config,0,ids)!;
+  const recent=db.prepare(q.sql).all(...q.args) as unknown as BoardRecentRow[];
+  assert.deepEqual(recent.map(x=>x.board_id).sort((a,b)=>a-b),[1,2,8]);
+  assert.deepEqual(JSON.parse(recent.find(x=>x.board_id===2)!.entries_json).map((x:{id:number})=>x.id),[1700,1699,1698,1697,1696]);
+  assert.equal(JSON.parse(recent.find(x=>x.board_id===1)!.entries_json).length,0);
+  assert.equal(JSON.parse(recent.find(x=>x.board_id===8)!.entries_json)[0].id,10);
+  assert.ok(!rows(db,0).some(x=>x.id===10),'quiet board is outside global latest window');
+  assert.match(db.prepare('EXPLAIN QUERY PLAN '+q.sql).all(...q.args).map(x=>x.detail).join(' '),/posts_board_recent_idx/);
+  const html=boardRecentFeed(recent);
+  assert.ok(html.includes('href="/board/quiet"')&&html.includes('href="/board/quiet/post/10"')&&html.includes('Quiet &amp; board')&&html.includes('Quiet &lt;title&gt;'));
+  assert.ok(!html.includes('Secret title')&&!html.includes('Private group title')&&!html.includes('Deleted title'));
+  const member=boardRecentQuery(config,3,ids)!;
+  assert.deepEqual((db.prepare(member.sql).all(...member.args) as unknown as BoardRecentRow[]).map(x=>x.board_id).sort((a,b)=>a-b),[1,2,3,4,8]);
+  db.exec("UPDATE boards SET read_level=9 WHERE id=8;UPDATE settings SET value='0' WHERE key='points_enabled'");
+  const changed=db.prepare(q.sql).all(...q.args) as unknown as BoardRecentRow[];
+  assert.ok(!changed.some(x=>x.board_id===8)&&changed.some(x=>x.board_id===5));
+  const subset=boardRecentQuery(config,0,[2,2,-1,0,NaN])!;
+  assert.deepEqual(db.prepare(subset.sql).all(...subset.args).map(x=>x.board_id),[2]);
+  assert.equal(boardRecentQuery({...config,home_latest:'0'},0,ids),null);
+  assert.equal(boardRecentFeed([]),'');
+ }finally{db.close()}
+});
 test('home content combines feed, promotions and menu into one bounded D1 call',async()=>{
  const sql=fixture();
  try{
@@ -136,12 +162,15 @@ test('home content combines feed, promotions and menu into one bounded D1 call',
   const config=homeConfig({}),ts=100,level=0;
   const old={banners:await published(fake,'banner',level,ts,4),popups:await published(fake,'popup',level,ts,3),menus:await publishedMenu(fake,level,ts),rows:await loadHomeRows(fake,config,level)};
   assert.equal(trips,4);const beforeQueries=queries;trips=queries=0;
-  const next=await loadHomeContent(fake,config,level,ts,true);
-  assert.deepEqual(next,old);assert.equal(trips,1);assert.equal(queries,beforeQueries);
+  const next=await loadHomeContent(fake,config,level,ts,true,[1,2,3,4,5,6]);
+  const {boardRows,...common}=next;
+  assert.deepEqual(common,old);assert.equal(trips,1);assert.equal(queries,beforeQueries+1);
+  assert.deepEqual(boardRows.map(x=>x.board_id).sort((a,b)=>a-b),[1,2]);
+  assert.deepEqual(JSON.parse(boardRows.find(x=>x.board_id===2)!.entries_json).map((x:{id:number})=>x.id),[8,1]);
   assert.equal(next.banners.length,1);assert.equal(next.popups.length,1);assert.equal(next.menus.length,1);
   trips=queries=0;
   const disabled=await loadHomeContent(fake,homeConfig({...config,home_latest:'0',home_popular:'0',home_notice:'0'}),level,ts,false);
-  assert.deepEqual(disabled,{banners:[],popups:[],menus:[],rows:[]});assert.equal(trips,0);
+  assert.deepEqual(disabled,{banners:[],popups:[],menus:[],rows:[],boardRows:[]});assert.equal(trips,0);
  }finally{sql.close()}
 });
 test('discovery and ranking candidates use bounded indexes and retain older notices',()=>{

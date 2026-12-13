@@ -52,6 +52,8 @@ export function verifyDatabase(db){
   const unreleased=(source)=>hasLiveRelease?"NOT EXISTS(SELECT 1 FROM legacy_live_releases lr WHERE lr.source="+source+")":"1";
   const hasServiceFiles=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_file_edits'").get();
   const hasMoves=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_live_post_moves'").get();
+  const hasReturns=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_live_post_returns'").get();
+  if(hasReturns&&db.prepare("SELECT 1 FROM legacy_live_post_returns r JOIN legacy_live_post_moves m ON m.post_id=r.post_id JOIN posts p ON p.id=r.post_id WHERE p.board_id<>m.source_board_id OR p.bulk_revision<=r.previous_revision LIMIT 1").get())throw Error('Released legacy return receipt mismatch');
   const originBoard=(alias)=>hasMoves?"COALESCE((SELECT m.source_board_id FROM legacy_live_post_moves m WHERE m.post_id="+alias+".id),"+alias+".board_id)":alias+".board_id";
   if(hasMoves&&db.prepare("SELECT 1 FROM legacy_live_post_moves m JOIN posts p ON p.id=m.post_id JOIN legacy_import_batches x ON x.source=m.source JOIN boards b ON b.id=m.source_board_id WHERE x.group_id<>b.group_id OR x.complete_archive<>1 OR NOT EXISTS(SELECT 1 FROM legacy_complete_records r WHERE r.source=m.source AND r.kind='post' AND r.target_id=p.id AND r.post_id=p.id) OR NOT EXISTS(SELECT 1 FROM legacy_service_board_policies bp WHERE bp.source=m.source AND bp.board_id=b.id) LIMIT 1").get())throw Error('Released legacy relocation receipt mismatch');
   if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='post_drafts'").get()){

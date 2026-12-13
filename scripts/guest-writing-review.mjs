@@ -41,6 +41,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0056_profile_photo_recovery.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0057_gallery_thumbnails.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0058_legacy_live_post_moves.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0059_legacy_live_post_returns.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);check('all existing table columns preserved',JSON.stringify(fingerprint())===JSON.stringify(before));
  check('existing permissions unchanged',db.prepare('SELECT count(*) n FROM boards WHERE guest_write<>0 OR guest_comment<>0').get().n===0);
  check('no anonymous user row before a valid guest post',!db.prepare('SELECT id FROM users WHERE id=-1').get());

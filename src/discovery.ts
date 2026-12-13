@@ -1,6 +1,6 @@
 import {escapeHtml as e} from './security.ts';
 import {publicGroup} from './group-access.ts';
-import {publishedArchivePostGate} from './legacy-archive.ts';
+import {publishedArchiveNav,publishedArchivePostGate} from './legacy-archive.ts';
 export const DISCOVERY_WINDOW=500,NOTICE_WINDOW=100;
 export const HOME_KEYS=['home_layout','home_latest','home_popular','home_notice','home_items'] as const;
 export type HomeConfig={home_layout:'feed-first'|'boards-first';home_latest:'0'|'1';home_popular:'0'|'1';home_notice:'0'|'1';home_items:'5'|'8'|'10'};
@@ -13,13 +13,24 @@ export function homeConfig(settings:Record<string,string>):HomeConfig{
  return validHomeConfig(Object.fromEntries(HOME_KEYS.map(k=>[k,settings[k]??defaults[k]])))??{...defaults};
 }
 export type HomeRow={id:number;slug:string;board_name:string;title:string;created_at:number;good_count:number;comment_count:number;section:'latest'|'popular'|'notice'};
+const homeBoardGate="(b.enabled=1 AND b.list_level<=actor.lvl AND b.read_level<=actor.lvl AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1') AND "+publicGroup()+")";
+const homePostGate="p.deleted=0 AND p.secret=0 AND ("+homeBoardGate+" OR "+publishedArchivePostGate('p','b','max(1,actor.lvl)')+")";
+export const BOARD_RECENT_WINDOW=100;
+export type BoardRecentRow={board_id:number;slug:string;board_name:string;entries_json:string};
+type RecentEntry=Pick<HomeRow,'id'|'title'|'created_at'>;
+// Per-board indexed windows keep quieter boards visible even when a busy
+// board fills the global feed. Return empty eligible boards in the same query.
+export function boardRecentQuery(config:HomeConfig,level:number,boardIds:readonly number[]){
+ const ids=[...new Set(boardIds.filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,100);
+ if(config.home_latest!=='1'||!ids.length)return null;
+ return {sql:"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl) SELECT b.id AS board_id,b.slug,b.name AS board_name,(SELECT json_group_array(json_object('id',id,'title',title,'created_at',created_at)) FROM (SELECT p.id,p.title,p.created_at FROM (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=b.id AND deleted=0 ORDER BY id DESC LIMIT "+BOARD_RECENT_WINDOW+") c CROSS JOIN posts p ON p.id=c.id WHERE "+homePostGate+" ORDER BY p.id DESC LIMIT ?)) AS entries_json FROM boards b CROSS JOIN actor WHERE b.id IN (SELECT value FROM json_each(?)) AND ("+homeBoardGate+" OR "+publishedArchiveNav('b','max(1,actor.lvl)')+") ORDER BY b.sort_order,b.id",args:[level,Number(config.home_items),JSON.stringify(ids)]};
+}
 export function homeQueries(config:HomeConfig,level:number){
  const take=Number(config.home_items),queries:{sql:string;args:(string|number)[]}[]=[];
  // A bounded candidate set is selected before filtering. Restriction is checked again
  // in the same SQL statement; no title, score or text from inaccessible posts is returned.
  const projection="p.id,b.slug,b.name AS board_name,p.title,p.created_at,p.good_count,p.comment_count";
- const gate="p.deleted=0 AND p.secret=0 AND ((b.enabled=1 AND b.list_level<=actor.lvl AND b.read_level<=actor.lvl AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1') AND "+publicGroup()+") OR "+publishedArchivePostGate('p','b','max(1,actor.lvl)')+")";
- const eligible="SELECT "+projection+" FROM candidates c CROSS JOIN posts p ON p.id=c.id CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE "+gate;
+ const eligible="SELECT "+projection+" FROM candidates c CROSS JOIN posts p ON p.id=c.id CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE "+homePostGate;
  const picks:string[]=[];
  if(config.home_latest==='1')picks.push("SELECT 'latest' AS section,* FROM (SELECT * FROM eligible ORDER BY id DESC LIMIT ?)");
  if(config.home_popular==='1')picks.push("SELECT 'popular' AS section,* FROM (SELECT * FROM eligible WHERE good_count>0 OR comment_count>0 ORDER BY good_count DESC,comment_count DESC,id DESC LIMIT ?)");
@@ -34,6 +45,14 @@ export async function loadHomeRows(db:D1Database,config:HomeConfig,level:number)
  return result.flatMap(r=>r.results as HomeRow[]);
 }
 const date=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'2-digit',day:'2-digit'});
+export function boardRecentFeed(rows:readonly BoardRecentRow[]){
+ if(!rows.length)return '';
+ return '<section class="board-recent-feed" aria-label="게시판별 최근게시물"><h2 class="board-recent-title">게시판별 최근게시물</h2><div class="home-feed board-recent-grid">'+rows.map(b=>{
+  const url='/board/'+e(encodeURIComponent(b.slug)),name=e(b.board_name),entries=JSON.parse(b.entries_json) as RecentEntry[];
+  return '<section class="home-feed-panel" data-board-recent="'+e(b.slug)+'"><div class="feed-heading"><h2><a href="'+url+'">'+name+'</a></h2><a class="board-recent-more" href="'+url+'" aria-label="'+name+' 더보기">더보기 <span aria-hidden="true">›</span></a></div>'+
+   (entries.length?'<ul class="feed-rows">'+entries.map(r=>'<li><a class="feed-title" href="'+url+'/post/'+r.id+'">'+e(r.title)+'</a><span class="feed-meta">'+e(date.format(new Date(r.created_at*1000)))+'</span></li>').join('')+'</ul>':'<p class="empty">표시할 게시글이 없습니다.</p>')+'</section>';
+ }).join('')+'</div></section>';
+}
 export function homeFeed(config:HomeConfig,rows:readonly HomeRow[]){
  const labels={notice:'공지사항',latest:'최신 게시글',popular:'인기 게시글'} as const;
  const sections=(['notice','latest','popular'] as const).filter(k=>config['home_'+k as 'home_notice'|'home_latest'|'home_popular']==='1');

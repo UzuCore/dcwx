@@ -682,6 +682,16 @@ html[data-ui="public"] .feed-heading h2::before{content:"";width:11px;height:11p
 html[data-ui="public"] [data-feed-section="notice"] .feed-heading h2::before{background:#f2c31a}
 html[data-ui="public"] [data-feed-section="latest"] .feed-heading h2::before{background:#d15a4e}
 html[data-ui="public"] [data-feed-section="popular"] .feed-heading h2::before{background:#c0342a}
+html[data-ui="public"] .board-recent-feed{margin:22px 0 26px}
+html[data-ui="public"] .board-recent-title{font-size:18px;font-weight:800;margin:0 0 12px}
+html[data-ui="public"] .board-recent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+html[data-ui="public"] .board-recent-grid .feed-heading h2{min-width:0}
+html[data-ui="public"] .board-recent-grid .feed-heading h2::before{background:var(--cb-cyan)}
+html[data-ui="public"] .board-recent-grid .feed-heading h2>a{color:var(--cb-text);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+html[data-ui="public"] .board-recent-more{color:var(--cb-muted);font-size:12px;white-space:nowrap;flex:none}
+html[data-ui="public"] .board-recent-grid .feed-heading a:hover{color:var(--cb-cyan)}
+html[data-ui="public"] .board-recent-grid .feed-rows li{grid-template-columns:minmax(0,1fr) auto}
+@media(max-width:640px){html[data-ui="public"] .board-recent-grid{grid-template-columns:minmax(0,1fr)}}
 /* Historical icons and current member photos have the same compact geometry. */
 .author-with-avatar{display:inline-flex;align-items:center;gap:5px;max-width:100%;vertical-align:middle;overflow-wrap:anywhere}
 .author-avatar{display:inline-block;flex:none;object-fit:cover;border:1px solid var(--cb-line-strong);border-radius:50%;vertical-align:middle}
