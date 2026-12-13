@@ -22,6 +22,18 @@ try{
  const wait=async(expression,ms=12000)=>{const end=Date.now()+ms;while(Date.now()<end){try{const r=await ev(expression);if(r)return r}catch{}await delay(100)}throw Error('Browser condition failed: '+expression+'; diagnostics '+diagnostics.slice(-3).join('; '))};
  const nav=async path=>{await call('Page.navigate',{url:base+path});await wait("location.pathname==="+JSON.stringify(path)+"&&document.readyState==='complete'")};
  await call('Page.enable');await call('Runtime.enable');await call('DOM.enable');
+ const adminCreds=JSON.parse(readFileSync('.wrangler/e2e/private/initial-admin.json','utf8'));
+ await nav('/login');
+ await ev("(()=>{const f=document.querySelector('form[action=\"/login\"]');f.elements.account.value="+JSON.stringify(adminCreds.username)+";f.elements.password.value="+JSON.stringify(adminCreds.password)+";f.requestSubmit()})()");
+ await wait("location.pathname==='/admin'&&document.readyState==='complete'");
+ await nav('/board/free/write');
+ await wait("window.tinymce?.get('cb-post-body')?.initialized");
+ for(const width of [320,390,1366]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+  await wait('innerWidth==='+width);
+  check('admin notice checkbox above editor '+width,await ev("(()=>{const p=document.querySelector('input[type=checkbox][name=pinned]'), t=document.querySelector('input[name=title]'), e=window.tinymce.get('cb-post-body').getContainer();if(!p||!t||!e)return false;const box=p.getBoundingClientRect();return box.width>0&&box.top>=t.getBoundingClientRect().bottom&&box.bottom<e.getBoundingClientRect().top&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()"));
+ }
+ await call('Network.clearBrowserCookies');
  await nav('/login');
  await ev("(()=>{const f=document.querySelector('form[action=\"/login\"]');f.elements.account.value='qa_other';f.elements.password.value='LocalOnly-New-QA-123456';f.requestSubmit()})()");
  await wait("location.pathname==='/'&&document.readyState==='complete'");

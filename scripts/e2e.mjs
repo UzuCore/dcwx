@@ -400,6 +400,13 @@ check('recovery operation logged',(await req(admin,'/admin/audit')).body.include
 x=await req(admin,'/admin/users?q=qa_member');const uid=x.body.match(/\/admin\/users\/(\d+)"/)?.[1];check('member search',!!uid);
 // Rich-text editor is activated only on this isolated local Worker.
 const writeEditor=await req(admin,'/board/free/write');
+function noticeBeforeBody(html){
+ const title=html.indexOf('name="title"'),options=html.indexOf('aria-label="게시글 옵션"'),pin=html.indexOf('type="checkbox" name="pinned"'),body=html.indexOf('name="body"');
+ return title>=0&&title<options&&options<pin&&pin<body;
+}
+check('admin compose notice at the top before editor',noticeBeforeBody(writeEditor.body));
+const memberCompose=await req(other,'/board/free/write');
+check('member compose does not expose notice control',memberCompose.status===200&&!memberCompose.body.includes('name="pinned"'));
 check('TinyMCE versioned assets on write page',writeEditor.status===200&&writeEditor.body.includes('/vendor/tinymce-8.11.1/tinymce.min.js')&&writeEditor.body.includes('/editor.js'));
 check('editor assets serve exact installed core',(await req(guest,'/vendor/tinymce-8.11.1/tinymce.min.js')).status===200);
 check('editor Korean language pack served',(await req(guest,'/vendor/tinymce-8.11.1/langs/ko-KR.js')).status===200);
@@ -417,7 +424,9 @@ const richView=await req(guest,richUrl);
 check('rich formatting rendered',richView.status===200&&richView.body.includes('<strong>RichTestNeedle</strong>')&&richView.body.includes('<em>italics</em>')&&richView.body.includes('<h2>QA rich heading</h2>'));
 check('server removes script and dangerous URLs',!richView.body.includes('QA_XSS_MARKER')&&!richView.body.includes('href="javascript:')&&!richView.body.includes('onerror=')&&!richView.body.includes('onclick="alert'));
 check('rich body search still works',(await req(guest,'/board/free?q=RichTestNeedle')).body.includes('QA rich editor'));
-check('rich edit form safely escaped',(await req(admin,richUrl+'/edit')).body.includes('&lt;strong&gt;RichTestNeedle&lt;/strong&gt;'));
+const richEditPage=await req(admin,richUrl+'/edit');
+check('rich edit form safely escaped',richEditPage.body.includes('&lt;strong&gt;RichTestNeedle&lt;/strong&gt;'));
+check('admin edit notice at the top before editor',richEditPage.status===200&&noticeBeforeBody(richEditPage.body));
 check('member cannot edit admin rich post',(await req(other,richUrl+'/edit')).status===403);
 check('empty rich body rejected',(await req(admin,'/board/free/write','POST',{title:'empty',body:'<p>&nbsp;</p><script>x</script>',body_format:'html'})).status===400);
 check('oversized HTML rejected',(await req(admin,'/board/free/write','POST',{title:'large',body:'x'.repeat(50001),body_format:'html'})).status===400);
