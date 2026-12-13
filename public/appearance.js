@@ -28,6 +28,24 @@
   });
   set(root.dataset.mode);
   toggle.hidden=false;
+  // Decorative animation must not compete with the page on small screens
+  // or when reduced motion is requested. Load once when it becomes eligible.
+  const crowd=document.querySelector('.public-crowd[data-crowd-src]');
+  if(crowd){
+   const eligible=matchMedia('(min-width:1360px) and (prefers-reduced-motion:no-preference)');
+   const load=()=>{
+    if(!eligible.matches||document.hidden)return;
+    eligible.removeEventListener('change',load);
+    document.removeEventListener('visibilitychange',load);
+    const script=document.createElement('script');
+    script.src=crowd.dataset.crowdSrc;
+    script.async=true;
+    document.head.append(script);
+   };
+   eligible.addEventListener('change',load);
+   document.addEventListener('visibilitychange',load);
+   load();
+  }
  });
  addEventListener('storage',event=>{if(event.key===key||event.key===null)set(read())});
  addEventListener('pageshow',event=>{if(event.persisted)set(read())});

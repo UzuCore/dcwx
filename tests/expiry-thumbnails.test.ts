@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {expiryDays,balanceSql,balanceMarkup,settleExpirySql} from '../src/point-expiry.ts';
-import {decodeThumbnail,thumbnailPutSql,thumbnailReadSql,galleryPreviewSql,publicGalleryEnabled} from '../src/thumbnails.ts';
+import {decodeThumbnail,thumbnailPutSql,thumbnailReadSql,galleryPreviewSql,galleryPageQuery,publicGalleryEnabled} from '../src/thumbnails.ts';
 import {profilePhoto,photoSource} from './fixtures/profile-photo.mjs';
 import {galleryThumbnail} from './fixtures/gallery-thumbnail.mjs';
 import {decodePhoto} from '../src/profile-photo.ts';
@@ -134,6 +134,28 @@ test('thumbnail validates bounded static WebP and current public gallery rules, 
  db.exec('DELETE FROM attachments WHERE id=2');
  assert.equal(db.prepare('SELECT thumbnail_count FROM thumbnail_quota').get()!.thumbnail_count,0);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);db.close();
+});
+test('one-statement gallery page preserves ordering, pagination and all public preview gates',()=>{
+ const db=fixture();
+ try{
+  db.exec("UPDATE boards SET skin='gallery',gallery_preview=1,list_level=0,read_level=0,download_level=0 WHERE id=2;INSERT INTO posts(id,board_id,author_id,title,body) VALUES(1,2,2,'Old','body'),(2,2,2,'New','body'),(3,2,2,'Secret','body'),(4,2,2,'Empty','body');UPDATE posts SET secret=1 WHERE id=3;INSERT INTO attachments(id,post_id,uploader_id,object_key,name,bytes,image_mime) VALUES(1,1,2,'files/one','one.webp',100,'image/webp'),(2,1,2,'files/two','two.webp',300000,'image/webp'),(3,2,2,'files/three','three.webp',100,'image/webp'),(4,3,2,'files/four','four.webp',100,'image/webp');UPDATE attachments SET state='active'");
+  assert.ok(db.prepare(thumbnailPutSql).get(profilePhoto,decodeThumbnail(profilePhoto)!.length,2,1,'free',2));
+  const old=db.prepare(galleryPreviewSql);
+  const compare=(order:string,limit:number,offset:number,withCandidates=false)=>{
+   const list=(withCandidates?'WITH candidates AS MATERIALIZED (SELECT id FROM posts WHERE board_id=2) ':'')+'SELECT p.id,p.title,p.created_at,p.pinned,p.good_count FROM posts p '+(withCandidates?'JOIN candidates k ON k.id=p.id ':'')+'WHERE p.board_id=2 AND p.deleted=0 ORDER BY '+order+' LIMIT ? OFFSET ?';
+   const expected=db.prepare(list).all(limit,offset),previews=old.all(JSON.stringify(expected.map(r=>r.id)));
+   const actual=db.prepare(galleryPageQuery(list,order)).all(limit,offset);
+   assert.deepEqual(actual.map(({gallery_preview_json,...r})=>({...r,preview:gallery_preview_json?JSON.parse(String(gallery_preview_json)):null})),expected.map(r=>{const img=previews.find(i=>i.post_id===r.id);return {...r,preview:img?{id:img.id,thumbnail:img.thumbnail}:null}}));
+   return actual.map(r=>r.gallery_preview_json);
+  };
+  assert.deepEqual(compare('p.id DESC',4,0).map(v=>v?JSON.parse(String(v)).id:null),[null,null,3,2]);
+  compare('p.id ASC',2,1);compare('p.pinned DESC,p.good_count DESC,p.id DESC',2,0,true);compare('p.created_at DESC,p.id DESC',2,1);compare('p.id DESC',2,99);
+  db.exec('UPDATE boards SET download_level=2 WHERE id=2');assert.equal(compare('p.id ASC',4,0).filter(Boolean).length,1);
+  db.exec('UPDATE board_groups SET members_only=1 WHERE id=(SELECT group_id FROM boards WHERE id=2)');assert.ok(compare('p.id ASC',4,0).every(v=>v===null));
+  db.exec('UPDATE board_groups SET members_only=0 WHERE id=(SELECT group_id FROM boards WHERE id=2);UPDATE boards SET read_level=2 WHERE id=2');assert.ok(compare('p.id ASC',4,0).every(v=>v===null));
+  db.exec("UPDATE boards SET read_level=0,read_cost=1 WHERE id=2;UPDATE settings SET value='1' WHERE key='points_enabled'");assert.ok(compare('p.id ASC',4,0).every(v=>v===null));
+  db.exec('UPDATE boards SET read_cost=0 WHERE id=2;UPDATE attachments SET state=\'deleting\' WHERE id=2');assert.ok(compare('p.id ASC',4,0).every(v=>v===null));
+ }finally{db.close()}
 });
 test('existing gallery preview can be atomically refreshed from the original without quota or permission changes',()=>{
  const db=fixture();

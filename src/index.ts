@@ -51,7 +51,7 @@ import {mailbox} from './mail';
 import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
 import {photoMarkup,avatarMarkup,authorPhotoKindSql} from './profile-photo';
 import {groupGate,publicGroup,sameGroupPolicy} from './group-access';
-import {decodeThumbnail,thumbnailReadSql,thumbnailPutSql,galleryPreviewSql,thumbnailPath,publicGalleryEnabled,THUMBNAIL_COUNT,THUMBNAIL_BYTES} from './thumbnails';
+import {decodeThumbnail,thumbnailReadSql,thumbnailPutSql,galleryPageQuery,thumbnailPath,publicGalleryEnabled,THUMBNAIL_COUNT,THUMBNAIL_BYTES} from './thumbnails';
 import {expiryDays,balanceSql,balanceMarkup,type PointBalance} from './point-expiry';
 import {recordView,recordDownloadSql,viewEvent,latestCommentsSql,latestPostsSql,latestActivityPage,memberPostsSql,activityTable,type ActivityItem,memberCsv,type ExportMember,VIEW_CAP} from './activity-extras';
 import {reportQueue,reportSummary,openReasonSql} from './report-insights';
@@ -71,7 +71,7 @@ export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;se
 export type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
 type Group={id:number;name:string;sort_order:number};
-type Post=PostExtras & GuestFields & {legacy_original?:number;legacy_live?:number;id:number;board_id:number;author_id:number;title:string;body:string;body_html:string|null;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;photo_kind?:number;view_count:number;parent_post_id:number|null;trashed_at:number|null;read_unlocked:number;download_unlocked:number;read_cost:number;download_cost:number};
+type Post=PostExtras & GuestFields & {legacy_original?:number;legacy_live?:number;id:number;board_id:number;author_id:number;title:string;body:string;body_html:string|null;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;photo_kind?:number;view_count:number;parent_post_id:number|null;trashed_at:number|null;read_unlocked:number;download_unlocked:number;read_cost:number;download_cost:number;gallery_preview_json?:string|null};
 type Comment=GuestFields & {legacy_original?:number;legacy_live?:number;id:number;author_id:number;body:string;secret:number;created_at:number;display_name:string;profile_public:number;photo_kind?:number;parent_id:number|null;edited_at:number};
 const app=new Hono<{Bindings:Bindings;Variables:Vars}>();
 const now=()=>Math.floor(Date.now()/1000);
@@ -424,22 +424,26 @@ app.get('/board/:slug',async c=>{
  if(cat){where.push('p.category=?');args.push(cat);}
  if(q){const val='%'+escapeLike(q)+'%',match=boardSearchClause(mode as 'all'|'title'|'body',bodyAllowed);where.push(match.sql);args.push(...Array(match.patterns).fill(val));}
  const query='SELECT p.id,p.title,p.category,p.pinned,p.created_at,p.author_id,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,'+authorPhotoKindSql+',p.comment_count,p.secret,p.good_count,p.bad_count,p.view_count FROM '+(order==='latest'?'posts p':'candidates k JOIN posts p ON p.id=k.id')+' JOIN users u ON u.id=p.author_id WHERE '+where.join(' AND ');
- const take=b.page_size+1;
+ const take=b.page_size+1,gallery=bodyAllowed&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1');
+ const fetchPage=(base:string,sort:string,params:(number|string)[],limit:number,offset?:number)=>{
+  const sql=base+' ORDER BY '+sort+' LIMIT ?'+(offset===undefined?'':' OFFSET ?');
+  return all<Post>(c,gallery?galleryPageQuery(sql,sort):sql,...params,limit,...(offset===undefined?[]:[offset]));
+ };
  let posts:Post[];
  if(order!=='latest'){
-  posts=await all<Post>(c,boardCandidatesSql+query+' ORDER BY p.pinned DESC,'+rankedOrderSql(order)+' LIMIT ? OFFSET ?',b.id,...args,take,(p-1)*b.page_size);
+  posts=await fetchPage(boardCandidatesSql+query,'p.pinned DESC,'+rankedOrderSql(order),[b.id,...args],take,(p-1)*b.page_size);
  }else if(live&&!cursor){
-  posts=await all<Post>(c,query+" ORDER BY p.pinned DESC,p.created_at DESC,p.id DESC LIMIT ? OFFSET ?",...args,take,(p-1)*b.page_size);
+  posts=await fetchPage(query,'p.pinned DESC,p.created_at DESC,p.id DESC',args,take,(p-1)*b.page_size);
  }else if(cursor){
   // Seek within one pinned segment using equality on pinned and a range on id; cross at most one segment.
   const direction=cursor.previous?'ASC':'DESC',comparison=cursor.previous?'>':'<';
-  const seek=(pinned:number,id:number|null,count:number)=>all<Post>(c,query+' AND p.pinned=?'+(id===null?'':live?' AND (p.created_at,p.id)'+comparison+'(?,?)':' AND p.id'+comparison+'?')+' ORDER BY '+(live?'p.created_at '+direction+',':'')+'p.id '+direction+' LIMIT ?',...args,pinned,...(id===null?[]:live?[cursor.createdAt,id]:[id]),count);
+  const seek=(pinned:number,id:number|null,count:number)=>fetchPage(query+' AND p.pinned=?'+(id===null?'':live?' AND (p.created_at,p.id)'+comparison+'(?,?)':' AND p.id'+comparison+'?'),(live?'p.created_at '+direction+',':'')+'p.id '+direction,[...args,pinned,...(id===null?[]:live?[cursor.createdAt,id]:[id])],count);
   posts=await seek(cursor.pinned,cursor.id,take);
   const nextSegment=cursor.previous?(cursor.pinned===0?1:null):(cursor.pinned===1?0:null);
   if(nextSegment!==null&&posts.length<take)posts.push(...await seek(nextSegment,null,take-posts.length));
  }else{
   // Backward-compatible direct numbered links are bounded; ordinary navigation uses seek cursors.
-  posts=await all<Post>(c,query+' ORDER BY p.pinned DESC,p.id DESC LIMIT ? OFFSET ?',...args,take,(p-1)*b.page_size);
+  posts=await fetchPage(query,'p.pinned DESC,p.id DESC',args,take,(p-1)*b.page_size);
  }
  const more=posts.length>b.page_size,rows=posts.slice(0,b.page_size);
  if(cursor?.previous)rows.reverse();
@@ -449,10 +453,7 @@ app.get('/board/:slug',async c=>{
  const firstLink=url+'?'+new URLSearchParams({q,category:cat,sort:order,mode});
  const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,sort:order,mode,...(order==='latest'?{cursor:direction+'.'+x.pinned+'.'+(live?x.created_at+'.':'')+x.id}:{})});
  const title=(x:Post)=>(x.secret?'<span class="notice board-secret">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+commentCount(x.comment_count)+(showViews&&!x.secret?' <span class="muted">조회 '+e(x.view_count)+'</span>':'');
- const galleryIds=bodyAllowed&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups g WHERE g.id=? AND g.members_only=0',b.group_id)?rows.filter(x=>!x.secret).map(x=>x.id):[];
- const galleryImages=galleryIds.length?await all<{id:number;post_id:number;thumbnail:number}>(c,galleryPreviewSql,JSON.stringify(galleryIds)):[];
- const galleryByPost=new Map(galleryImages.map(img=>[img.post_id,img]));
- const preview=(x:Post)=>{const img=galleryByPost.get(x.id),href=url+'/post/'+x.id;return '<a class="gallery-cover" href="'+e(href)+'" aria-label="'+e(x.title)+'">'+(img?'<img class="gallery-preview" width="384" height="384" loading="lazy" decoding="async" src="'+e(img.thumbnail?thumbnailPath(x.id,img.id):mediaPath(x.id,img.id))+'" alt="">':'<span class="gallery-placeholder" aria-hidden="true">'+(x.secret?'비밀글':'이미지 없음')+'</span>')+'</a>';};
+ const preview=(x:Post)=>{const img=x.gallery_preview_json?JSON.parse(x.gallery_preview_json) as {id:number;thumbnail:number}:null,href=url+'/post/'+x.id;return '<a class="gallery-cover" href="'+e(href)+'" aria-label="'+e(x.title)+'">'+(img?'<img class="gallery-preview" width="384" height="384" loading="lazy" decoding="async" src="'+e(img.thumbnail?thumbnailPath(x.id,img.id):mediaPath(x.id,img.id))+'" alt="">':'<span class="gallery-placeholder" aria-hidden="true">'+(x.secret?'비밀글':'이미지 없음')+'</span>')+'</a>';};
  const selectable=isAdmin(c)&&rows.length>0;
  const pick=(x:Post)=>selectable?'<span class="board-row-select">'+bulkCheckbox(x.id,true):'';
  const endPick=selectable?'</span>':'';

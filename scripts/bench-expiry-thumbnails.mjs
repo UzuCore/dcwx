@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
 import assert from 'node:assert/strict';
-import {galleryPreviewSql} from '../src/thumbnails.ts';
+import {galleryPreviewSql,galleryPageQuery} from '../src/thumbnails.ts';
 import {profilePhoto} from '../tests/fixtures/profile-photo.mjs';
 function fixture(last){
  const db=new DatabaseSync(':memory:');
@@ -36,4 +36,13 @@ const flat=median(()=>old.all(args)),updated=median(()=>next.all(args));
 for(let p=1;p<=4;p++)modern.prepare('INSERT INTO attachment_thumbnails(attachment_id,data_base64,bytes) VALUES(?,?,110)').run(p*10,profilePhoto);
 assert.ok(next.all(args).every(x=>x.thumbnail===1));
 console.log('Gallery 10000 attachment metadata rows / 40 candidates: legacy_ms='+flat+' new_without_thumb_ms='+updated+' new_with_thumb_ms='+median(()=>next.all(args)));
+// Compare equivalent list + preview paths using the same database and page.
+const order='p.pinned DESC,p.id DESC',list='SELECT p.id,p.title,p.pinned FROM posts p WHERE p.board_id=2 AND p.deleted=0 ORDER BY '+order+' LIMIT ? OFFSET ?';
+const listStmt=modern.prepare(list),joined=modern.prepare(galleryPageQuery(list,order)),group=modern.prepare('SELECT 1 FROM board_groups WHERE id=(SELECT group_id FROM boards WHERE id=2) AND members_only=0');
+for(const [take,offset] of [[4,996],[20,0],[51,0],[51,949]]){
+ const before=()=>{const rows=listStmt.all(take,offset);const imgs=group.get()?next.all(JSON.stringify(rows.map(r=>r.id))):[];return rows.map(r=>{const img=imgs.find(i=>i.post_id===r.id);return {...r,preview:img?{id:img.id,thumbnail:img.thumbnail}:null}})};
+ const after=()=>joined.all(take,offset).map(({gallery_preview_json,...r})=>({...r,preview:gallery_preview_json?JSON.parse(gallery_preview_json):null}));
+ assert.deepEqual(after(),before());
+ console.log('Gallery page rows='+take+' offset='+offset+' old_3_reads_ms='+median(before)+' new_1_read_ms='+median(after));
+}
 legacy.close();modern.close();
