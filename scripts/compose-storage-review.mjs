@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {maintainComposeUploads} from '../src/compose-uploads.ts';
+const sql=new DatabaseSync(':memory:');
+try {
+ const files=readdirSync('migrations').filter(f=>f.endsWith('.sql')).sort();
+ for(const f of files.slice(0,-1))sql.exec(readFileSync('migrations/'+f,'utf8'));
+ sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'admin','admin@invalid.test','Admin','fixture','admin',10)");
+ const board=sql.prepare("SELECT id FROM boards WHERE slug='free'").get().id;
+ const add=sql.prepare('INSERT INTO posts(board_id,author_id,title,body) VALUES(?,1,?,?) RETURNING id');
+ const old=add.get(board,'Old post','Preserved body').id;
+ const before=sql.prepare('SELECT id,title,body FROM posts WHERE id=?').get(old);
+ sql.exec(readFileSync('migrations/'+files.at(-1),'utf8'));
+ assert.deepEqual(sql.prepare('SELECT id,title,body FROM posts WHERE id=?').get(old),before);
+ console.log('PASS additive migration preserves existing post');
+ const used=()=>sql.prepare('SELECT used_bytes n FROM storage_quota WHERE id=1').get().n;
+ const initial=used(),nonce='a'.repeat(32),now=Math.floor(Date.now()/1000);
+ const stage=sql.prepare('INSERT INTO compose_uploads(compose_id,user_id,board_id,object_key,name,bytes,image_mime,created_at,updated_at) VALUES(?,1,?,?,?,?,?,?,?) RETURNING id');
+ const s=stage.get(nonce,board,'files/test-image','image.png',100,'image/png',now,now).id;
+ sql.prepare("UPDATE compose_uploads SET state='ready' WHERE id=?").run(s);
+ const publish=sql.prepare('INSERT INTO posts(board_id,author_id,title,body,body_html,compose_nonce,compose_files) VALUES(?,1,?,?,?,?,?) RETURNING id');
+ assert.throws(()=>publish.get(board,'Invalid','Body','<p>Body</p>',nonce,JSON.stringify([s,s+999])),/compose_upload_invalid/);
+ assert.equal(used(),initial+100);assert.equal(sql.prepare('SELECT state FROM compose_uploads WHERE id=?').get(s).state,'ready');
+ assert.equal(sql.prepare("SELECT count(*) n FROM posts WHERE title='Invalid'").get().n,0);
+ console.log('PASS failed transfer rolls back post and quota');
+ const id=publish.get(board,'New','Body','<p>Body</p><img src="/compose-media/'+s+'">',nonce,JSON.stringify([s])).id;
+ const a=sql.prepare('SELECT id,object_key,bytes FROM attachments WHERE post_id=?').get(id);
+ assert.equal(a.object_key,'files/test-image');assert.equal(a.bytes,100);assert.equal(used(),initial+100);
+ assert.equal(sql.prepare('SELECT body_html FROM posts WHERE id=?').get(id).body_html,'<p>Body</p><img src="/media/'+id+'/'+a.id+'">');
+ console.log('PASS transfer retains same R2 key and single quota reservation');
+ const expired=stage.get('b'.repeat(32),board,'files/expired','expired.txt',50,null,now-31*86400,now-31*86400).id;
+ const pending=stage.get('c'.repeat(32),board,'files/pending','pending.txt',25,null,now-2*86400,now-2*86400).id;
+ sql.prepare("UPDATE compose_uploads SET state='ready' WHERE id=?").run(expired);
+ const live=stage.get('d'.repeat(32),board,'files/live','live.txt',20,null,now,now).id;
+ function prepare(query,args=[]){const run=()=>({results:sql.prepare(query).all(...args)});return {bind(...a){return prepare(query,a)},async run(){return run()},async all(){return run()}}}
+ const db={prepare,async batch(stmts){sql.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
+ await assert.rejects(()=>maintainComposeUploads(db,{async delete(){throw Error('simulated outage')}},now),/simulated outage/);
+ assert.equal(used(),initial+195);
+ const removed=[];
+ assert.equal(await maintainComposeUploads(db,{async delete(keys){removed.push(...keys)}},now),2);
+ assert.deepEqual(removed.sort(),['files/expired','files/pending']);assert.equal(used(),initial+120);
+ assert.equal(sql.prepare('SELECT id FROM compose_uploads').get().id,live);
+ assert.equal(sql.prepare('PRAGMA foreign_key_check').all().length,0);
+ console.log('PASS expiry cleanup retries and releases only expired reservations');
+} finally {sql.close()}

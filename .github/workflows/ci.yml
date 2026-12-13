@@ -23,6 +23,7 @@ jobs:
       - run: node scripts/storage-runtime-e2e.mjs
       - run: node scripts/signup-email-e2e.mjs
       - run: node scripts/post-reply-removal-e2e.mjs
+      - run: node --experimental-strip-types scripts/compose-storage-review.mjs
       - run: python3 -B tests/test_gnuboard5_package.py -v
       - run: python3 -B tests/test_gnuboard5_editor_package.py -v
       - run: pnpm editor:prepare
@@ -63,6 +64,9 @@ jobs:
           node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/cloudboard-gc.json','utf8'))[0].results[0];if(r.used_bytes!==0||r.attachments!==0)process.exit(1)"
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'UPDATE storage_quota SET max_bytes=10000000, warning_bytes=8000000 WHERE id=1'
           node scripts/image-e2e.mjs
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'DELETE FROM rate_limits'
+          node scripts/compose-upload-e2e.mjs
+          pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --command 'DELETE FROM rate_limits'
           node scripts/access-e2e.mjs
           pnpm exec wrangler d1 execute cloudboard-db --local --persist-to .wrangler/e2e --file tests/fixtures/search-admin.sql
           node scripts/search-admin-e2e.mjs

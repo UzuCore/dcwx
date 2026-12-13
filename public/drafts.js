@@ -6,7 +6,7 @@
  if(!body||!fmt||!id||!revision)return;
  const status=tools.querySelector('[data-draft-status]'),picker=tools.querySelector('[data-draft-picker]'),select=tools.querySelector('[data-draft-select]');
  const url=tools.dataset.draftUrl,reply=tools.dataset.reply;
- const keys=['title','body','body_format','category','secret','pinned','extra_value_1','extra_value_2','extra_schema_1','extra_schema_2','link_1','link_2'];
+ const keys=['title','body','body_format','category','secret','pinned','extra_value_1','extra_value_2','extra_schema_1','extra_schema_2','link_1','link_2','compose_id','compose_files'];
  const editor=()=>window.tinymce?.get('cb-post-body');
  const capture=()=>{
   const ed=editor();
@@ -53,9 +53,10 @@
    picker.hidden=!r.drafts.length;message(r.drafts.length?'불러올 임시글을 선택하세요.':'저장된 임시글이 없습니다.');
   }catch(err){message(err.message)}
  }
- function restore(data){
+ async function restore(data){
+  if(window.cbComposeFiles)await window.cbComposeFiles.restore(data.compose_id,data.compose_files);
   for(const key of keys){
-   if(key==='body'||key==='body_format'||key.startsWith('extra_schema_'))continue;
+   if(key==='body'||key==='body_format'||key.startsWith('extra_schema_')||key.startsWith('compose_'))continue;
    const v=data[key]??'';
    for(const el of form.querySelectorAll('[name="'+key+'"]')){
     if(el.type==='checkbox'||el.type==='radio')el.checked=el.value===v;
@@ -84,7 +85,7 @@
    if(JSON.stringify(capture())!==original){message('불러오는 동안 작성 내용이 변경되어 기존 내용을 유지했습니다.');return}
    // A changed extra-field schema must not silently replace another field.
    for(const k of ['extra_schema_1','extra_schema_2'])if((r.payload[k]||'')!==(field(k)?.value||''))throw Error('게시판 추가 항목 설정이 바뀌어 이 임시글을 불러올 수 없습니다.');
-   cancelTimer();restore(r.payload);id.value=r.id;revision.value=String(r.revision);last=JSON.stringify(capture());dirty=false;picker.hidden=true;message('임시글을 불러왔습니다.');
+   cancelTimer();await restore(r.payload);id.value=r.id;revision.value=String(r.revision);last=JSON.stringify(capture());dirty=false;picker.hidden=true;message('임시글을 불러왔습니다.');
   }catch(err){message(err.message)}finally{busy(false)}
  });
  tools.querySelector('[data-draft-delete]').addEventListener('click',async()=>{
@@ -103,7 +104,8 @@
  const fieldChange=event=>{if(keys.includes(event.target?.name))change()};
  form.addEventListener('input',fieldChange);form.addEventListener('change',fieldChange);
  // TinyMCE content changes occur inside an iframe rather than the form.
- const poll=setInterval(()=>{const ed=editor();if(ed&&ed!==loadedEditor&&ed.initialized){loadedEditor=ed;ed.on('input change undo redo',change)}},1000);
+ let poll=setInterval(()=>{const ed=editor();if(ed&&ed!==loadedEditor&&ed.initialized){loadedEditor=ed;ed.on('input change undo redo',change)}},1000);
+ form.addEventListener('cb-compose-submit-failed',()=>{submitting=false;dirty=true;poll=setInterval(()=>{const ed=editor();if(ed&&ed!==loadedEditor&&ed.initialized){loadedEditor=ed;ed.on('input change undo redo',change)}},1000);schedule()});
  form.addEventListener('submit',event=>{
   if(event.defaultPrevented)return;
   if(action){event.preventDefault();message('임시글 작업이 끝난 뒤 등록하세요.');return}

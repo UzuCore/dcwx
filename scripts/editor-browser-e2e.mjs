@@ -187,11 +187,12 @@ try{
  if(process.argv.includes('--gallery-fixture')){
   await call('Page.navigate',{url:base+'/board/qa-gallery'});
   const galleryPost=await waitFor("Array.from(document.querySelectorAll('a')).find(a=>a.textContent==='QA expiry second')?.getAttribute('href')");
-  await call('Page.navigate',{url:base+galleryPost});
-  await waitFor("document.readyState==='complete'&&document.querySelector('form[data-gallery=\"1\"]')&&typeof window.cbAttachThumbnail==='function'");
-  const dom=await call('DOM.getDocument'),file=await call('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'form[data-upload] input[type=file]'});
+  await call('Page.navigate',{url:base+galleryPost+'/edit'});
+  await waitFor("document.readyState==='complete'&&document.querySelector('[data-compose-panel]')&&typeof window.cbAttachThumbnail==='function'");
+  const dom=await call('DOM.getDocument'),file=await call('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'[data-compose-file]'});
   await call('DOM.setFileInputFiles',{nodeId:file.nodeId,files:[source]});
-  await evalJS("document.querySelector('form[data-upload]').requestSubmit()");
+  await waitFor("Array.from(document.querySelectorAll('[data-compose-list] li')).some(x=>x.textContent.includes('synthetic-photo.webp'))");
+  await call('Page.navigate',{url:base+galleryPost});
   const filePath=await waitFor("Array.from(document.querySelectorAll('a')).find(a=>a.textContent==='synthetic-photo.webp')?.getAttribute('href')");
   const thumb='/thumbnail/'+galleryPost.split('/').at(-1)+'/'+filePath.split('/').at(-1);
   await call('Page.navigate',{url:base+'/board/qa-gallery'});

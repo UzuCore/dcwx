@@ -50,9 +50,11 @@
   content_security_policy:"default-src 'none'; style-src 'self' 'unsafe-inline'; img-src "+(images?"'self'":"'none'")+"; font-src 'self'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none';",
   setup(editor){
    if(images){
-    const insert=item=>editor.insertContent('<img src="/media/'+images.postId+'/'+item.id+'" alt="'+escape(item.name)+'">');
-    editor.ui.registry.addMenuButton('cbimages',{text:'첨부 이미지',tooltip:'이 글의 이미지 다시 삽입',fetch:callback=>callback(images.items.length?images.items.map(item=>({type:'menuitem',text:item.name,onAction:()=>insert(item)})):[{type:'menuitem',text:'등록된 이미지 없음',enabled:false}])});
-    if(images.uploadUrl)editor.ui.registry.addButton('cbimage',{icon:'image',tooltip:'본문 이미지 업로드',onAction:()=>{
+    const path=id=>images.composeId?'/compose-media/'+id:'/media/'+images.postId+'/'+id;
+    const insert=item=>editor.insertContent('<img src="'+path(item.id)+'" alt="'+escape(item.name)+'">');
+    const currentItems=()=>window.cbComposeFiles?images.composeId?window.cbComposeFiles.getItems():[...new Map([...images.items.filter(x=>!window.cbComposeFiles.isRemoved(x.id)),...window.cbComposeFiles.getItems()].map(x=>[x.id,x])).values()]:images.items;
+    editor.ui.registry.addMenuButton('cbimages',{text:'첨부 이미지',tooltip:'이 글의 이미지 다시 삽입',fetch:callback=>{const items=currentItems();callback(items.length?items.map(item=>({type:'menuitem',text:item.name,onAction:()=>insert(item)})):[{type:'menuitem',text:'등록된 이미지 없음',enabled:false}])}});
+    if(images.uploadUrl)editor.ui.registry.addButton('cbimage',{icon:'image',text:'이미지',tooltip:'본문 이미지 업로드',onAction:()=>{
      if(uploading)return;
      const picker=document.createElement('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp';
      picker.addEventListener('change',async()=>{
@@ -60,11 +62,15 @@
       if(file.size<24||file.size>5000000){status.textContent='이미지는 5MB 이하 PNG, JPEG, WebP 파일만 가능합니다.';return;}
       const bookmark=editor.selection.getBookmark(2,true);uploading=true;status.textContent='이미지 업로드 중…';
       try{
-       const response=await fetch(images.uploadUrl,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-CB-CSRF':form.querySelector('input[name=csrf]').value,'X-CB-File-Name':encodeURIComponent(file.name),'X-CB-File-Size':String(file.size),'X-CB-Inline-Image':'1'},body:file,credentials:'same-origin'});
-       const data=await response.json();
-       if(!response.ok||!data.ok||!Number.isSafeInteger(data.id)||data.id<1||data.location!=='/media/'+images.postId+'/'+data.id)throw Error(data.message||'이미지 업로드 실패');
-       const item={id:data.id,name:file.name};images.items.push(item);
+       let data;
+       if(window.cbComposeFiles)data=await window.cbComposeFiles.upload(file,true);
+       else{
+        const response=await fetch(images.uploadUrl,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-CB-CSRF':form.querySelector('input[name=csrf]').value,'X-CB-File-Name':encodeURIComponent(file.name),'X-CB-File-Size':String(file.size),'X-CB-Inline-Image':'1'},body:file,credentials:'same-origin'});
+        data=await response.json();if(!response.ok||!data.ok)throw Error(data.message||'이미지 업로드 실패');
         if(data.thumbnailEligible&&window.cbAttachThumbnail)await window.cbAttachThumbnail(file,data,images.uploadUrl,form.querySelector('input[name=csrf]').value);
+       }
+       if(!Number.isSafeInteger(data.id)||data.id<1||data.location!==path(data.id))throw Error('이미지 업로드 실패');
+       const item={id:data.id,name:file.name};images.items.push(item);
        editor.focus();try{editor.selection.moveToBookmark(bookmark);}catch{}insert(item);editor.save();status.textContent='이미지가 첨부되었습니다. 저장하면 본문에 표시됩니다.';
       }catch(error){status.textContent=error instanceof Error?error.message:'이미지 업로드 실패';}finally{uploading=false;}
      },{once:true});picker.click();

@@ -9,6 +9,7 @@ import { TRASH_SECONDS, signedPoints, pointMessage, writeFailure } from './opera
 import { mailBox, mailCondition, messageFailure, type MailBox } from './communications';
 import { RECOVERY_SECONDS, challengeMode, challengeMarkup, verifyChallenge, mailReady, issueEmailChallenge, confirmEmailChallenge, memberState, type ChallengeConfig, type ChallengeAction, type MailConfig } from './identity';
 import { editorEnabled, editorField, editorImageScope, sanitizeRich, renderBody, MAX_TEXT_LENGTH, type ImageScope, type EditorImages } from './editor';
+import {COMPOSE_TTL,composeId,composeFileIds,composeUploads,composePanel,composeMediaPath,removeComposeUpload,type ComposeUpload} from './compose-uploads';
 import {privateEditorAsset} from './editor-assets';
 import {downloadReadSql,readStoredFile,type DownloadRow} from './file-read';
 import {DRAFT_TTL,draftId,draftRevision,draftPayload,draftListSql,draftLoadSql,draftInsertSql,draftUpdateSql,draftDeleteSql,draftPruneSql,draftTools} from './drafts';
@@ -171,7 +172,7 @@ app.use('*',async(c,next)=>{
  c.set('viewer',v);
  if(c.req.method==='POST'){
   if(!sameOrigin(c.req.header('Origin'),c.req.url))return error(c,'잘못된 요청 출처입니다.',403);
-  if(/^\/board\/[a-z][a-z0-9-]{1,39}\/post\/\d+\/attachments$/.test(c.req.path)){
+  if(/^\/board\/[a-z][a-z0-9-]{1,39}\/(?:post\/\d+\/attachments|compose-uploads)$/.test(c.req.path)){
    if(!v||!equal(c.req.header('X-CB-CSRF')||'',csrf))return c.json({ok:false,message:'로그인 또는 보안 토큰을 확인하세요.'},403);
    return next();
   }
@@ -458,18 +459,21 @@ app.get('/board/:slug',async c=>{
  const sortLinks='<nav class="board-sort" aria-label="게시글 정렬">'+sorts.map(([value,label])=>'<a href="'+e(url+'?'+new URLSearchParams({q,category:cat,sort:value,mode}))+'"'+(order===value?' class="active" aria-current="page"':'')+'>'+e(label)+'</a>').join('')+'</nav>';
  return page(c,b.name,(b.description?'<p class="board-description muted">'+e(b.description)+'</p>':'')+tabs+'<div class="board-list-bar">'+sortLinks+'<div class="inline">'+(b.list_level===0&&b.read_level===0?link(url+'/rss','RSS','btn secondary'):'')+(canWrite?link(url+'/write','글쓰기','btn'):'')+'</div></div>'+(order==='latest'?'':'<p class="muted">최근 '+DISCOVERY_WINDOW+'개 게시 기록 내 정렬 · 공지 우선 · 새 활동에 따라 순위가 달라질 수 있습니다.</p>')+list+'<div class="pagination">'+(p>1||cursor?link(firstLink,'처음'):'')+(hasPrevious?link(qlink(p-1,'p',rows[0]),'이전'):'')+'<strong aria-current="page">'+p+'</strong>'+(hasNext?link(qlink(p+1,'n',rows[rows.length-1]),'다음'):'')+'</div><section class="board-search-panel" aria-label="게시판 검색">'+search+'</section>');
 });
-function editor(b:Board,csrf:string,p?:Post,admin=false,rich=false,images?:EditorImages,privacyEditable=false,guest=false,guestExtra=''){
+function editor(b:Board,csrf:string,p?:Post,admin=false,rich=false,images?:EditorImages,privacyEditable=false,guest=false,guestExtra='',filesPanel=''){
  const cats=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
  const action='/board/'+b.slug+(p?'/post/'+p.id+(guest?'/guest/edit':'/edit'):'/write');
- return form(action,csrf,(cats.length?select('분류','category',[['','미분류'],...cats.map(x=>[x,x] as [string,string])],p?.category||''):'')+(!guest&&!p?(b.secret_mode===1?radioOptions('공개 범위','secret',[[0,'전체 공개'],[1,'작성자·관리자만 보기']],0):b.secret_mode===2?'<p class="muted">이 게시판은 비밀글 전용입니다.</p>':''):(p&&privacyEditable?'<input type="hidden" name="privacy_previous" value="'+p.secret+'">'+radioOptions('공개 범위','secret',[[0,'전체 공개'],[1,'작성자·관리자만 보기']],p.secret):p?.secret?'<p class="muted">비밀글 · 공개 범위 유지</p>':''))+input('제목','title',p?.title||'','text','required maxlength="150"')+extraForm(p??b,p)+editorField(p??(b.write_template?{body:b.write_template}:undefined),rich,images)+'<div class="compose-links">'+linkFields(p)+'</div>'+(guest?guestCredentials(p?.guest_name||'',!p)+guestExtra:'')+(admin?checkOption('공지사항으로 등록','pinned',p?.pinned||0):'')+'<div class="compose-actions">'+link('/board/'+b.slug+(p?'/post/'+p.id:''),'취소','btn secondary')+button('저장')+'</div>');
+ return form(action,csrf,(cats.length?select('분류','category',[['','미분류'],...cats.map(x=>[x,x] as [string,string])],p?.category||''):'')+(!guest&&!p?(b.secret_mode===1?radioOptions('공개 범위','secret',[[0,'전체 공개'],[1,'작성자·관리자만 보기']],0):b.secret_mode===2?'<p class="muted">이 게시판은 비밀글 전용입니다.</p>':''):(p&&privacyEditable?'<input type="hidden" name="privacy_previous" value="'+p.secret+'">'+radioOptions('공개 범위','secret',[[0,'전체 공개'],[1,'작성자·관리자만 보기']],p.secret):p?.secret?'<p class="muted">비밀글 · 공개 범위 유지</p>':''))+input('제목','title',p?.title||'','text','required maxlength="150"')+extraForm(p??b,p)+editorField(p??(b.write_template?{body:b.write_template}:undefined),rich,images)+filesPanel+'<div class="compose-links">'+linkFields(p)+'</div>'+(guest?guestCredentials(p?.guest_name||'',!p)+guestExtra:'')+(admin?checkOption('공지사항으로 등록','pinned',p?.pinned||0):'')+'<div class="compose-actions">'+link('/board/'+b.slug+(p?'/post/'+p.id:''),'취소','btn secondary')+button('저장')+'</div>');
 }
 app.get('/board/:slug/write',async c=>{
  const b=await findBoard(c,c.req.param('slug')),v=viewer(c);if(!b)return error(c,'글쓰기 권한이 없습니다.',403);
  if(c.req.query('reply_to'))return error(c,'게시글 답글 작성 기능은 제공하지 않습니다.',403);
  if(!v){if(!guestAllowed(b,'write',(await settings(c)).points_enabled==='1')||!await one(c,'SELECT 1 FROM board_groups WHERE id=? AND members_only=0',b.group_id))return error(c,'글쓰기 권한이 없습니다.',403);return page(c,b.name+' 비회원 글쓰기',editor(b,token(c),undefined,false,editorEnabled(c.env),undefined,false,true,challengeMarkup(c.env,'guest-write')));}
  if(!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'글쓰기 권한이 없습니다.',403);
- const markup=editor(b,token(c),undefined,isAdmin(c),editorEnabled(c.env,isAdmin(c)));
- return page(c,b.name+' 글쓰기',markup.replace('<div class="compose-actions">',draftTools(b.slug,0,randomToken().slice(0,32))+'<div class="compose-actions">'));
+ const rich=editorEnabled(c.env,isAdmin(c)),id=randomToken().slice(0,32),canUpload=canComposeUpload(c,b)&&!!c.env.FILES,url='/board/'+b.slug+'/compose-uploads';
+ const images:EditorImages|undefined=rich&&canUpload&&allow(c,b.download_level)?{postId:0,composeId:id,uploadUrl:url,items:[]}:undefined;
+ const panel=canUpload?composePanel({url,composeId:id,count:b.upload_count,bytes:b.upload_bytes,images:allow(c,b.download_level)}):'';
+ const markup=editor(b,token(c),undefined,isAdmin(c),rich,images,false,false,'',panel);
+ return page(c,b.name+' 글쓰기',markup.replace('<div class="compose-actions">',draftTools(b.slug,0,id)+'<div class="compose-actions">'));
 });
 async function draftContext(c:C,raw:string){
  const b=await findBoard(c,c.req.param('slug')||''),v=viewer(c);
@@ -498,7 +502,11 @@ app.post('/board/:slug/drafts',async c=>{
   return c.json({ok:!!row},row?200:409);
  }
  if(op!=='save')return c.json({ok:false},400);
- const payload=draftPayload(c.get('fields'));
+ const compose=composeId(field(c,'compose_id')),ids=composeFileIds(field(c,'compose_files'));
+ if((field(c,'compose_id')&&!compose)||!ids||(ids.length&&(!compose||!canComposeUpload(c,b))))return c.json({ok:false},400);
+ const staged=ids.length?await composeUploads(c.env.DB,v.id,b.id,compose!):[],selected=staged.filter(f=>ids.includes(f.id));
+ if(selected.length!==ids.length)return c.json({ok:false},409);
+ const payload=draftPayload(c.get('fields'),{postId:0,ids:new Set(),composeIds:new Set(selected.filter(f=>rasterMime(f.image_mime)).map(f=>f.id))});
  if(!payload)return c.json({ok:false},400);
  try{
   const data=JSON.stringify(payload),title=payload.title||'';
@@ -605,20 +613,32 @@ app.post('/board/:slug/post/:id/comment/:cid/guest/delete',c=>guestManage(c,true
 app.post('/board/:slug/write',async c=>{
  const b=await findBoard(c,c.req.param('slug')),v=viewer(c);if(!b)return error(c,'글쓰기 권한이 없습니다.',403);
  if(field(c,'reply_to'))return error(c,'게시글 답글 작성 기능은 제공하지 않습니다.',400);
- if(!v)return createGuestPost(c,b);
+ if(!v){if(field(c,'compose_id')||field(c,'compose_files'))return error(c,'비회원은 파일을 첨부할 수 없습니다.',403);return createGuestPost(c,b);}
  if(!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'글쓰기 권한이 없습니다.',403);
+ const nonce=composeId(field(c,'compose_id')),ids=composeFileIds(field(c,'compose_files'));
+ if((field(c,'compose_id')&&!nonce)||!ids||(ids.length&&!nonce))return error(c,'첨부파일 정보를 확인하세요.',400);
+ const success=(post:number)=>c.req.header('X-CB-Compose-Submit')==='1'?c.json({ok:true,location:'/board/'+b.slug+'/post/'+post}):redir(c,'/board/'+b.slug+'/post/'+post);
+ if(nonce){const existing=await one<{id:number;deleted:number}>(c,'SELECT id,deleted FROM posts WHERE compose_nonce=? AND author_id=? AND board_id=?',nonce,v.id,b.id);if(existing)return existing.deleted?error(c,'이미 처리된 작성 요청입니다.',409):success(existing.id);}
+ if(ids.length&&!canComposeUpload(c,b))return error(c,'첨부 권한이 없습니다.',403);
+ const staged=ids.length?await composeUploads(c.env.DB,v.id,b.id,nonce!):[],selected=staged.filter(f=>ids.includes(f.id));
+ if(selected.length!==ids.length)return error(c,'첨부파일이 변경되었거나 만료되었습니다. 다시 확인하세요.',409);
  if(!(await rate(c,'post:'+v.id,30,3600)))return error(c,'글쓰기 요청이 너무 많습니다.',429);
- const p=postFields(c,b);if(!p.valid||(!isAdmin(c)&&(Array.from(p.body).length<b.body_min||Array.from(p.body).length>b.body_max)))return error(c,'제목·내용·분류 및 게시판 글자 수 제한을 확인하세요.');
+ const p=postFields(c,b,{postId:0,ids:new Set(),composeIds:new Set(selected.filter(f=>rasterMime(f.image_mime)).map(f=>f.id))});if(!p.valid||(!isAdmin(c)&&(Array.from(p.body).length<b.body_min||Array.from(p.body).length>b.body_max)))return error(c,'제목·내용·분류 및 게시판 글자 수 제한을 확인하세요.');
  const fields=c.get('fields');
  if((fields.extra_schema_1!==undefined||fields.extra_schema_2!==undefined)&&(fields.extra_schema_1!==b.extra_label_1||fields.extra_schema_2!==b.extra_label_2))return error(c,'추가 항목 설정이 변경되었습니다. 다시 작성하세요.',409);
  const extra=extraValues(b,fields),links=linkValues(fields);if(!extra||!links)return error(c,'추가 항목 및 관련 링크 주소를 확인하세요.');
  const policy=await contentPolicy(c.env.DB,isAdmin(c),p.title,p.body,extra.extra_value_1,extra.extra_value_2,links.link_1,links.link_2);if(policy.blocked)return error(c,'제목 또는 본문에 금지어가 포함되어 있습니다.');
  let row:{id:number}|null;
- try{row=await one<{id:number}>(c,'INSERT INTO posts(board_id,author_id,title,body,body_html,category,pinned,secret,extra_label_1,extra_label_2,extra_value_1,extra_value_2,link_1,link_2) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE '+policyGuard+' RETURNING id',b.id,v.id,p.title,p.body,p.bodyHtml,p.category,isAdmin(c)&&field(c,'pinned')==='1'?1:0,newSecret(b.secret_mode,field(c,'secret')),extra.extra_label_1,extra.extra_label_2,extra.extra_value_1,extra.extra_value_2,links.link_1,links.link_2,policy.revision);}catch(err){if(String(err).includes('post_extra_invalid'))return error(c,'추가 항목 설정이 변경되었습니다. 다시 작성하세요.',409);if(String(err).includes('board_body_policy'))return error(c,'게시판 글자 수 제한이 변경되었습니다.',409);const moderation=moderationFailure(err);if(moderation)return error(c,moderation,429);const msg=writeFailure(err);if(msg)return error(c,msg,409);throw err;}
+ try{row=await one<{id:number}>(c,'INSERT INTO posts(board_id,author_id,title,body,body_html,category,pinned,secret,extra_label_1,extra_label_2,extra_value_1,extra_value_2,link_1,link_2,compose_nonce,compose_files) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE '+policyGuard+' RETURNING id',b.id,v.id,p.title,p.body,p.bodyHtml,p.category,isAdmin(c)&&field(c,'pinned')==='1'?1:0,newSecret(b.secret_mode,field(c,'secret')),extra.extra_label_1,extra.extra_label_2,extra.extra_value_1,extra.extra_value_2,links.link_1,links.link_2,nonce,ids.length?JSON.stringify(ids):null,policy.revision);}catch(err){if(String(err).includes('compose_upload_invalid'))return error(c,'첨부파일이 변경되었거나 만료되었습니다. 다시 확인하세요.',409);if(String(err).includes('posts.compose_nonce')&&nonce){const saved=await one<{id:number}>(c,'SELECT id FROM posts WHERE compose_nonce=? AND author_id=? AND board_id=? AND deleted=0',nonce,v.id,b.id);return saved?success(saved.id):error(c,'작성 요청이 이미 처리되었습니다.',409);}const uploadMessage=storageLimitMessage(err);if(uploadMessage)return error(c,uploadMessage,409);if(String(err).includes('post_extra_invalid'))return error(c,'추가 항목 설정이 변경되었습니다. 다시 작성하세요.',409);if(String(err).includes('board_body_policy'))return error(c,'게시판 글자 수 제한이 변경되었습니다.',409);const moderation=moderationFailure(err);if(moderation)return error(c,moderation,429);const msg=writeFailure(err);if(msg)return error(c,msg,409);throw err;}
  if(!row)return error(c,'작성 정책이 변경되었습니다. 다시 시도하세요.',409);
  const savedId=draftId(field(c,'draft_id')),savedRevision=draftRevision(field(c,'draft_revision'));
  if(savedId&&savedRevision)await run(c,draftDeleteSql,savedId,v.id,b.id,0,savedRevision).catch(()=>console.warn('CloudBoard draft cleanup deferred'));
- return redir(c,'/board/'+b.slug+'/post/'+row!.id);
+ if(c.req.header('X-CB-Compose-Submit')==='1'&&selected.length){
+  const attachments=await all<{id:number;object_key:string}>(c,'SELECT id,object_key FROM attachments WHERE post_id=? AND state=\'active\' ORDER BY id LIMIT 10',row.id);
+  const thumbnailEligible=newSecret(b.secret_mode,field(c,'secret'))===0&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups WHERE id=? AND members_only=0',b.group_id);
+  return c.json({ok:true,location:'/board/'+b.slug+'/post/'+row.id,thumbnailEligible,attachments:selected.flatMap(f=>{const a=attachments.find(a=>a.object_key===f.object_key);return a?[{stageId:f.id,id:a.id}]:[]})});
+ }
+ return success(row.id);
 });
 app.get('/online',async c=>{
  const s=await settings(c);
@@ -693,9 +713,11 @@ app.get('/board/:slug/post/:id/edit',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
  const p=await findPost(c,b,idOf(c.req.param('id')));if(!p||!canManage(c,p))return error(c,'수정 권한이 없습니다.',403);
  const rich=editorEnabled(c.env,isAdmin(c)),historical=await historicalEdit(c,b,p);
- const images:EditorImages={...historical.images,...((!p.legacy_original||p.legacy_live)&&rich&&allow(c,b.upload_level)&&allow(c,b.download_level)&&b.upload_count>0?{uploadUrl:'/board/'+b.slug+'/post/'+p.id+'/attachments'}:{})};
+ const canUpload=(!p.legacy_original||!!p.legacy_live)&&canComposeUpload(c,b)&&!!c.env.FILES,uploadUrl='/board/'+b.slug+'/post/'+p.id+'/attachments';
+ const images:EditorImages={...historical.images,...(canUpload&&rich&&allow(c,b.download_level)?{uploadUrl}:{})};
+ const panel=canUpload?composePanel({url:uploadUrl,count:b.upload_count,bytes:b.upload_bytes,gallery:b.skin==='gallery'&&b.gallery_preview===1&&!p.secret&&b.list_level===0&&b.read_level===0&&b.download_level===0&&allow(c,b.download_level),items:await attachmentList(c.env.DB,p.id)}):'';
  const privacyEditable=p.author_id!==GUEST_AUTHOR&&!p.legacy_original&&!p.parent_post_id&&b.secret_mode===1&&!await one(c,'SELECT 1 FROM posts WHERE parent_post_id=? LIMIT 1',p.id)&&(!p.secret||!await one(c,'SELECT 1 FROM comments WHERE post_id=? AND author_id<>? LIMIT 1',p.id,p.author_id));
- return page(c,'글 수정',editor(b,token(c),historical.shown,isAdmin(c),rich,images,privacyEditable));
+ return page(c,'글 수정',editor(b,token(c),historical.shown,isAdmin(c),rich,images,privacyEditable,false,'',panel));
 });
 app.post('/board/:slug/post/:id/edit',async c=>{
  const b=await findBoard(c,c.req.param('slug'));if(!b||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'수정 권한이 없습니다.',403);
@@ -890,16 +912,12 @@ function fileSection(c:C,b:Board,p:Post,url:string,files:AttachmentListRow[],ori
  const download=allow(c,b.download_level)&&!!p.download_unlocked;
  const list=attachmentRows(writable?files:[],originals,url,token(c),{download,manage,manageOriginal:manage&&!!p.legacy_live,heldAdmin:b.enabled===0&&isAdmin(c),postId:p.id});
  const purchase=allow(c,b.download_level)&&!p.download_unlocked&&(!!p.legacy_original||list.length>0)?purchaseForm(c,url,'download',p.download_cost):'';
- if(!list.length&&!manage&&!purchase)return '';
- const upload=manage&&allow(c,b.upload_level)&&files.length<b.upload_count?'<form data-upload'+(b.skin==='gallery'&&b.gallery_preview===1&&!p.secret&&b.list_level===0&&b.read_level===0&&b.download_level===0?' data-gallery="1"':'')+' method="post" action="'+e(url+'/attachments')+'">'+csrfField(token(c))+'<label>첨부파일 (최대 '+e((b.upload_bytes/1000000).toFixed(2))+' MB)<input type="file" required></label>'+button('업로드')+'<p role="status" class="muted"></p></form><script src="/raster-variant.js" defer></script><script src="/upload.js?v=2" defer></script>':'';
- return '<h2>첨부파일</h2>'+purchase+(list.length?attachmentTable(list):'')+upload;
+ if(!list.length&&!purchase)return '';
+ return '<h2>첨부파일</h2>'+purchase+(list.length?attachmentTable(list):'');
 }
 const uploadError=(c:C,message:string,status:400|403|404|409|429|503)=>c.json({ok:false,message},status);
-app.post('/board/:slug/post/:id/attachments',async c=>{
- const b=await findBoard(c,c.req.param('slug')),v=viewer(c);
- if(!b||!v||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level)||!allow(c,b.upload_level)||b.upload_count===0)return uploadError(c,'첨부 권한이 없습니다.',403);
- const p=await findPost(c,b,idOf(c.req.param('id')));
- if(!p||!canManage(c,p))return uploadError(c,'첨부 권한이 없습니다.',403);
+function canComposeUpload(c:C,b:Board){return !!viewer(c)&&allow(c,b.list_level)&&allow(c,b.read_level)&&allow(c,b.write_level)&&allow(c,b.upload_level)&&b.upload_count>0;}
+async function incomingUpload(c:C,b:Board){
  if(!c.env.FILES)return uploadError(c,'파일 저장소가 연결되지 않았습니다.',503);
  const sizeHeader=c.req.header('X-CB-File-Size')||'',encodedName=c.req.header('X-CB-File-Name')||'',length=c.req.header('Content-Length');
  const image=c.req.header('X-CB-Inline-Image')==='1';
@@ -908,20 +926,68 @@ app.post('/board/:slug/post/:id/attachments',async c=>{
  const bytes=Number(sizeHeader);
  if(bytes<1||bytes>Math.min(image?MAX_IMAGE_BYTES:MAX_FILE_BYTES,b.upload_bytes)||(length!==undefined&&Number(length)!==bytes))return uploadError(c,'게시판의 파일 크기 제한 또는 실제 크기를 확인하세요.',400);
  let name:string;try{name=safeFileName(decodeURIComponent(encodedName));}catch{return uploadError(c,'파일명을 확인하세요.',400);}
- if(!await rate(c,'upload:'+v.id,30,3600))return uploadError(c,'업로드 요청이 너무 많습니다.',429);
+ if(!await rate(c,'upload:'+viewer(c)!.id,30,3600))return uploadError(c,'업로드 요청이 너무 많습니다.',429);
  const raster=image?await readRaster(c.req.raw.body,bytes):null;
  if(image&&!raster)return c.json({ok:false,code:'raster_invalid',message:'PNG, JPEG, WebP 정지 이미지(최대 4096×4096, 5MB)만 사용할 수 있습니다.'},400);
  if(!await reserveOperation(c.env.DB,'A'))return uploadError(c,'저장소 업로드 요청 한도에 도달했습니다.',429);
- const key='files/'+randomToken();
+ return {bytes,name,raster,source:c.req.raw.body!};
+}
+async function storeIncoming(c:C,key:string,upload:Exclude<Awaited<ReturnType<typeof incomingUpload>>,Response>){
+ const {raster,source,bytes}=upload;
+ const stored=raster?await c.env.FILES.put(key,raster.data,{storageClass:'Standard',httpMetadata:{contentType:raster.info.mime}}):await putAttachmentStream(c.env.FILES,key,source,bytes);
+ if(!stored||stored.size!==bytes)throw Error('Attachment size mismatch');
+}
+app.get('/board/:slug/compose-uploads',async c=>{
+ const b=await findBoard(c,c.req.param('slug')),v=viewer(c),id=composeId(c.req.query('compose_id')||'');
+ if(!b||!v||!id||!canComposeUpload(c,b))return uploadError(c,'첨부 권한이 없습니다.',403);
+ const rows=await composeUploads(c.env.DB,v.id,b.id,id);
+ return c.json({items:rows.map(({id,name,bytes,image_mime})=>({id,name,bytes,image_mime}))});
+});
+app.post('/board/:slug/compose-uploads',async c=>{
+ const b=await findBoard(c,c.req.param('slug')),v=viewer(c),id=composeId(c.req.header('X-CB-Compose')||'');
+ if(!b||!v||!id||!canComposeUpload(c,b))return uploadError(c,'첨부 권한이 없습니다.',403);
+ const upload=await incomingUpload(c,b);if(upload instanceof Response)return upload;
+ const {bytes,name,raster}=upload,key='files/'+randomToken();
+ let row:{id:number}|null;
+ try{row=await one<{id:number}>(c,'INSERT INTO compose_uploads(compose_id,user_id,board_id,object_key,name,bytes,image_mime) VALUES(?,?,?,?,?,?,?) RETURNING id',id,v.id,b.id,key,name,bytes,raster?.info.mime??null);}
+ catch(err){const message=storageLimitMessage(err);if(message)return uploadError(c,message,409);throw err;}
+ if(!row)return uploadError(c,'파일 예약에 실패했습니다.',503);
+ try{
+  await storeIncoming(c,key,upload);
+  const ready=await one(c,"UPDATE compose_uploads SET state='ready',updated_at=unixepoch() WHERE id=? AND state='pending' RETURNING id",row.id);
+  if(!ready)return uploadError(c,'첨부 상태가 변경되었습니다.',409);
+  return c.json({ok:true,id:row.id,name,bytes,image_mime:raster?.info.mime??null,...(raster?{location:composeMediaPath(row.id)}:{})},201);
+ }catch{console.warn('CloudBoard compose upload failed; reservation retained');return uploadError(c,'업로드 실패. 임시 파일은 자동 정리됩니다.',503);}
+});
+app.post('/board/:slug/compose-uploads/:id/delete',async c=>{
+ const b=await findBoard(c,c.req.param('slug')),v=viewer(c),compose=composeId(field(c,'compose_id')),id=idOf(c.req.param('id'));
+ if(!b||!v||!compose||!id||!canComposeUpload(c,b))return uploadError(c,'첨부 권한이 없습니다.',403);
+ const row=await one<ComposeUpload>(c,"UPDATE compose_uploads SET state='deleting',updated_at=unixepoch() WHERE id=? AND user_id=? AND board_id=? AND compose_id=? AND state='ready' RETURNING id,object_key",id,v.id,b.id,compose);
+ if(!row)return uploadError(c,'첨부파일이 없거나 이미 삭제되었습니다.',404);
+ try{await removeComposeUpload(c.env.DB,c.env.FILES,row.id,row.object_key);}catch{console.warn('CloudBoard compose deletion queued');}
+ return c.json({ok:true});
+});
+app.get('/compose-media/:id',async c=>{
+ const v=viewer(c),id=idOf(c.req.param('id'));if(!v||!id||c.req.header('Sec-Fetch-Site')==='cross-site'||!c.env.FILES)return c.text('Not found',404);
+ const f=await one<ComposeUpload>(c,"SELECT s.id,s.object_key,s.bytes,s.image_mime FROM compose_uploads s JOIN boards b ON b.id=s.board_id JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.user_id=? AND s.state='ready' AND s.updated_at>unixepoch()-? AND s.image_mime IS NOT NULL AND u.active=1 AND (u.role='admin' OR (b.enabled=1 AND u.level>=max(b.list_level,b.read_level,b.write_level,b.upload_level,b.download_level) AND "+groupGate('b.group_id','u.id',"u.role='admin'")+"))",id,v.id,COMPOSE_TTL);
+ if(!f||!rasterMime(f.image_mime))return c.text('Not found',404);
+ if(!await reserveOperation(c.env.DB,'B'))return c.text('Request limit',429);
+ const object=await readStoredFile(c.env.FILES,f.object_key,f.bytes,c.req.method==='HEAD',f.image_mime);if(!object)return c.text('Not found',404);
+ return new Response(object.body,{headers:{'Content-Type':f.image_mime,'Content-Length':String(f.bytes),'Content-Disposition':'inline','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox",'X-Frame-Options':'DENY'}});
+});
+app.post('/board/:slug/post/:id/attachments',async c=>{
+ const b=await findBoard(c,c.req.param('slug')),v=viewer(c);
+ if(!b||!v||!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level)||!allow(c,b.upload_level)||b.upload_count===0)return uploadError(c,'첨부 권한이 없습니다.',403);
+ const p=await findPost(c,b,idOf(c.req.param('id')));
+ if(!p||!canManage(c,p))return uploadError(c,'첨부 권한이 없습니다.',403);
+ const upload=await incomingUpload(c,b);if(upload instanceof Response)return upload;
+ const {bytes,name,raster}=upload,key='files/'+randomToken();
  let reservation:{id:number}|null;
  try{reservation=await reserveAttachment(c.env.DB,p.id,v.id,key,name,bytes,raster?.info.mime);}
  catch(err){const message=storageLimitMessage(err);if(message)return uploadError(c,message,409);throw err;}
  if(!reservation)return uploadError(c,'파일 예약에 실패했습니다.',503);
  try{
-  let stored:R2Object|null;
-  if(raster)stored=await c.env.FILES.put(key,raster.data,{storageClass:'Standard',httpMetadata:{contentType:raster.info.mime}});
-  else stored=await putAttachmentStream(c.env.FILES,key,c.req.raw.body,bytes);
-  if(!stored||stored.size!==bytes)throw Error('Attachment size mismatch');
+  await storeIncoming(c,key,upload);
   if(!await activateAttachment(c.env.DB,reservation.id))return uploadError(c,'게시글 상태가 변경되었습니다. 임시 파일은 자동 정리됩니다.',409);
   return c.json({ok:true,id:reservation.id,...(raster?{location:mediaPath(p.id,reservation.id),thumbnailEligible:!p.secret&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups g WHERE g.id=? AND g.members_only=0',b.group_id)}:{})},201);
  }catch{console.warn('CloudBoard attachment upload failed; reservation retained');return uploadError(c,'업로드 실패. 임시 파일은 자동 정리됩니다.',503);}

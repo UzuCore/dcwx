@@ -62,7 +62,7 @@ try{
   if(fullAudit){
    // Include active ordinary uploads that lack a historical digest. Their
    // existence/length is checked separately; do not imply hash verification.
-   for(const r of db.prepare("SELECT object_key,bytes FROM attachments WHERE state='active'").all()){
+   for(const r of db.prepare("SELECT object_key,bytes FROM attachments WHERE state='active' UNION ALL SELECT object_key,bytes FROM compose_uploads WHERE state='ready'").all()){
     if(unique.has(r.object_key)){assert.equal(unique.get(r.object_key).bytes,r.bytes);continue}
     assert.match(r.object_key,/^files\/[a-f0-9]{64}$/);assert.ok(r.bytes>0&&r.bytes<=20000000);
     unique.set(r.object_key,{...r,sha256:null,kind:'ordinary'});
