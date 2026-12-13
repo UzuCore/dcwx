@@ -19,10 +19,10 @@ import {attachmentRows,attachmentTable} from './attachment-view';
 import {tryRecoverLegacyMember} from './legacy-member-recovery';
 import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImagesSql, type PostImageRow, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
-import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH_TAKE, type SearchMode } from './search';
+import { searchCursor, searchStart, searchNext, searchQuery, SEARCH_SPAN, SEARCH_TAKE, type SearchMode, type SearchRow } from './search';
 import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
 import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent, type MenuItem } from './site-content';
-import {loadHomeContent} from './home-page-data';
+import {loadHomeSnapshot} from './home-page-data';
 import { loadPageFrame, loadSearchFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, sessionLookupSql, type NavBoard, type Setting } from './page-data';
 import {postReadSql} from './post-read';
 import {pageAssets} from './page-assets';
@@ -62,7 +62,7 @@ import {issuePasswordReset,completePasswordReset} from './password-reset';
 import {commentVisible,commentSecret} from './comment-privacy';
 import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
 import {homeConfig,validHomeConfig,HOME_KEYS,homeFeed,boardRecentFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
-import {boardListScope} from './board-list';
+import {boardListScope,boardListFields,initialBoardListQuery} from './board-list';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListQuery,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchivePresentation,archiveAdminSourceSql,archiveSourceBoardSql,archiveSourcePostSql,type ArchiveListMode,type ArchiveMediaRow,type PublishedArchiveBoard,type PublishedArchivePost} from './legacy-archive';
 import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql,liveMovedPostSql} from './legacy-archive';
@@ -216,9 +216,9 @@ async function rss(c:C,slug?:string){
 app.get('/rss',c=>rss(c));
 app.get('/board/:slug/rss',c=>rss(c,c.req.param('slug')));
 app.get('/',async c=>{
- const {boards,settings:s}=await pageFrame(c);
- const enabled=s.site_content_enabled==='1',config=homeConfig(s);
- const {banners,popups,menus,rows,boardRows}=await loadHomeContent(c.env.DB,config,level(c),now(),enabled,boards.map(b=>b.id));
+ const {frame,banners,popups,menus,rows,boardRows}=await loadHomeSnapshot(c.env.DB,level(c),isAdmin(c),viewer(c)?.id??0,now());
+ rememberFrame(c,frame);
+ const config=homeConfig(frame.settings);
  const feed=homeFeed(config,rows),recent=boardRecentFeed(boardRows);
  return page(c,'커뮤니티',homePromotions(banners,popups)+(config.home_layout==='boards-first'?recent+feed:feed+recent),200,false,menus);
 });
@@ -357,7 +357,8 @@ app.get('/search',async c=>{
  const since=period==='all'?0:dayStart(Math.floor((now()+32400)/86400)-Number(period)+1);
  if(!['all','title','body','author'].includes(mode)||!['all','7','30'].includes(period)||(board&&!validSlug(board))||(raw&&!searchCursor(raw)))return error(c,'검색 조건을 확인하세요.');
  const actor={uid:viewer(c)?.id??0,admin:isAdmin(c),level:level(c)},hasQuery=Array.from(q).length>=2;
- const frame=await loadSearchFrame(c.env.DB,actor.level,actor.admin,actor.uid,hasQuery&&!raw);
+ const query=hasQuery?searchQuery(actor,q,mode as SearchMode,raw?searchCursor(raw)!:null,board,{category,since}):null;
+ const frame=await loadSearchFrame(c.env.DB,actor.level,actor.admin,actor.uid,hasQuery&&!raw,query?[stmt(c,query.sql,...query.args)]:[]);
  c.set('settingsPromise',Promise.resolve(frame.settings));c.set('navPromise',Promise.resolve(frame.boards));
  const boards=frame.searchBoards;
  const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자 닉네임']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+radioOptions('기간 (한국 시간)','period',[['all','전체'],['7','최근 7일'],['30','최근 30일']],period)+'</div>'+button('검색')+'</form>';
@@ -366,7 +367,7 @@ app.get('/search',async c=>{
  const note='<p class="muted">최신 글부터 검색합니다. 한 번에 최대 '+SEARCH_SPAN+'개의 글 번호 범위를 확인하며, 다음 구간을 선택하면 이전 글을 계속 검색합니다. 열람할 수 없는 본문은 검색하지 않습니다.</p>';
  if(!hasQuery)return page(c,'통합 검색',searchForm+note+await popular()+'<p>검색어를 두 글자 이상 입력하세요.</p>');
  const before=raw?searchCursor(raw)!:searchStart(frame.maxId);
- const entries=await searchPosts(c.env.DB,actor,q,mode as SearchMode,before,board,{category,since});
+ const entries=frame.extra[0].results as SearchRow[];
  const next=searchNext(before,entries),rows=entries.slice(0,SEARCH_TAKE);
  if(popularEnabled&&!raw&&!board&&!category&&period==='all'&&mode==='all'&&c.req.method==='GET'&&!/prefetch|prerender/i.test((c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''))){
   const term=approvedTerm(q),ts=now();
@@ -415,7 +416,11 @@ async function publishedArchiveDetail(c:C){
  return page(c,p.title,'<p class="notice">이전 자료 · 읽기 전용</p><div class="post-meta"><strong>'+e(p.display_name)+'</strong><span class="post-date">'+fmtDate(p.created_at)+'</span></div><div class="post-body'+(p.source_format!=='text'?' rich-body':'')+'">'+await renderArchivePresentation(p,media,p)+'</div>'+fileList+'<section class="post-discussion"><h2 id="comments">댓글 ('+p.comment_count+')</h2>'+list+nav+'</section><div class="post-bottom">'+link('/board/'+c.req.param('slug'),'목록','btn secondary')+'</div>');
 }
 app.get('/board/:slug',async c=>{
- const {board:b}=await pageFrame(c,false,c.req.param('slug'));if(!b)return publishedArchiveList(c);if(!allow(c,b.list_level))return error(c,'게시판에 접근할 수 없습니다.',403);
+ const slug=c.req.param('slug'),first=!c.req.query('cursor')&&!c.req.query('q')&&!c.req.query('category')&&(c.req.query('sort')||'latest')==='latest'&&['all','title','body'].includes(c.req.query('mode')||'all')&&intRange(c.req.query('page'),1,500,1)===1;
+ const initial=first?initialBoardListQuery(slug,level(c),isAdmin(c),viewer(c)?.id??0):null;
+ const firstFrame=initial?await loadPageFrame(c.env.DB,level(c),isAdmin(c),false,slug,viewer(c)?.id??0,[stmt(c,initial.sql,...initial.args)]):null;
+ if(firstFrame)rememberFrame(c,firstFrame);
+ const {board:b}=firstFrame??await pageFrame(c,false,slug);if(!b)return publishedArchiveList(c);if(!allow(c,b.list_level))return error(c,'게시판에 접근할 수 없습니다.',403);
  const live=b.legacy_live===1;
  const order=boardOrder(c.req.query('sort')||'latest'),mode=c.req.query('mode')||'all';
  if(!order||!['all','title','body'].includes(mode))return error(c,'검색 및 정렬 조건을 확인하세요.');
@@ -430,14 +435,16 @@ app.get('/board/:slug',async c=>{
  const {where,args}=boardListScope(b.id,isAdmin(c),viewer(c)?.id??0);
  if(cat){where.push('p.category=?');args.push(cat);}
  if(q){const val='%'+escapeLike(q)+'%',match=boardSearchClause(mode as 'all'|'title'|'body',bodyAllowed);where.push(match.sql);args.push(...Array(match.patterns).fill(val));}
- const query='SELECT p.id,p.title,p.category,p.pinned,p.created_at,p.author_id,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,'+authorPhotoKindSql+',p.comment_count,p.secret,p.good_count,p.bad_count,p.view_count FROM '+(order==='latest'?'posts p':'candidates k JOIN posts p ON p.id=k.id')+' JOIN users u ON u.id=p.author_id WHERE '+where.join(' AND ');
+ const query='SELECT '+boardListFields+' FROM '+(order==='latest'?'posts p':'candidates k JOIN posts p ON p.id=k.id')+' JOIN users u ON u.id=p.author_id WHERE '+where.join(' AND ');
  const take=b.page_size+1,gallery=bodyAllowed&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1');
  const fetchPage=(base:string,sort:string,params:(number|string)[],limit:number,offset?:number)=>{
   const sql=base+' ORDER BY '+sort+' LIMIT ?'+(offset===undefined?'':' OFFSET ?');
   return all<Post>(c,gallery?galleryPageQuery(sql,sort):sql,...params,limit,...(offset===undefined?[]:[offset]));
  };
  let posts:Post[];
- if(order!=='latest'){
+ if(firstFrame){
+  posts=firstFrame.extra[0].results as Post[];
+ }else if(order!=='latest'){
   posts=await fetchPage(boardCandidatesSql+query,'p.pinned DESC,'+rankedOrderSql(order),[b.id,...args],take,(p-1)*b.page_size);
  }else if(live&&!cursor){
   posts=await fetchPage(query,'p.pinned DESC,p.created_at DESC,p.id DESC',args,take,(p-1)*b.page_size);

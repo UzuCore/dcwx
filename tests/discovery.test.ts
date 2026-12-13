@@ -4,7 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {homeConfig,validHomeConfig,homeQueries,loadHomeRows,homeFeed,boardRecentQuery,boardRecentFeed,boardCandidatesSql,boardOrder,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW,type HomeRow,type BoardRecentRow} from '../src/discovery.ts';
 import {searchQuery} from '../src/search.ts';
-import {loadHomeContent} from '../src/home-page-data.ts';
+import {loadHomeContent,loadHomeSnapshot} from '../src/home-page-data.ts';
+import {loadPageFrame} from '../src/page-data.ts';
 import {published,publishedMenu} from '../src/site-content.ts';
 import {layout,table} from '../src/views.ts';
 import {attachmentRows,attachmentTable} from '../src/attachment-view.ts';
@@ -214,6 +215,32 @@ test('discovery and ranking candidates use bounded indexes and retain older noti
  assert.equal(boardOrder('bad'),null);
  assert.equal(boardSearchClause('body',false).sql,'0');assert.equal(boardSearchClause('all',false).patterns,1);assert.equal(boardSearchClause('all',true).patterns,2);
  db.close();
+});
+test('single-transport home snapshot matches live settings, visibility and all feed switches',async()=>{
+ const sql=fixture();
+ try{
+  sql.exec("INSERT INTO board_groups(id,name,members_only) VALUES(2,'Private',1);INSERT INTO boards(id,slug,group_id,name) VALUES(7,'private',2,'Private');INSERT INTO group_members(group_id,user_id) VALUES(2,2);INSERT INTO posts(id,board_id,author_id,title,body) VALUES(20,7,2,'Private group','body');INSERT INTO site_content(kind,slug,title,body,href,enabled,min_level,sort_order,starts_at,ends_at,updated_by) VALUES('banner','qa-banner','Banner','Body','/board/free',1,0,1,0,0,1),('popup','qa-popup','Popup','Body','/',1,0,1,0,0,1),('menu','qa-menu','Menu','','/board/free',1,0,1,0,0,1)");
+  let calls=0;
+  const fake={prepare(query:string){return {query,args:[],bind(...args:(string|number)[]){return {query,args}}}},async batch(stmts:{query:string;args:(string|number)[]}[]){calls++;return stmts.map(s=>({results:sql.prepare(s.query).all(...s.args)}))}} as unknown as D1Database;
+  const set=sql.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+  for(const content of ['0','1'])for(const switches of [0,1,2,3,4,5,6,7])for(const take of ['5','8','10']){
+   set.run('site_content_enabled',content);set.run('home_latest',String(switches&1));set.run('home_popular',String((switches>>1)&1));set.run('home_notice',String((switches>>2)&1));set.run('home_items',take);
+   for(const [uid,admin,level] of [[0,false,0],[2,false,2],[1,true,10]] as const){
+    const frame=await loadPageFrame(fake,level,admin,false,undefined,uid);
+    const expected=await loadHomeContent(fake,homeConfig(frame.settings),level,100,content==='1',frame.boards.map(x=>x.id));
+    const before=calls,{frame:actualFrame,...actual}=await loadHomeSnapshot(fake,level,admin,uid,100);
+    assert.equal(calls,before+1);assert.deepEqual(actualFrame.settings,frame.settings);assert.deepEqual(actualFrame.boards,frame.boards);assert.deepEqual(actual,expected);
+   }
+  }
+  set.run('home_layout','bad');set.run('home_items','900000');set.run('home_latest','0');
+  const prior=await loadPageFrame(fake,0,false);
+  const {frame,...actual}=await loadHomeSnapshot(fake,0,false,0,100);
+  assert.deepEqual(actual,await loadHomeContent(fake,homeConfig(prior.settings),0,100,true,prior.boards.map(x=>x.id)));
+  sql.exec("DELETE FROM settings WHERE key IN ('home_layout','home_items','home_latest','home_popular','home_notice')");
+  const missing=await loadPageFrame(fake,0,false);
+  const {frame:unused,...defaults}=await loadHomeSnapshot(fake,0,false,0,100);
+  assert.deepEqual(defaults,await loadHomeContent(fake,homeConfig(missing.settings),0,100,true,missing.boards.map(x=>x.id)));
+ }finally{sql.close()}
 });
 test('new search filters preserve literal and permission conditions',()=>{
  const db=fixture(),actor={uid:2,admin:false,level:2};

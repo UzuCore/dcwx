@@ -15,8 +15,8 @@ export const galleryPreviewSql="WITH candidates AS MATERIALIZED (SELECT a.id,a.p
 // Limit the list first, then choose at most one public preview for each page
 // row in the same D1 statement. The identical gate rechecks current policy.
 // Both SQL arguments are internal board-list SQL, never request strings.
-export function galleryPageQuery(listSql:string,order:string){
- return "WITH gallery_page AS MATERIALIZED ("+listSql+") SELECT page.*, (SELECT json_object('id',a.id,'thumbnail',CASE WHEN t.attachment_id IS NULL THEN 0 ELSE 1 END)"+galleryCandidates+"a.post_id=page.id AND "+galleryGate+" ORDER BY t.attachment_id IS NOT NULL DESC,a.id LIMIT 1) AS gallery_preview_json FROM gallery_page page ORDER BY "+order.replaceAll('p.','page.');
+export function galleryPageQuery(listSql:string,order:string,conditional=false){
+ return "WITH gallery_page AS MATERIALIZED ("+listSql+") SELECT page.*, "+(conditional?"CASE WHEN page.gallery_enabled=1 THEN ":"")+"(SELECT json_object('id',a.id,'thumbnail',CASE WHEN t.attachment_id IS NULL THEN 0 ELSE 1 END)"+galleryCandidates+"a.post_id=page.id AND "+galleryGate+" ORDER BY t.attachment_id IS NOT NULL DESC,a.id LIMIT 1)"+(conditional?" END":"")+" AS gallery_preview_json FROM gallery_page page ORDER BY "+order.replaceAll('p.','page.');
 }
 export function publicGalleryEnabled(b:{enabled:number;skin:string;gallery_preview:number;list_level:number;read_level:number;download_level:number;read_cost:number;download_cost:number},points:boolean){
  return b.enabled===1&&b.skin==='gallery'&&b.gallery_preview===1&&b.list_level===0&&b.read_level===0&&(!points||(b.read_cost===0&&b.download_cost===0));

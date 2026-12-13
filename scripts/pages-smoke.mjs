@@ -2,11 +2,13 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {remoteAuthPolicy,validateRemoteAuth} from './pages-auth-smoke.mjs';
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 const base=process.argv.includes('--remote')?'https://dcwxx.pages.dev':'http://127.0.0.1:8794';
 const remote=process.argv.includes('--remote');
+const policy=remote?remoteAuthPolicy(process.argv):null;
 let count=0;
-async function get(path){const r=await fetch(base+path,{redirect:'manual'});return {status:r.status,headers:r.headers,body:await r.text()};}
+async function get(path){const r=await fetch(base+path,{redirect:'manual',headers:remote?{'Sec-Purpose':'prefetch'}:undefined,signal:AbortSignal.timeout(20000)});return {status:r.status,headers:r.headers,body:await r.text()};}
 function check(name,ok){assert.ok(ok,name);count++;console.log('PASS '+name);}
 const h=await get('/health');check('pages dynamic engine',h.status===200&&JSON.parse(h.body).engine==='CloudBoard'&&JSON.parse(h.body).version===version);check('preview noindex',h.headers.get('x-robots-tag')?.includes('noindex'));
 const home=await get('/');check('home uses dynamic rendering',home.status===200&&home.body.includes('자유게시판')&&home.headers.get('cache-control')?.includes('no-store'));
@@ -23,7 +25,8 @@ for(const [name,html] of [['home',home.body],['online',online.body]]){
  const nav=html.match(/<div class="public-nav">([\s\S]*?)<\/div><\/nav>/)?.[1]??'';
  check(name+' public navigation omits home, polls and online',!!nav&&!/href="(?:\/|\/polls|\/online|\/latest-comments)"/.test(nav)&&nav.includes('href="/latest"')&&nav.includes('href="/search"')&&html.includes('<a href="/" class="brand">'));
 }
-for(const path of ['/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/admin/popular-search','/admin/registration-policy','/admin/profile-photos','/admin/point-expiry','/admin/thumbnails','/admin/group-access','/admin/staff-menus','/admin/staff-items','/admin/staff-board-display','/admin/mail','/admin/mail-announcements','/admin/social','/staff/console','/staff/items','/staff/board-display','/account/photo','/account/mail-preferences','/account/social','/auth/google','/auth/google/callback','/staff','/staff/inquiries','/account/inquiries','/password-reset'])check('guest or unconfigured feature denied '+path,(await get(path)).status===403);
+for(const path of ['/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/admin/popular-search','/admin/registration-policy','/admin/profile-photos','/admin/point-expiry','/admin/thumbnails','/admin/group-access','/admin/staff-menus','/admin/staff-items','/admin/staff-board-display','/admin/mail','/admin/mail-announcements','/admin/social','/staff/console','/staff/items','/staff/board-display','/account/photo','/account/mail-preferences','/account/social','/staff','/staff/inquiries','/account/inquiries'])check('guest denied '+path,(await get(path)).status===403);
+if(!remote)for(const path of ['/auth/google','/auth/google/callback','/password-reset'])check('unconfigured local feature denied '+path,(await get(path)).status===403);
 const hashed=(stem,ext)=>new RegExp('/cb-static/'+stem+'-[a-f0-9]{24}\\.'+ext);
 check('community layout is independent of admin console',home.body.includes('data-ui="public" data-mode="light"')&&home.body.includes('class="public-nav"')&&!home.body.includes('class="nav-pill"')&&home.body.includes('id="cb-appearance"')&&hashed('appearance','js').test(home.body)&&!home.body.includes('/admin.css')&&!hashed('admin','css').test(home.body));
 check('header search removed; full search remains reachable',!home.body.includes('class="header-search"')&&home.body.includes('href="/search"')&&(await get('/search')).status===200);
@@ -59,7 +62,7 @@ check('guest direct post report denied',(await get('/board/free/post/1/report'))
 check('guest direct comment report denied',(await get('/board/free/post/1/comment/1/report')).status===403);
 check('unknown route is 404',(await get('/qa-pages-unknown')).status===404);
 for(const path of ['/_worker.js','/_worker.js.map','/_routes.json','/_headers','/wrangler.jsonc','/src/index.ts','/.dev.vars','/package.json']){const r=await get(path);check('private artifact not exposed '+path,r.status===404);}
-if(remote)check('registration disabled',(await get('/register')).status===403);
+if(remote)validateRemoteAuth({login,google:await get('/auth/google'),callback:await get('/auth/google/callback'),register:await get('/register'),reset:await get('/password-reset')},policy,check);
 for(const path of ['/vendor/tinymce-8.11.1/tinymce.min.js','/vendor/tinymce-8.11.1/langs/ko-KR.js','/vendor/tinymce-8.11.1/skins/ui/oxide/skin.min.css','/vendor/tinymce-8.11.1/skins/ui/oxide-dark/skin.min.css','/vendor/tinymce-8.11.1/skins/content/dark/content.min.css','/vendor/tinymce-8.11.1/SOURCE.txt']){const r=await get(path);const privateEditor=process.argv.includes('--private-editor');check((privateEditor?'private editor denied ':'public editor asset ')+path,privateEditor?r.status===404&&r.headers.get('cache-control')?.includes('no-store'):r.status===200&&r.body.length>10);}
 for(const path of ['/open-source','/LICENSE.txt','/THIRD-PARTY.txt']){const r=await get(path);check('public license '+path,r.status===200&&r.body.length>100);}
 console.log('Pages smoke '+count+' passed');

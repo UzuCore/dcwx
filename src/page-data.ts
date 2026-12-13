@@ -14,13 +14,13 @@ export function sessionLookupSql(includeAvatar:boolean){
 }
 // Reuse the public frame and resolve the first search window in one batch.
 // The admin filter still includes disabled boards, unlike public navigation.
-export async function loadSearchFrame(db:D1Database,level:number,admin:boolean,uid:number,first:boolean){
+export async function loadSearchFrame(db:D1Database,level:number,admin:boolean,uid:number,first:boolean,extra:readonly D1PreparedStatement[]=[]){
  const statements=[db.prepare(settingsSql),db.prepare(navSql).bind(level,admin?1:0,uid)];
  if(admin)statements.push(db.prepare('SELECT id,slug,group_id,name,description FROM boards ORDER BY sort_order,id LIMIT 100'));
  if(first)statements.push(db.prepare('SELECT COALESCE(MAX(id),0) AS max_id FROM posts'));
- const result=await db.batch(statements),boards=result[1].results as NavBoard[];
+ const result=await db.batch([...statements,...extra]),boards=result[1].results as NavBoard[];
  const maxId=first?(result[admin?3:2].results[0] as {max_id:number}|undefined)?.max_id??0:0;
- return {settings:asSettings(result[0].results as Setting[]),boards,searchBoards:admin?result[2].results as NavBoard[]:boards,maxId};
+ return {settings:asSettings(result[0].results as Setting[]),boards,searchBoards:admin?result[2].results as NavBoard[]:boards,maxId,extra:result.slice(statements.length)};
 }
 // One D1 transport round trip; all reads remain on the primary.
 export async function loadPageFrame(db:D1Database,level:number,admin:boolean,home=false,slug?:string,uid=0,extra:readonly D1PreparedStatement[]=[]){

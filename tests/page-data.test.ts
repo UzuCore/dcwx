@@ -6,8 +6,10 @@ import {loadPageFrame,loadSearchFrame,sessionLookupSql} from '../src/page-data.t
 import {postReadSql} from '../src/post-read.ts';
 import {latestPostsSql,latestCommentsSql} from '../src/activity-extras.ts';
 import {profilePhoto} from './fixtures/profile-photo.mjs';
-import {boardListScope} from '../src/board-list.ts';
+import {boardListScope,boardListFields,initialBoardListQuery} from '../src/board-list.ts';
 import {groupGate} from '../src/group-access.ts';
+import {searchQuery,searchStart} from '../src/search.ts';
+import {galleryPageQuery,publicGalleryEnabled} from '../src/thumbnails.ts';
 test('page frame batches current settings, level-filtered navigation, groups and exact board',async()=>{
  const sql=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -103,5 +105,63 @@ test('media session lookup drops photo join but preserves live authentication',(
   assert.ok(!sessionLookupSql(false).includes('profile_photos'));
   for(const statement of [full,media]){assert.equal(statement.get('invalid',100),undefined);assert.equal(statement.get('token',200),undefined);}
   sql.exec('UPDATE users SET active=0 WHERE id=1');assert.equal(full.get('token',100),undefined);assert.equal(media.get('token',100),undefined);
+ }finally{sql.close()}
+});
+test('initial board page shares the frame transport and matches old list, gallery and permission gates',async()=>{
+ const sql=new DatabaseSync(':memory:');
+ try{
+  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','owner@invalid.test','Owner','fixture','admin',10),(2,'member','member@invalid.test','Member','fixture','member',2);WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<75) INSERT INTO posts(id,board_id,author_id,title,body,pinned,secret,created_at) SELECT i,2,CASE WHEN i%2=0 OR i%7=0 THEN 1 ELSE 2 END,'Fixture '||i,'body',i%7=0,i%3=0,1000-i FROM n;UPDATE posts SET deleted=1 WHERE id%11=0;UPDATE boards SET page_size=50 WHERE id=2");
+  let calls=0;const fake={prepare(query:string){return {query,args:[],bind(...args:(string|number)[]){return {query,args}}}},async batch(stmts:{query:string;args:(string|number)[]}[]){calls++;return stmts.map(s=>({results:sql.prepare(s.query).all(...s.args)}))}} as unknown as D1Database;
+  const compare=async(uid:number,admin:boolean,level:number,slug='free')=>{
+   const q=initialBoardListQuery(slug,level,admin,uid),before=calls;
+   const frame=await loadPageFrame(fake,level,admin,false,slug,uid,[fake.prepare(q.sql).bind(...q.args)]);
+   assert.equal(calls,before+1);
+   const actual=frame.extra[0].results.map(({sort_created,gallery_enabled,gallery_preview_json,...row})=>({...row,...(gallery_enabled?{gallery_preview_json}:{} )}));
+   const b=frame.board;
+   if(!b||b.list_level>level){assert.deepEqual(actual,[]);return;}
+   const scope=boardListScope(b.id,admin,uid),order=b.legacy_live?'p.pinned DESC,p.created_at DESC,p.id DESC':'p.pinned DESC,p.id DESC';
+   const old='SELECT '+boardListFields+' FROM posts p JOIN users u ON u.id=p.author_id WHERE '+scope.where.join(' AND ')+' ORDER BY '+order+' LIMIT ? OFFSET ?';
+   const expected=sql.prepare(publicGalleryEnabled(b,frame.settings.points_enabled==='1')?galleryPageQuery(old,order):old).all(...scope.args,b.page_size+1,0);
+   assert.deepEqual(actual,expected.map(x=>({...x})));
+   return actual;
+  };
+  await compare(0,false,0);await compare(2,false,2);await compare(1,true,10);await compare(0,false,0,'missing');
+  sql.exec("UPDATE boards SET skin='gallery',gallery_preview=1,download_level=0 WHERE id=2");
+  sql.exec("INSERT INTO attachments(id,post_id,uploader_id,object_key,name,bytes,image_mime) VALUES(1,74,1,'files/qa','fixture.webp',100,'image/webp'),(2,75,2,'files/qa-secret','secret.webp',100,'image/webp');UPDATE attachments SET state='active'");
+  await compare(0,false,0);await compare(1,true,10);
+  const galleryRows=await compare(1,true,10);
+  assert.ok(galleryRows?.some(x=>x.id===74&&x.gallery_preview_json));
+  assert.ok(galleryRows?.some(x=>x.id===75&&!x.gallery_preview_json));
+  sql.exec("UPDATE boards SET read_cost=5 WHERE id=2;UPDATE settings SET value='1' WHERE key='points_enabled'");
+  await compare(0,false,0);
+  sql.exec("UPDATE boards SET list_level=3 WHERE id=2");await compare(2,false,2);await compare(1,true,10);
+  sql.exec("UPDATE boards SET list_level=0 WHERE id=2;UPDATE board_groups SET members_only=1 WHERE id=1");await compare(0,false,0);await compare(2,false,2);
+  sql.exec("INSERT INTO group_members VALUES(1,2)");await compare(2,false,2);
+  sql.exec("UPDATE users SET active=0 WHERE id=2");await compare(2,false,2);
+  sql.exec("UPDATE boards SET enabled=0 WHERE id=2");await compare(0,false,0);await compare(1,true,10);
+  // Seed only release metadata for chronological order; actual release
+  // authorization is tested separately by the legacy import suite.
+  sql.exec("PRAGMA foreign_keys=OFF;DROP TRIGGER legacy_live_release_guard;DROP TRIGGER legacy_live_release_activate;DROP TRIGGER legacy_service_board_policy_guard;INSERT INTO legacy_service_board_policies(source,source_board,board_id,visibility,policy_json,notice_json) VALUES('fixture','free',2,'public','{}','[]');INSERT INTO legacy_live_releases(source,actor_id) VALUES('fixture',1);");
+  const chronological=await compare(1,true,10);
+  assert.equal(chronological?.[0].id,7);
+ }finally{sql.close()}
+});
+test('first search window and fixed cursor share frame without changing bounded results',async()=>{
+ const sql=new DatabaseSync(':memory:');
+ try{
+  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','owner@invalid.test','Owner','fixture','admin',10),(2,'reader','reader@invalid.test','Reader','fixture','member',2);INSERT INTO posts(id,board_id,author_id,title,body,secret,category) VALUES(499,2,1,'Needle','body',0,'A'),(500,2,1,'Needle','body',0,'A'),(501,2,2,'Needle','Needle',1,'B'),(1501,2,1,'Needle','Needle',0,'A')");
+  let calls=0;const fake={prepare(query:string){return {query,args:[],bind(...args:(string|number)[]){return {query,args}}}},async batch(stmts:{query:string;args:(string|number)[]}[]){calls++;return stmts.map(s=>({results:sql.prepare(s.query).all(...s.args)}))}} as unknown as D1Database;
+  for(const actor of [{uid:0,admin:false,level:0},{uid:2,admin:false,level:2},{uid:1,admin:true,level:10}])for(const mode of ['all','title','body','author'] as const)for(const before of [null,1001,501]){
+   const q=searchQuery(actor,'Needle',mode,before,'free',{category:'A'}),count=calls,frame=await loadSearchFrame(fake,actor.level,actor.admin,actor.uid,before===null,[fake.prepare(q.sql).bind(...q.args)]);
+   assert.equal(calls,count+1);
+   const old=searchQuery(actor,'Needle',mode,before??searchStart(frame.maxId),'free',{category:'A'});
+   assert.deepEqual(frame.extra[0].results,sql.prepare(old.sql).all(...old.args));
+   assert.match(sql.prepare('EXPLAIN QUERY PLAN '+q.sql).all(...q.args).map(x=>x.detail).join(' '),/SEARCH p USING INTEGER PRIMARY KEY/);
+  }
+  sql.exec('DELETE FROM posts');
+  const q=searchQuery({uid:0,admin:false,level:0},'Needle','all',null);
+  assert.deepEqual(sql.prepare(q.sql).all(...q.args),[]);
  }finally{sql.close()}
 });

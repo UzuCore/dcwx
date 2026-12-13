@@ -19,24 +19,36 @@ const homePostGate="p.deleted=0 AND p.secret=0 AND ("+homeBoardGate+" OR "+publi
 export const BOARD_RECENT_WINDOW=100;
 export type BoardRecentRow={board_id:number;slug:string;board_name:string;entries_json:string};
 type RecentEntry=Pick<HomeRow,'id'|'title'|'created_at'|'comment_count'>;
+// Resolve the exact same defaults/validation inside D1 for the home snapshot.
+// This avoids a transport just to determine feed switches and limits.
+const homeConfigCtes="home_raw AS MATERIALIZED (SELECT "+HOME_KEYS.map(k=>"COALESCE((SELECT value FROM settings WHERE key='"+k+"'),'"+defaults[k]+"') AS "+k).join(',')+"), home_valid AS MATERIALIZED (SELECT *,home_layout IN ('feed-first','boards-first') AND home_items IN ('5','8','10') AND home_latest IN ('0','1') AND home_popular IN ('0','1') AND home_notice IN ('0','1') AS valid FROM home_raw), home_cfg AS MATERIALIZED (SELECT "+HOME_KEYS.map(k=>"CASE WHEN valid THEN "+k+" ELSE '"+defaults[k]+"' END AS "+k).join(',')+" FROM home_valid)";
+const homeSwitch=(key:'latest'|'popular'|'notice')=>"(SELECT home_"+key+" FROM home_cfg)='1'";
+const homeTake="CAST((SELECT home_items FROM home_cfg) AS INTEGER)";
+const recentSql=(ctes:string,take:string,ids:string,enabled:string)=>"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl)"+ctes+" SELECT b.id AS board_id,b.slug,b.name AS board_name,(SELECT json_group_array(json_object('id',id,'title',title,'created_at',created_at,'comment_count',comment_count)) FROM (SELECT p.id,p.title,p.created_at,p.comment_count FROM (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=b.id AND deleted=0 ORDER BY id DESC LIMIT "+BOARD_RECENT_WINDOW+") c CROSS JOIN posts p ON p.id=c.id WHERE "+homePostGate+" ORDER BY p.id DESC LIMIT "+take+")) AS entries_json FROM boards b CROSS JOIN actor WHERE "+enabled+" AND b.id IN ("+ids+") AND ("+homeBoardGate+" OR "+publishedArchiveNav('b','max(1,actor.lvl)')+") ORDER BY b.sort_order,b.id";
 // Per-board indexed windows keep quieter boards visible even when a busy
 // board fills the global feed. Return empty eligible boards in the same query.
 export function boardRecentQuery(config:HomeConfig,level:number,boardIds:readonly number[]){
  const ids=[...new Set(boardIds.filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,100);
  if(config.home_latest!=='1'||!ids.length)return null;
- return {sql:"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl) SELECT b.id AS board_id,b.slug,b.name AS board_name,(SELECT json_group_array(json_object('id',id,'title',title,'created_at',created_at,'comment_count',comment_count)) FROM (SELECT p.id,p.title,p.created_at,p.comment_count FROM (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=b.id AND deleted=0 ORDER BY id DESC LIMIT "+BOARD_RECENT_WINDOW+") c CROSS JOIN posts p ON p.id=c.id WHERE "+homePostGate+" ORDER BY p.id DESC LIMIT ?)) AS entries_json FROM boards b CROSS JOIN actor WHERE b.id IN (SELECT value FROM json_each(?)) AND ("+homeBoardGate+" OR "+publishedArchiveNav('b','max(1,actor.lvl)')+") ORDER BY b.sort_order,b.id",args:[level,Number(config.home_items),JSON.stringify(ids)]};
+ return {sql:recentSql('','?','SELECT value FROM json_each(?)','1'),args:[level,Number(config.home_items),JSON.stringify(ids)]};
 }
-export function homeQueries(config:HomeConfig,level:number){
- const take=Number(config.home_items),queries:{sql:string;args:(string|number)[]}[]=[];
+// navigationSql is the same fixed, bounded query used by the page frame.
+export function boardRecentSnapshotQuery(level:number,navigationSql:string,admin:boolean,uid:number){
+ return {sql:recentSql(', '+homeConfigCtes,homeTake,'SELECT id FROM ('+navigationSql+') WHERE id BETWEEN 1 AND '+Number.MAX_SAFE_INTEGER,homeSwitch('latest')),args:[level,level,admin?1:0,uid]};
+}
+export function homeQueries(config:HomeConfig|null,level:number){
+ const dynamic=config===null,take=config?Number(config.home_items):0,queries:{sql:string;args:(string|number)[]}[]=[];
+ const prefix="WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl), "+(dynamic?homeConfigCtes+", ":"");
+ const limit=dynamic?homeTake:'?';
  // A bounded candidate set is selected before filtering. Restriction is checked again
  // in the same SQL statement; no title, score or text from inaccessible posts is returned.
  const projection="p.id,b.slug,b.name AS board_name,p.title,p.created_at,p.good_count,p.comment_count";
  const eligible="SELECT "+projection+" FROM candidates c CROSS JOIN posts p ON p.id=c.id CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE "+homePostGate;
  const picks:string[]=[];
- if(config.home_latest==='1')picks.push("SELECT 'latest' AS section,* FROM (SELECT * FROM eligible ORDER BY id DESC LIMIT ?)");
- if(config.home_popular==='1')picks.push("SELECT 'popular' AS section,* FROM (SELECT * FROM eligible WHERE good_count>0 OR comment_count>0 ORDER BY good_count DESC,comment_count DESC,id DESC LIMIT ?)");
- if(picks.length)queries.push({sql:"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl), candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_moderation_idx WHERE deleted=0 ORDER BY id DESC LIMIT "+DISCOVERY_WINDOW+"), eligible AS MATERIALIZED ("+eligible+") "+picks.join(' UNION ALL '),args:[level,...picks.map(()=>take)]});
- if(config.home_notice==='1')queries.push({sql:"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl), candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_public_notice_idx WHERE deleted=0 AND secret=0 AND pinned=1 ORDER BY id DESC LIMIT "+NOTICE_WINDOW+") SELECT 'notice' AS section,* FROM ("+eligible+" AND p.pinned=1 ORDER BY p.id DESC LIMIT ?)",args:[level,take]});
+ if(dynamic||config.home_latest==='1')picks.push("SELECT 'latest' AS section,* FROM (SELECT * FROM eligible"+(dynamic?" WHERE "+homeSwitch('latest'):"")+" ORDER BY id DESC LIMIT "+limit+")");
+ if(dynamic||config.home_popular==='1')picks.push("SELECT 'popular' AS section,* FROM (SELECT * FROM eligible WHERE (good_count>0 OR comment_count>0)"+(dynamic?" AND "+homeSwitch('popular'):"")+" ORDER BY good_count DESC,comment_count DESC,id DESC LIMIT "+limit+")");
+ if(picks.length)queries.push({sql:prefix+"candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_moderation_idx WHERE deleted=0 ORDER BY id DESC LIMIT "+(dynamic?"CASE WHEN "+homeSwitch('latest')+" OR "+homeSwitch('popular')+" THEN "+DISCOVERY_WINDOW+" ELSE 0 END":DISCOVERY_WINDOW)+"), eligible AS MATERIALIZED ("+eligible+") "+picks.join(' UNION ALL '),args:[level,...(dynamic?[]:picks.map(()=>take))]});
+ if(dynamic||config.home_notice==='1')queries.push({sql:prefix+"candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_public_notice_idx WHERE deleted=0 AND secret=0 AND pinned=1 ORDER BY id DESC LIMIT "+(dynamic?"CASE WHEN "+homeSwitch('notice')+" THEN "+NOTICE_WINDOW+" ELSE 0 END":NOTICE_WINDOW)+") SELECT 'notice' AS section,* FROM ("+eligible+" AND p.pinned=1 ORDER BY p.id DESC LIMIT "+limit+")",args:[level,...(dynamic?[]:[take])]});
  return queries;
 }
 export async function loadHomeRows(db:D1Database,config:HomeConfig,level:number){

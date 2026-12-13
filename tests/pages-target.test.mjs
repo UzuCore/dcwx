@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {projectForHost} from '../scripts/pages-target.mjs';
+import {remoteAuthPolicy,validateRemoteAuth} from '../scripts/pages-auth-smoke.mjs';
 test('deployment resolves the existing project by exact canonical hostname, not a mutable project name',()=>{
  const p={'Project Name':'dcwx','Project Domains':'dcwxx.pages.dev'};
  assert.equal(projectForHost([p]),'dcwx');
@@ -8,4 +9,24 @@ test('deployment resolves the existing project by exact canonical hostname, not 
  assert.throws(()=>projectForHost([{'Project Name':'dcwxx','Project Domains':'different.pages.dev'}]),/Exactly one/);
  assert.throws(()=>projectForHost([p,{...p,'Project Name':'other'}]),/Exactly one/);
  assert.throws(()=>projectForHost([{'Project Name':'../bad','Project Domains':'dcwxx.pages.dev'}]),/Exactly one/);
+});
+test('remote authentication smoke accepts complete configured flows and rejects policy drift',()=>{
+ const form=(path,names=[])=>'<form method="post" action="'+path+'">'+['csrf',...names].map(n=>'<input name="'+n+'">').join('')+'</form>';
+ const r=(status,body='',extra={})=>({status,body,headers:new Headers({'cache-control':'private, no-store','referrer-policy':'same-origin',...extra})});
+ const enabled={login:r(200,form('/auth/google')),google:r(200,form('/auth/google')),callback:r(303,'',{location:'/auth/google?result=failed','referrer-policy':'no-referrer'}),register:r(200,form('/register',['username','display_name','email','password','confirm'])),reset:r(403,'비밀번호 찾기가 현재 비활성화되어 있습니다.')};
+ const verify=(responses,policy=remoteAuthPolicy([]))=>validateRemoteAuth(responses,policy,(name,ok)=>assert.ok(ok,name));
+ verify(enabled,remoteAuthPolicy(['--google=enabled','--registration=direct','--password-reset=disabled']));
+ const disabled={login:r(200),google:r(403,'소셜 로그인을 이용할 수 없습니다.'),callback:r(403,'소셜 로그인을 이용할 수 없습니다.',{'referrer-policy':'no-referrer'}),register:r(403,'회원가입이 중지되었습니다.'),reset:r(403,'비밀번호 찾기가 현재 비활성화되어 있습니다.')};
+ verify(disabled);
+ verify({...enabled,register:r(200,'<div class="signup-steps"></div>'+form('/register/email',['email'])),reset:r(200,form('/password-reset/request',['email'])+form('/password-reset/confirm',['code','password','confirm']))},remoteAuthPolicy(['--registration=email','--password-reset=enabled']));
+ assert.throws(()=>verify(disabled,remoteAuthPolicy(['--google=enabled'])));
+ assert.throws(()=>verify({...enabled,google:r(403,'소셜 로그인을 이용할 수 없습니다.')}));
+ assert.throws(()=>verify({...enabled,callback:r(303,'',{location:'https://example.invalid/','referrer-policy':'no-referrer'})}));
+ assert.throws(()=>verify({...enabled,callback:r(200)}));
+ assert.throws(()=>verify({...enabled,register:r(200,form('/register',['email']))}));
+ assert.throws(()=>verify({...enabled,register:r(200,'<div class="signup-steps"></div>')}));
+ assert.throws(()=>verify({...enabled,reset:r(500)}));
+ assert.throws(()=>verify({...enabled,register:r(200,enabled.register.body,{'cache-control':'public, max-age=60'})}));
+ assert.throws(()=>remoteAuthPolicy(['--google=bad']));
+ assert.throws(()=>remoteAuthPolicy(['--google=enabled','--google=disabled']));
 });

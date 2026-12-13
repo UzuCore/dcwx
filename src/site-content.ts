@@ -30,8 +30,9 @@ export function contentInput(fields:Record<string,string>,kind:ContentKind,slug?
 }
 // Public display uses explicit time and level predicates, including for administrators.
 const active="enabled=1 AND min_level<=? AND (starts_at=0 OR starts_at<=?) AND (ends_at=0 OR ends_at>?)";
-export function publishedStatement(db:D1Database,kind:ContentKind,level:number,ts:number,take:number,offset=0){
- return db.prepare("SELECT * FROM site_content WHERE kind=? AND "+active+" AND (href NOT LIKE '/board/%' OR EXISTS(SELECT 1 FROM boards b WHERE b.slug=substr(site_content.href,8) AND b.enabled=1 AND "+publicGroup()+")) ORDER BY sort_order,id LIMIT ? OFFSET ?").bind(kind,level,ts,ts,Math.min(100,Math.max(1,take)),Math.min(100,Math.max(0,offset)));
+const siteContentSwitch="(SELECT value FROM settings WHERE key='site_content_enabled')='1' AND ";
+export function publishedStatement(db:D1Database,kind:ContentKind,level:number,ts:number,take:number,offset=0,homeOnly=false){
+ return db.prepare("SELECT * FROM site_content WHERE "+(homeOnly?siteContentSwitch:"")+"kind=? AND "+active+" AND (href NOT LIKE '/board/%' OR EXISTS(SELECT 1 FROM boards b WHERE b.slug=substr(site_content.href,8) AND b.enabled=1 AND "+publicGroup()+")) ORDER BY sort_order,id LIMIT ? OFFSET ?").bind(kind,level,ts,ts,Math.min(100,Math.max(1,take)),Math.min(100,Math.max(0,offset)));
 }
 export async function published(db:D1Database,kind:ContentKind,level:number,ts:number,take:number,offset=0){
  return (await publishedStatement(db,kind,level,ts,take,offset).all<SiteContent>()).results;
@@ -44,8 +45,8 @@ export async function publishedPage(db:D1Database,slug:string,level:number,ts:nu
 }
 // Query only titles/links, not full bodies, for global navigation.
 export type MenuItem={id:number;title:string;href:string;parent_id:number|null};
-export function publishedMenuStatement(db:D1Database,level:number,ts:number){
- return db.prepare("WITH visible AS MATERIALIZED (SELECT m.id,m.title,m.href,m.parent_id,m.sort_order FROM site_content m WHERE m.kind='menu' AND m.enabled=1 AND m.min_level<=? AND (m.starts_at=0 OR m.starts_at<=?) AND (m.ends_at=0 OR m.ends_at>?) AND (m.href IN ('/','/faq','/content','/search') OR (m.href LIKE '/board/%' AND EXISTS(SELECT 1 FROM boards b WHERE b.slug=substr(m.href,8) AND b.enabled=1 AND b.list_level<=? AND "+publicGroup()+")) OR (m.href LIKE '/content/%' AND EXISTS(SELECT 1 FROM site_content p WHERE p.kind='page' AND p.slug=substr(m.href,10) AND p.enabled=1 AND p.min_level<=? AND (p.starts_at=0 OR p.starts_at<=?) AND (p.ends_at=0 OR p.ends_at>?)))) ORDER BY m.sort_order,m.id LIMIT 100) SELECT m.id,m.title,m.href,m.parent_id FROM visible m LEFT JOIN visible p ON p.id=m.parent_id AND p.parent_id IS NULL WHERE m.parent_id IS NULL OR p.id IS NOT NULL ORDER BY COALESCE(p.sort_order,m.sort_order),COALESCE(p.id,m.id),m.parent_id IS NOT NULL,m.sort_order,m.id LIMIT 20").bind(level,ts,ts,level,level,ts,ts);
+export function publishedMenuStatement(db:D1Database,level:number,ts:number,homeOnly=false){
+ return db.prepare("WITH visible AS MATERIALIZED (SELECT m.id,m.title,m.href,m.parent_id,m.sort_order FROM site_content m WHERE "+(homeOnly?siteContentSwitch:"")+"m.kind='menu' AND m.enabled=1 AND m.min_level<=? AND (m.starts_at=0 OR m.starts_at<=?) AND (m.ends_at=0 OR m.ends_at>?) AND (m.href IN ('/','/faq','/content','/search') OR (m.href LIKE '/board/%' AND EXISTS(SELECT 1 FROM boards b WHERE b.slug=substr(m.href,8) AND b.enabled=1 AND b.list_level<=? AND "+publicGroup()+")) OR (m.href LIKE '/content/%' AND EXISTS(SELECT 1 FROM site_content p WHERE p.kind='page' AND p.slug=substr(m.href,10) AND p.enabled=1 AND p.min_level<=? AND (p.starts_at=0 OR p.starts_at<=?) AND (p.ends_at=0 OR p.ends_at>?)))) ORDER BY m.sort_order,m.id LIMIT 100) SELECT m.id,m.title,m.href,m.parent_id FROM visible m LEFT JOIN visible p ON p.id=m.parent_id AND p.parent_id IS NULL WHERE m.parent_id IS NULL OR p.id IS NOT NULL ORDER BY COALESCE(p.sort_order,m.sort_order),COALESCE(p.id,m.id),m.parent_id IS NOT NULL,m.sort_order,m.id LIMIT 20").bind(level,ts,ts,level,level,ts,ts);
 }
 export const visibleMenuRows=(rows:MenuItem[])=>rows.filter(m=>contentHref(m.href));
 export async function publishedMenu(db:D1Database,level:number,ts:number){
