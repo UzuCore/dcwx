@@ -31,7 +31,7 @@ try{
  const shot=async clip=>(await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,clip})).data;
  const gutterShots=async()=>{const m=await info(),h=m.gl.height;return [await shot({x:0,y:0,width:Math.floor(m.shell.left)-2,height:h,scale:1}),await shot({x:Math.ceil(m.shell.right)+2,y:0,width:m.viewport-Math.ceil(m.shell.right)-2,height:h,scale:1})]};
  const frames=async()=>JSON.stringify(await gutterShots());
- const nonempty=async()=>{const images=await gutterShots();return await ev("(async()=>{for(const data of "+JSON.stringify(images)+"){const i=new Image();i.src='data:image/png;base64,'+data;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(let p=0;p<d.length;p+=4)if(Math.abs(d[p]-244)+Math.abs(d[p+1]-246)+Math.abs(d[p+2]-249)>45)n++;if(n<120||n>d.length/4*.2)return false}return true})()")};
+ const nonempty=async()=>{const images=await gutterShots();return await ev("(async()=>{for(const data of "+JSON.stringify(images)+"){const i=new Image();i.src='data:image/png;base64,'+data;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(let p=0;p<d.length;p+=4)if(Math.abs(d[p]-244)+Math.abs(d[p+1]-243)+Math.abs(d[p+2]-239)>45)n++;if(n<120||n>d.length/4*.2)return false}return true})()")};
  const ready3d="document.querySelector('.public-crowd')?.dataset.crowdRenderer==='three'&&document.querySelector('[data-crowd-webgl]')?.width>1";
  const released="!document.querySelector('[data-crowd-webgl]')&&[...document.querySelectorAll('[data-crowd-side]')].every(c=>c.width===1&&c.height===1)";
  const capture=async name=>{if(process.env.CB_CROWD_CAPTURE){const r=await call('Page.captureScreenshot',{format:'jpeg',quality:70});writeFileSync(join(process.env.CB_CROWD_CAPTURE,name+'.jpg'),Buffer.from(r.data,'base64'))}};
@@ -58,7 +58,7 @@ try{
  const saved=await ev("JSON.parse(sessionStorage.getItem('cb-crowd-state-v1'))");
  check('per-tab state contains black shirts, caps and poses',saved.length===2&&saved.every(rows=>rows.length>=2&&rows.some(p=>p.shirt===0)&&rows.some(p=>p.color===1)&&rows.every(p=>(p.shirt===null||p.shirt===0)&&Number.isFinite(p.x)&&Number.isFinite(p.phase)&&Number.isFinite(p.heading))));
  const shadowImages=await gutterShots();
- const shadowCount=await ev("(async()=>{const images="+JSON.stringify(shadowImages)+",rows="+JSON.stringify(saved)+",out=[];for(let side=0;side<2;side++){const i=new Image();i.src='data:image/png;base64,'+images[side];await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(const p of rows[side]){const x=p.x*(c.width+2)-(side?2:0),y=p.y*c.height;for(let dy=-3;dy<=13;dy++)for(let dx=11;dx<=30;dx++){const px=Math.round(x+dx*p.scale),py=Math.round(y+dy*p.scale);if(px<0||px>=c.width||py<0||py>=c.height)continue;const k=(py*c.width+px)*4,r=d[k],b=d[k+2];if(r>=208&&r<=239&&b-r>=2&&b-r<=12)n++}}out.push(n)}return out})()");
+ const shadowCount=await ev("(async()=>{const images="+JSON.stringify(shadowImages)+",rows="+JSON.stringify(saved)+",out=[];for(let side=0;side<2;side++){const i=new Image();i.src='data:image/png;base64,'+images[side];await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(const p of rows[side]){const x=p.x*(c.width+2)-(side?2:0),y=p.y*c.height;for(let dy=-3;dy<=13;dy++)for(let dx=11;dx<=30;dx++){const px=Math.round(x+dx*p.scale),py=Math.round(y+dy*p.scale);if(px<0||px>=c.width||py<0||py>=c.height)continue;const k=(py*c.width+px)*4,r=d[k],g=d[k+1],b=d[k+2];if(r>=208&&r<=239&&Math.abs((g-r)+1)<=3&&Math.abs((b-r)+5)<=4)n++}}out.push(n)}return out})()");
  check('pale directional ground shadows are visible beside both crowds',shadowCount.every(n=>n>15));
  await nav('/board/free');await wait(ready3d);const persisted=await frames();await delay(300);check('pause persists across public pages',persisted===await frames()&&await ev("localStorage.getItem('cb-crowd-paused')==='1'"));
  check('board list matches menu edges',aligned(await info()));
@@ -134,8 +134,8 @@ try{
  check('fallback retains a single pair of clipped conversation overlays',await ev("document.querySelectorAll('.crowd-talk-area').length===2&&document.querySelectorAll('.crowd-talk').length===4"));
  const mode=()=>ev("document.documentElement.dataset.mode");
  const toggle=()=>ev("document.querySelector('#cb-appearance').click()");
- const palette=wanted=>"document.documentElement.dataset.mode==="+JSON.stringify(wanted)+"&&getComputedStyle(document.documentElement).colorScheme==="+JSON.stringify(wanted)+"&&getComputedStyle(document.body).backgroundColor==="+JSON.stringify(wanted==='light'?'rgb(244, 246, 249)':'rgb(32, 37, 45)')+"&&getComputedStyle(document.querySelector('main')).backgroundColor==="+JSON.stringify(wanted==='light'?'rgb(255, 255, 255)':'rgb(23, 28, 36)')+"&&!document.querySelector('#cb-appearance').hidden";
- check('guest uses original light palette',await ev(palette('light')));
+ const palette=wanted=>"document.documentElement.dataset.mode==="+JSON.stringify(wanted)+"&&getComputedStyle(document.documentElement).colorScheme==="+JSON.stringify(wanted)+"&&getComputedStyle(document.body).backgroundColor==="+JSON.stringify(wanted==='light'?'rgb(244, 243, 239)':'rgb(34, 33, 30)')+"&&getComputedStyle(document.querySelector('main')).backgroundColor==="+JSON.stringify(wanted==='light'?'rgb(255, 253, 248)':'rgb(43, 42, 38)')+"&&!document.querySelector('#cb-appearance').hidden";
+ check('guest uses paper light palette',await ev(palette('light')));
  await nav('/');await wait(ready3d);
  await ev("window.__themeCanvas=document.querySelector('[data-crowd-webgl]')");
  await toggle();
@@ -173,13 +173,13 @@ try{
  check('admin light choice does not affect public editor',await ev(palette('dark')));
  await wait("!!window.tinymce?.get('cb-post-body')?.initialized");
  const editor="tinymce.get('cb-post-body')";
- await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(17, 21, 27)'");
+ await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(43, 42, 38)'");
  await ev("(()=>{const ed="+editor+";ed.setContent('<p>Unsaved theme fixture</p>');ed.undoManager.add();window.__themeEditor=ed;window.__themeHtml=ed.getContent();window.__themeUndo=ed.undoManager.hasUndo()})()");
  await toggle();
- await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(255, 255, 255)'&&[...document.querySelectorAll('link[rel=stylesheet]')].some(l=>l.href.includes('/skins/ui/oxide/skin.min.css')&&l.sheet)");
+ await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(255, 253, 248)'&&[...document.querySelectorAll('link[rel=stylesheet]')].some(l=>l.href.includes('/skins/ui/oxide/skin.min.css')&&l.sheet)");
  check('live editor light switch keeps unsaved content and undo',await ev(editor+"===window.__themeEditor&&"+editor+".getContent()===window.__themeHtml&&"+editor+".undoManager.hasUndo()===window.__themeUndo"));
  await toggle();
- await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(17, 21, 27)'&&[...document.querySelectorAll('link[rel=stylesheet]')].some(l=>l.href.includes('/skins/ui/oxide-dark/skin.min.css')&&l.sheet)");
+ await wait("getComputedStyle("+editor+".getBody()).backgroundColor==='rgb(43, 42, 38)'&&[...document.querySelectorAll('link[rel=stylesheet]')].some(l=>l.href.includes('/skins/ui/oxide-dark/skin.min.css')&&l.sheet)");
  check('live editor dark switch keeps unsaved content and undo',await ev(editor+"===window.__themeEditor&&"+editor+".getContent()===window.__themeHtml&&"+editor+".undoManager.hasUndo()===window.__themeUndo"));
  await capture('public-editor-dark');
  await nav('/admin');check('admin light choice persists independently',await ev("document.documentElement.dataset.mode==='light'"));
