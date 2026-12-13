@@ -1400,7 +1400,7 @@ async function bulkBack(c:C,ids:number[],returnBoard:boolean,action:string){
 }
 app.post('/admin/posts/bulk/preview',async c=>{
  const action=bulkAction(field(c,'action')),ids=selectedPosts(c.get('fields')??{});
- if(!action||!ids)return error(c,'작업 종류와 선택한 게시글을 확인하세요. 최대 20개입니다.');
+ if(!action||!ids)return error(c,'작업 종류와 선택한 게시글을 확인하세요. 최대 50개입니다.');
  if(!await rate(c,'bulk-preview:'+viewer(c)!.id,60,3600))return error(c,'요청이 너무 많습니다.',429);
  const ts=now(),review=await previewBulk(c.env.DB,ids,action,ts),returnBoard=field(c,'return_board')==='1';
  if(!review)return error(c,'선택한 게시글이 없거나 현재 상태에서 실행할 수 없는 작업입니다.',409);

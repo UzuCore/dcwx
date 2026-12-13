@@ -8,9 +8,9 @@ export function bulkControls(markup:string,csrf:string,trash:boolean){
  return selectionForm(csrf,markup+'<div class="toolbar">'+select('선택한 글 일괄 작업','action',actions as [string,string][],trash?'restore':'')+button('선택 항목 확인')+'</div><p class="muted">한 번에 최대 '+BULK_LIMIT+'개. 확인 화면을 거쳐 모두 적용하거나 모두 취소합니다. 영구 삭제는 제공하지 않습니다.</p>',false);
 }
 const hidden=(name:string,value:unknown)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
-const selectionBar='<div class="bulk-select-bar"><label class="bulk-select-all"><input type="checkbox" data-bulk-all> 전체 선택</label><span data-bulk-count aria-live="polite">0개 선택</span></div>';
+const selectionBar='<div class="bulk-select-bar"><label class="bulk-select-all"><input type="checkbox" data-bulk-all> 현재 페이지 전체 선택</label><span data-bulk-count aria-live="polite">0개 선택</span></div>';
 function selectionForm(csrf:string,markup:string,board:boolean){
- return '<form method="post" action="/admin/posts/bulk/preview" data-bulk-select data-bulk-limit="'+BULK_LIMIT+'">'+hidden('csrf',csrf)+(board?hidden('return_board',1):'')+selectionBar+markup+'</form><script src="/board-bulk.js?v=1" defer></script>';
+ return '<form method="post" action="/admin/posts/bulk/preview" data-bulk-select data-bulk-limit="'+BULK_LIMIT+'">'+hidden('csrf',csrf)+(board?hidden('return_board',1):'')+selectionBar+markup+'</form><script src="/board-bulk.js?v=2" defer></script>';
 }
 export function boardBulkControls(markup:string,csrf:string){
  return selectionForm(csrf,markup+'<div class="board-bulk-actions"><span class="muted">최대 '+BULK_LIMIT+'개 선택</span><button type="submit" name="action" value="trash" class="btn secondary">선택 삭제</button><button type="submit" name="action" value="move" class="btn secondary">선택 이동</button></div>',true);

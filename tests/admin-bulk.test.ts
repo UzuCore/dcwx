@@ -2,12 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
-import {selectedPosts,decodeSnapshot,bulkAction,signBulkReview,validBulkReview,previewBulk,bulkDestinations,executeBulk,pruneBulk,BULK_RETENTION,BULK_LIMIT,boardPermissions,permissionLevel,type BulkSnapshot,type PermissionBoard} from '../src/admin-bulk.ts';
+import {selectedPosts,decodeSnapshot,bulkAction,signBulkReview,validBulkReview,previewBulk,bulkDestinations,executeBulk,pruneBulk,BULK_RETENTION,BULK_LIMIT,BULK_SNAPSHOT_BYTES,boardPermissions,permissionLevel,type BulkSnapshot,type PermissionBoard} from '../src/admin-bulk.ts';
 const ts=()=>Math.floor(Date.now()/1000);
 const key=(n:number)=>n.toString(16).padStart(64,'0');
-function fixture(){
+function fixture(last='0062_bulk_full_page.sql'){
  const sql=new DatabaseSync(':memory:');
- for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')&&f<=last).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level,active) VALUES(1,'qa_admin','a@example.invalid','QA','fixture','admin',10,1),(2,'qa_member','m@example.invalid','QA member','fixture','member',2,1),(3,'qa_inactive','i@example.invalid','QA inactive','fixture','admin',10,0);INSERT INTO posts(id,board_id,author_id,title,body) VALUES(1,2,2,'one','first body'),(2,2,2,'two','second body');INSERT INTO posts(id,board_id,author_id,title,body,secret) VALUES(3,2,2,'secret','secret body',1);INSERT INTO comments(id,post_id,author_id,body) VALUES(1,1,2,'comment');INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes) VALUES(1,2,'qa-bulk-file','file',4);UPDATE attachments SET state='active'");
  const stmt=(query:string,args:any[]=[])=>({bind(...a:any[]){return stmt(query,a)},async first(){return sql.prepare(query).get(...args)??null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){return {meta:sql.prepare(query).run(...args)}}});
  const db={prepare:stmt} as unknown as D1Database;
@@ -18,7 +18,10 @@ test('bulk selections and serialized snapshots are bounded and strictly validate
  assert.deepEqual(selectedPosts({bulk_5:'1',bulk_2:'1',action:'trash'}),[2,5]);
  for(const x of [{},{bulk_0:'1'},{bulk_1:'0'},{bulk_01:'1'},{bulk_9007199254740992:'1'},Object.fromEntries(Array.from({length:BULK_LIMIT+1},(_,i)=>['bulk_'+(i+1),'1']))])assert.equal(selectedPosts(x),null);
  assert.deepEqual(decodeSnapshot(JSON.stringify([a])),[a]);
- for(const raw of ['{}','[]','null','[null]','bad',' '.repeat(4097),JSON.stringify([a,a]),JSON.stringify([[...a.slice(0,7)]]),JSON.stringify([[1,2,2,0,0,100,0,0]]),JSON.stringify([[1,2,0,0,0,100,0,-1]])])assert.equal(decodeSnapshot(raw),null);
+ const full=Array.from({length:50},(_,i)=>[Number.MAX_SAFE_INTEGER-i,Number.MAX_SAFE_INTEGER,0,0,Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER,0,Number.MAX_SAFE_INTEGER]);
+ assert.equal(BULK_LIMIT,50);assert.equal(decodeSnapshot(JSON.stringify(full))?.length,50);
+ assert.equal(selectedPosts(Object.fromEntries(full.map(x=>['bulk_'+x[0],'1'])))?.length,50);
+ for(const raw of ['{}','[]','null','[null]','bad',' '.repeat(BULK_SNAPSHOT_BYTES+1),JSON.stringify([...full,[1,2,0,0,0,1,0,0]]),JSON.stringify([a,a]),JSON.stringify([[...a.slice(0,7)]]),JSON.stringify([[1,2,2,0,0,100,0,0]]),JSON.stringify([[1,2,0,0,0,100,0,-1]])])assert.equal(decodeSnapshot(raw),null);
  assert.equal(bulkAction('trash'),'trash');assert.equal(bulkAction('delete'),null);
 });
 test('review signature binds exact action, selected rows, actor, request and issue time',async()=>{
@@ -79,7 +82,7 @@ test('stale same-second edit, invalid state, inactive actor, expiry and invalid 
   for(const actor of [2,3,999])await assert.rejects(executeBulk(db,actor,'trash',fresh.snapshot,ts(),key(2)),/bulk_unavailable/);
   await assert.rejects(executeBulk(db,1,'trash',fresh.snapshot,ts()-601,key(3)),/bulk_unavailable/);
   const insert=sql.prepare('INSERT INTO post_bulk_jobs(request_id,actor_id,action,snapshot,issued_at) VALUES(?,1,?,?,?)');
-  for(const raw of ['null','[]','[1]','not-json',JSON.stringify([fresh.snapshot[0],fresh.snapshot[0]]),JSON.stringify(Array.from({length:21},()=>fresh.snapshot[0]))])assert.throws(()=>insert.run(key(4),'trash',raw,ts()),/bulk_snapshot|malformed JSON/);
+  for(const raw of ['null','[]','[1]','not-json',JSON.stringify([fresh.snapshot[0],fresh.snapshot[0]]),JSON.stringify(Array.from({length:51},(_,i)=>[i+1,...fresh.snapshot[0].slice(1)]))])assert.throws(()=>insert.run(key(4),'trash',raw,ts()),/bulk_snapshot|malformed JSON/);
   sql.exec("UPDATE post_bulk_quota SET job_count=4096");
   await assert.rejects(executeBulk(db,1,'trash',fresh.snapshot,ts(),key(5)),/bulk_unavailable/);
   sql.exec("UPDATE post_bulk_quota SET job_count=0");
@@ -115,6 +118,39 @@ test('bulk move binds destination and moves all selected posts atomically with f
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM attachments WHERE post_id=1 AND state='active'").get()!.n,1);
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='post.bulk_move'").get()!.n,3);
   await assert.rejects(executeBulk(db,1,'move',review.snapshot,issued,request,99),/bulk_unavailable/);
+ }finally{sql.close()}
+});
+test('full-page migration keeps existing move jobs and supports 50 atomic moves, deletes and restores',async()=>{
+ const {sql,db}=fixture('0061_bulk_post_move.sql');
+ try{
+  sql.exec("INSERT INTO boards(id,slug,group_id,name,list_level,read_level,download_level,secret_mode,upload_count,upload_bytes) SELECT 99,'move-target',group_id,'Target',list_level,read_level,download_level,1,upload_count,upload_bytes FROM boards WHERE id=2; WITH RECURSIVE n(i) AS (SELECT 4 UNION ALL SELECT i+1 FROM n WHERE i<51) INSERT INTO posts(id,board_id,author_id,title,body) SELECT i,2,2,'QA page '||i,'body' FROM n");
+  const old=await previewBulk(db,[51],'move',ts());assert.ok(old);
+  assert.equal(await executeBulk(db,1,'move',old.snapshot,ts(),key(1),99),true);
+  const saved=sql.prepare('SELECT * FROM post_bulk_jobs').all(),audit=sql.prepare('SELECT * FROM audit_log').all();
+  sql.exec(readFileSync(new URL('../migrations/0062_bulk_full_page.sql',import.meta.url),'utf8'));
+  assert.deepEqual(sql.prepare('SELECT * FROM post_bulk_jobs').all(),saved);
+  assert.deepEqual(sql.prepare('SELECT * FROM audit_log').all(),audit);
+  assert.equal(sql.prepare('SELECT job_count FROM post_bulk_quota').get()!.job_count,1);
+  assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(),[]);
+  const ids=Array.from({length:50},(_,i)=>i+1),plan=await previewBulk(db,ids,'move',ts());assert.ok(plan);
+  assert.equal(plan.snapshot.length,50);assert.ok((await bulkDestinations(db,ids)).some(b=>b.id===99));
+  assert.equal(await previewBulk(db,[...ids,51],'move',ts()),null);
+  sql.exec("UPDATE posts SET title='stale last row' WHERE id=50");
+  await assert.rejects(executeBulk(db,1,'move',plan.snapshot,ts(),key(2),99),/bulk_stale/);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM posts WHERE board_id=2').get()!.n,50);
+  const fresh=await previewBulk(db,ids,'move',ts());assert.ok(fresh);
+  assert.equal(await executeBulk(db,1,'move',fresh.snapshot,ts(),key(3),99),true);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM posts WHERE board_id=99').get()!.n,51);
+  const trash=await previewBulk(db,ids,'trash',ts());assert.ok(trash);
+  assert.equal(await executeBulk(db,1,'trash',trash.snapshot,ts(),key(4)),true);
+  assert.equal(sql.prepare('SELECT SUM(deleted) n FROM posts').get()!.n,50);
+  const restore=await previewBulk(db,ids,'restore',ts());assert.ok(restore);
+  assert.equal(await executeBulk(db,1,'restore',restore.snapshot,ts(),key(5)),true);
+  assert.equal(sql.prepare('SELECT SUM(deleted) n FROM posts').get()!.n,0);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM attachments WHERE post_id=1 AND state=\'active\'').get()!.n,1);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM comments WHERE post_id=1').get()!.n,1);
+  assert.equal(sql.prepare('SELECT job_count FROM post_bulk_quota').get()!.job_count,4);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM post_bulk_jobs').get()!.n,4);
  }finally{sql.close()}
 });
 test('permission comparison uses board visibility, member requirement, independent levels and disabled features',()=>{

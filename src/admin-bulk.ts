@@ -1,5 +1,6 @@
 import {hex,equal} from './security.ts';
-export const BULK_LIMIT=20,BULK_TTL=600,BULK_RETENTION=86400;
+// Match the maximum board page size and the administrator list size.
+export const BULK_LIMIT=50,BULK_SNAPSHOT_BYTES=8192,BULK_TTL=600,BULK_RETENTION=86400;
 export const BULK_ACTIONS=['trash','restore','pin','unpin','move'] as const;
 export type BulkAction=typeof BULK_ACTIONS[number];
 export type BulkSnapshot=[number,number,number,number,number,number,number,number];
@@ -18,7 +19,7 @@ export function selectedPosts(fields:Record<string,string>){
  return ids.length?ids.sort((a,b)=>a-b):null;
 }
 export function decodeSnapshot(raw:string):BulkSnapshot[]|null{
- if(raw.length>4096)return null;
+ if(raw.length>BULK_SNAPSHOT_BYTES)return null;
  let a:unknown;try{a=JSON.parse(raw);}catch{return null;}
  if(!Array.isArray(a)||a.length<1||a.length>BULK_LIMIT)return null;
  const ids=new Set<number>();

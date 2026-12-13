@@ -15,6 +15,7 @@ try{
  if(r.status!==0||r.error)throw Error('Remote export failed');
  ({db}=restoreTrustedDump(file));
  if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_bulk_post_moves'").get())db.exec(readFileSync(new URL('../migrations/0061_bulk_post_move.sql',import.meta.url),'utf8'));
+ if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='post_bulk_jobs' AND instr(sql,'BETWEEN 1 AND 50')>0").get())db.exec(readFileSync(new URL('../migrations/0062_bulk_full_page.sql',import.meta.url),'utf8'));
  db.exec('PRAGMA foreign_keys=ON');verifyDatabase(db);
  const admin=db.prepare("SELECT id FROM users WHERE role='admin' AND active=1 AND withdrawn_at IS NULL ORDER BY id LIMIT 1").get().id;
  const a=[admin,1,10],guest=[0,0,0];

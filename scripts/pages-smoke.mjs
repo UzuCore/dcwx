@@ -28,7 +28,7 @@ check('community layout is independent of admin console',home.body.includes('dat
 check('header search removed; full search remains reachable',!home.body.includes('class="header-search"')&&home.body.includes('href="/search"')&&(await get('/search')).status===200);
 check('public crowd layer is decorative and local',home.body.includes('class="public-crowd" aria-hidden="true"')&&home.body.includes('data-crowd-side="left"')&&home.body.includes('data-crowd-side="right"')&&home.body.includes('/crowd.js?v=12'));
 const css=await get('/style.css?v=console-34');check('static CSS served',css.status===200&&css.headers.get('content-type')?.includes('text/css'));check('static CSS cache policy',css.headers.get('cache-control')?.includes('max-age=300'));
-check('bulk selection script served',(await get('/board-bulk.js?v=1')).status===200);
+check('bulk selection script served',(await get('/board-bulk.js?v=2')).status===200);
 check('public navigation centered with intrinsic scroll width',home.body.includes('/style.css?v=console-34')&&/\.public-nav\{[^}]*width:max-content;min-width:100%;[^}]*justify-content:center;/.test(css.body));
 const adminCss=await get('/admin.css?v=1');check('admin-only CSS served',adminCss.status===200&&adminCss.headers.get('content-type')?.includes('text/css')&&adminCss.headers.get('cache-control')?.includes('max-age=300'));
 const brandAsset=await get('/dcwx-brand.svg?v=1');check('selected DCWX brand served as local SVG',brandAsset.status===200&&brandAsset.headers.get('content-type')?.includes('image/svg+xml')&&brandAsset.body.includes('viewBox="14 8 544 179"')&&!brandAsset.body.includes('<script'));
