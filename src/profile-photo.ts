@@ -30,3 +30,8 @@ export function decodeStoredPhoto(value:string,mime:string){
  if(value.length<32||value.length>43692||value.length%4!==0||!/^([A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))return null;
  try{const data=Uint8Array.from(atob(value),c=>c.charCodeAt(0));if(data.length>PHOTO_BYTES||btoa(String.fromCharCode(...data))!==value)return null;const info=inspectRaster(data);return info&&info.mime===mime&&info.width<=256&&info.height<=256?data:null;}catch{return null;}
 }
+// Private HTML carries the signed-in member's validated small photo, so
+// navigating to another page needs no second image request or async decode.
+export function accountAvatarMarkup(value?:string|null,mime?:string|null){
+ return value&&mime&&decodeStoredPhoto(value,mime)?'<img class="author-avatar" width="26" height="26" src="data:'+mime+';base64,'+value+'" alt="" decoding="sync">':'';
+}

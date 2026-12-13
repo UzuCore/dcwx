@@ -38,6 +38,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0054_compose_uploads.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0055_compose_upload_expiry.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0056_profile_photo_recovery.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0057_gallery_thumbnails.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO legacy_content_claims(source,source_id,user_id,actor_id) VALUES(?,?,?,1)').run(source,sourceId,target);
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprint(),before);
  for(const p of posts)assert.equal(db.prepare('SELECT author_id FROM posts WHERE id=?').get(p.id).author_id,target);

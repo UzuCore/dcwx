@@ -167,7 +167,10 @@ app.use('*',async(c,next)=>{
  if(!/^[a-f0-9]{64}$/.test(csrf)){csrf=randomToken();cookie(c,'cb_csrf',csrf,SESSION_TTL);}
  c.set('csrf',csrf);
  let v:Viewer|null=null;const session=getCookie(c,'cb_session');
- if(session&&/^[a-f0-9]{64}$/.test(session)){v=await one<Viewer>(c,'SELECT u.id,u.username,u.display_name,u.role,u.level,u.active,EXISTS(SELECT 1 FROM profile_photos f WHERE f.user_id=u.id) AS has_photo FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1',await digest(session),now());}
+ if(session&&/^[a-f0-9]{64}$/.test(session)){
+  const headerPhoto=!/^\/(?:media|thumbnail|profile-photo|legacy-author-photo|archive-image|compose-media|download)\//.test(c.req.path)&&!['image','script','style','font','video','audio'].includes(c.req.header('Sec-Fetch-Dest')||'');
+  v=await one<Viewer>(c,'SELECT u.id,u.username,u.display_name,u.role,u.level,u.active,f.user_id IS NOT NULL AS has_photo,CASE WHEN ?=1 THEN f.data_base64 END AS avatar_data,CASE WHEN ?=1 THEN f.mime END AS avatar_mime FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN profile_photos f ON f.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1',headerPhoto?1:0,headerPhoto?1:0,await digest(session),now());
+ }
  c.set('viewer',v);
  if(c.req.method==='POST'){
   if(!sameOrigin(c.req.header('Origin'),c.req.url))return error(c,'잘못된 요청 출처입니다.',403);
@@ -209,7 +212,8 @@ app.get('/',async c=>{
  const enabled=s.site_content_enabled==='1',config=homeConfig(s);
  const {banners,popups,menus,rows}=await loadHomeContent(c.env.DB,config,level(c),now(),enabled);
  const feed=homeFeed(config,rows);
- const boardList=groups.map(g=>'<section class="board-directory"><h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card directory-item" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span><span class="directory-arrow" aria-hidden="true">›</span></a>').join('')+'</div></section>').join('')||'<p>게시판이 없습니다.</p>';
+ const hiddenGroups=new Set((s.home_hidden_group_ids||'').slice(0,2000).split(',').filter(x=>/^[1-9][0-9]{0,15}$/.test(x)).map(Number));
+ const boardList=groups.filter(g=>!hiddenGroups.has(g.id)).map(g=>'<section class="board-directory"><h2>'+e(g.name)+'</h2><div class="cards">'+boards.filter(b=>b.group_id===g.id).map(b=>'<a class="card directory-item" href="/board/'+e(b.slug)+'"><strong>'+e(b.name)+'</strong><span class="muted">'+e(b.description)+'</span><span class="directory-arrow" aria-hidden="true">›</span></a>').join('')+'</div></section>').join('')||(!boards.length?'<p>게시판이 없습니다.</p>':'');
  return page(c,'커뮤니티',homePromotions(banners,popups)+(config.home_layout==='boards-first'?boardList+feed:feed+boardList),200,false,menus);
 });
 app.get('/faq',async c=>{
@@ -446,10 +450,11 @@ app.get('/board/:slug',async c=>{
  const firstLink=url+'?'+new URLSearchParams({q,category:cat,sort:order,mode});
  const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,sort:order,mode,...(order==='latest'?{cursor:direction+'.'+x.pinned+'.'+(live?x.created_at+'.':'')+x.id}:{})});
  const title=(x:Post)=>(x.secret?'<span class="notice">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+(x.comment_count?' <span class="comment-count">['+x.comment_count+']</span>':'')+(showViews&&!x.secret?' <span class="muted">조회 '+e(x.view_count)+'</span>':'');
- const galleryIds=bodyAllowed&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups g WHERE g.id=? AND g.members_only=0',b.group_id)?rows.filter(x=>!x.secret).slice(0,4).map(x=>x.id):[];
+ const galleryIds=bodyAllowed&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups g WHERE g.id=? AND g.members_only=0',b.group_id)?rows.filter(x=>!x.secret).map(x=>x.id):[];
  const galleryImages=galleryIds.length?await all<{id:number;post_id:number;thumbnail:number}>(c,galleryPreviewSql,JSON.stringify(galleryIds)):[];
- const preview=(id:number)=>{const img=galleryImages.find(x=>x.post_id===id);return img?'<img class="gallery-preview" loading="lazy" decoding="async" src="'+e(img.thumbnail?thumbnailPath(id,img.id):mediaPath(id,img.id))+'" alt="첨부 이미지 미리보기">':'';};
- const list=b.skin==='gallery'?'<div class="cards gallery-list">'+rows.map(x=>'<div class="card gallery-item">'+preview(x.id)+(x.pinned?'<span class="notice">공지</span> ':'')+'<strong>'+title(x)+'</strong><span class="muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div>').join('')+'</div>':table(['번호','제목','작성자','날짜'],rows.map(x=>[x.pinned?'<span class="notice">공지</span>':String(x.id),(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]),'board',rows.map(x=>!!x.pinned));
+ const galleryByPost=new Map(galleryImages.map(img=>[img.post_id,img]));
+ const preview=(x:Post)=>{const img=galleryByPost.get(x.id),href=url+'/post/'+x.id;return '<a class="gallery-cover" href="'+e(href)+'" aria-label="'+e(x.title)+'">'+(img?'<img class="gallery-preview" width="128" height="128" loading="lazy" decoding="async" src="'+e(img.thumbnail?thumbnailPath(x.id,img.id):mediaPath(x.id,img.id))+'" alt="">':'<span class="gallery-placeholder" aria-hidden="true">'+(x.secret?'비밀글':'이미지 없음')+'</span>')+'</a>';};
+ const list=b.skin==='gallery'?(rows.length?'<div class="cards gallery-list">'+rows.map(x=>'<article class="card gallery-item">'+preview(x)+'<div class="gallery-card-info">'+(x.pinned?'<span class="notice">공지</span> ':'')+'<strong>'+title(x)+'</strong><span class="gallery-meta muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div></article>').join('')+'</div>':'<p class="empty">게시글이 없습니다.</p>'):table(['번호','제목','작성자','날짜'],rows.map(x=>[x.pinned?'<span class="notice">공지</span>':String(x.id),(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]),'board',rows.map(x=>!!x.pinned));
  const categories=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
  const search='<form method="get" action="'+e(url)+'" class="board-search-form"><input type="hidden" name="category" value="'+e(cat)+'"><input type="hidden" name="sort" value="'+e(order)+'"><div class="form-grid">'+input('검색','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form>';
  const canWrite=(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c))||(!viewer(c)&&guestAllowed(b,'write',(await settings(c)).points_enabled==='1')&&await one(c,'SELECT 1 FROM board_groups WHERE id=? AND members_only=0',b.group_id));
@@ -470,7 +475,7 @@ app.get('/board/:slug/write',async c=>{
  if(!allow(c,b.list_level)||!allow(c,b.read_level)||!allow(c,b.write_level))return error(c,'글쓰기 권한이 없습니다.',403);
  const rich=editorEnabled(c.env,isAdmin(c)),id=randomToken().slice(0,32),canUpload=canComposeUpload(c,b)&&!!c.env.FILES,url='/board/'+b.slug+'/compose-uploads';
  const images:EditorImages|undefined=rich&&canUpload&&allow(c,b.download_level)?{postId:0,composeId:id,uploadUrl:url,items:[]}:undefined;
- const panel=canUpload?composePanel({url,composeId:id,count:b.upload_count,bytes:b.upload_bytes,images:allow(c,b.download_level)}):'';
+ const panel=canUpload?composePanel({url,composeId:id,count:b.upload_count,bytes:b.upload_bytes,images:allow(c,b.download_level),gallery:publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups WHERE id=? AND members_only=0',b.group_id)}):'';
  const markup=editor(b,token(c),undefined,isAdmin(c),rich,images,false,false,'',panel);
  return page(c,b.name+' 글쓰기',markup.replace('<div class="compose-actions">',draftTools(b.slug,0,id)+'<div class="compose-actions">'));
 });
@@ -703,7 +708,7 @@ app.get('/board/:slug/post/:id/edit',async c=>{
  const rich=editorEnabled(c.env,isAdmin(c)),historical=await historicalEdit(c,b,p);
  const canUpload=(!p.legacy_original||!!p.legacy_live)&&canComposeUpload(c,b)&&!!c.env.FILES,uploadUrl='/board/'+b.slug+'/post/'+p.id+'/attachments';
  const images:EditorImages={...historical.images,...(canUpload&&rich&&allow(c,b.download_level)?{uploadUrl}:{})};
- const panel=canUpload?composePanel({url:uploadUrl,count:b.upload_count,bytes:b.upload_bytes,gallery:b.skin==='gallery'&&b.gallery_preview===1&&!p.secret&&b.list_level===0&&b.read_level===0&&b.download_level===0&&allow(c,b.download_level),items:await attachmentList(c.env.DB,p.id)}):'';
+ const panel=canUpload?composePanel({url:uploadUrl,count:b.upload_count,bytes:b.upload_bytes,gallery:!p.secret&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups WHERE id=? AND members_only=0',b.group_id),items:await attachmentList(c.env.DB,p.id)}):'';
  const privacyEditable=p.author_id!==GUEST_AUTHOR&&!p.legacy_original&&!p.parent_post_id&&b.secret_mode===1&&!await one(c,'SELECT 1 FROM posts WHERE parent_post_id=? LIMIT 1',p.id)&&(!p.secret||!await one(c,'SELECT 1 FROM comments WHERE post_id=? AND author_id<>? LIMIT 1',p.id,p.author_id));
  return page(c,'글 수정',editor(b,token(c),historical.shown,isAdmin(c),rich,images,privacyEditable,false,'',panel));
 });

@@ -8,6 +8,18 @@ import {loadHomeContent} from '../src/home-page-data.ts';
 import {published,publishedMenu} from '../src/site-content.ts';
 import {layout,table} from '../src/views.ts';
 import {attachmentRows,attachmentTable} from '../src/attachment-view.ts';
+import {profilePhoto} from './fixtures/profile-photo.mjs';
+
+test('signed-in header embeds only the validated own avatar with stable dimensions',()=>{
+ const v={id:2,username:'member',display_name:'Member',role:'member' as const,level:2,active:1,has_photo:1,avatar_data:profilePhoto,avatar_mime:'image/webp'};
+ const avatar='src="data:image/webp;base64,'+profilePhoto+'"';
+ const page=layout('Home','',v,'token','DCWX',[]);
+ assert.ok(page.includes(avatar)&&page.includes('width="26" height="26"')&&page.includes('decoding="sync"'));
+ assert.ok(!page.includes('src="/profile-photo/2"'));
+ assert.ok(!layout('Home','',null,'token','DCWX',[]).includes(avatar));
+ assert.ok(!layout('Home','',{...v,avatar_mime:'image/svg+xml'},'token','DCWX',[]).includes('src="data:image/'));
+ assert.ok(!layout('Home','',{...v,avatar_data:'invalid'},'token','DCWX',[]).includes('src="data:image/'));
+});
 
 test('selected DCWX logo preserves the site-name setting and admin layout',()=>{
  const home=layout('Home','',null,'token','DCWX',[]);

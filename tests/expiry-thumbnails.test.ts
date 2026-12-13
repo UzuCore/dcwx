@@ -101,6 +101,19 @@ test('thumbnail validates bounded static WebP and current public gallery rules, 
  assert.deepEqual(gallery.all('[1]').map(x=>({...x})),[{id:2,post_id:1,thumbnail:1}]);
  assert.equal(db.prepare('SELECT bytes FROM attachments WHERE id=2').get()!.bytes,300000);
  assert.ok(publicGalleryEnabled(db.prepare('SELECT * FROM boards WHERE id=2').get() as any,false));
+ // Public gallery derivatives do not expose the original to guests.
+ db.exec("UPDATE boards SET download_level=2 WHERE id=2");
+ assert.ok(publicGalleryEnabled(db.prepare('SELECT * FROM boards WHERE id=2').get() as any,false));
+ assert.equal(get.get(2,1)!.bytes,data.length);
+ assert.deepEqual(gallery.all('[1]').map(x=>({...x})),[{id:2,post_id:1,thumbnail:1}]);
+ db.exec("DELETE FROM attachment_thumbnails WHERE attachment_id=2");
+ assert.deepEqual(gallery.all('[1]'),[]);
+ assert.equal(save()!.attachment_id,2);
+ db.exec("UPDATE posts SET secret=1 WHERE id=1");
+ assert.equal(get.get(2,1),undefined);assert.deepEqual(gallery.all('[1]'),[]);
+ db.exec("UPDATE posts SET secret=0 WHERE id=1;UPDATE boards SET read_level=2 WHERE id=2");
+ assert.equal(get.get(2,1),undefined);assert.deepEqual(gallery.all('[1]'),[]);
+ db.exec("UPDATE boards SET read_level=0 WHERE id=2");
  db.exec("UPDATE boards SET read_cost=1 WHERE id=2;UPDATE settings SET value='1' WHERE key='points_enabled'");
  assert.equal(get.get(2,1),undefined);assert.equal(save(2,1),undefined);
  db.exec("UPDATE boards SET read_cost=0 WHERE id=2;UPDATE posts SET deleted=1 WHERE id=1");

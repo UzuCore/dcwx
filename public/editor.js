@@ -24,7 +24,7 @@
   language_load:false,
   skin:dark?'oxide-dark':'oxide',
   content_css:dark?'dark':'default',
-  content_style:':root{color-scheme:light;--editor-bg:#fffdf8;--editor-text:#24231e;--editor-link:#315b94}:root[data-cb-mode="dark"]{color-scheme:dark;--editor-bg:#2b2a26;--editor-text:#f4f0e6;--editor-link:#a7c8f1}body{background-color:var(--editor-bg);color:var(--editor-text);font-family:system-ui,-apple-system,Segoe UI,Malgun Gothic,sans-serif;font-size:14px;line-height:1.6}a{color:var(--editor-link)}',
+  content_style:':root{color-scheme:light;--editor-bg:#fffdf8;--editor-text:#24231e;--editor-link:#ae3028}:root[data-cb-mode="dark"]{color-scheme:dark;--editor-bg:#2b2a26;--editor-text:#f4f0e6;--editor-link:#ff9e90}body{background-color:var(--editor-bg);color:var(--editor-text);font-family:system-ui,-apple-system,Segoe UI,Malgun Gothic,sans-serif;font-size:14px;line-height:1.6}a{color:var(--editor-link)}',
   promotion:false,
   branding:false,
   menubar:false,

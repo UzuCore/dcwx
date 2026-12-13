@@ -46,6 +46,8 @@ check('photo upload',(await req(owner,'/account/photo',{photo:profilePhoto,user_
 const own=await req(owner,media);
 check('own photo exact bytes, MIME and cache policy',own.status===200&&own.type==='image/webp'&&own.bytes.equals(Buffer.from(profilePhoto,'base64'))&&own.cache.includes('no-store')&&own.policy==='same-origin');
 check('private photo denied to all other visitors',(await req(guest,media)).status===404&&(await req(other,media)).status===404&&(await req(admin,media)).status===404);
+const avatar='src="data:image/webp;base64,'+profilePhoto+'"';
+check('header avatar arrives with each signed-in page instead of an image request',(await req(owner,'/')).body.includes(avatar)&&(await req(owner,'/board/free')).body.includes(avatar)&&!(await req(guest,'/')).body.includes(avatar)&&!(await req(other,'/')).body.includes(avatar));
 check('private profile hidden',(await req(guest,'/member/'+id)).status===404);
 check('explicitly publish profile',(await req(owner,'/account',{display_name:data.display_name,bio:'QA bio',profile_public:'1'})).status===303);
 check('public photo and profile visible',(await req(guest,media)).status===200&&(await req(guest,'/member/'+id)).body.includes('src="'+media+'"'));
@@ -53,6 +55,7 @@ check('hide profile again',(await req(owner,'/account',{display_name:data.displa
 check('replace existing photo',(await req(owner,'/account/photo',{photo:profilePhoto})).status===303);
 check('photo quota exactly one',(await req(admin,'/admin/profile-photos')).body.includes('1 / 512'));
 check('delete own photo',(await req(owner,'/account/photo/delete',{})).status===303&&(await req(owner,media)).status===404);
+check('deleted avatar disappears immediately without cache',(await req(owner,'/')).body.includes(avatar)===false);
 check('photo quota released',(await req(admin,'/admin/profile-photos')).body.includes('0 / 512'));
 check('restore private QA photo for backup',(await req(owner,'/account/photo',{photo:profilePhoto})).status===303);
 const catalog='/admin/popular-search';

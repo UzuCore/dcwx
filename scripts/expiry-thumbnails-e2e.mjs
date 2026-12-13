@@ -67,6 +67,9 @@ if(process.argv.includes('--settlement')){
  const view=await req(guest,thumb);check('public derivative bytes and safe headers',view.status===200&&view.type==='image/webp'&&view.bytes.equals(Buffer.from(profilePhoto,'base64'))&&view.cache.includes('no-store')&&view.corp==='same-origin');
  check('cross site embed blocked',(await req(guest,thumb,undefined,{headers:{'Sec-Fetch-Site':'cross-site'}})).status===404);
  check('gallery prefers derivative',(await req(guest,'/board/qa-gallery')).body.includes('src="'+thumb+'"'));
+ check('download restriction still permits only the published derivative',(await req(admin,'/admin/boards/'+bid,{...board,download_level:'2'})).status===303&&(await req(guest,thumb)).status===200&&(await req(guest,a.location)).status===404&&(await req(guest,'/board/qa-gallery')).body.includes('src="'+thumb+'"'));
+ check('original remains intact for authorized member',(await req(member,a.location)).bytes.equals(raw));
+ check('restore original download policy',(await req(admin,'/admin/boards/'+bid,board)).status===303);
  check('turn off preview hides derivative',(await req(admin,'/admin/board-policy/'+bid,{...rules,gallery_preview:'0'})).status===303&&(await req(guest,thumb)).status===404);
  check('original remains accessible when preview off',(await req(guest,a.location)).bytes.equals(raw));
  check('enable preview again',(await req(admin,'/admin/board-policy/'+bid,rules)).status===303&&(await req(guest,thumb)).status===200);
