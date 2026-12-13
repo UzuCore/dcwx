@@ -28,7 +28,8 @@ export function fitCrowdShadow(sun,halfW,halfH){
  Object.assign(camera,{left:left-1,right:right+1,bottom:bottom-1,top:top+1,near:Math.max(.1,near-2),far:far+2});
  camera.updateProjectionMatrix();
 }
-export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>new Map(),draw(){},dispose(){}}),separate=()=>{}){
+const quietTalk=()=>({step:()=>new Map(),draw(){},dispose(){}});
+export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separate=()=>{},headerRegions=null){
  const canvas=document.createElement('canvas');canvas.setAttribute('data-crowd-webgl','');canvas.setAttribute('aria-hidden','true');
  let renderer,resources,floorGeometry,floorMaterial,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
  const lost=event=>{event.preventDefault();if(!disposed)onLost()};
@@ -53,20 +54,23 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
   scene.add(new AmbientLight(0xffffff,1.25));
   const sun=new DirectionalLight(0xfff7e8,1.45);
   sun.position.set(...crowdSunPosition);sun.castShadow=true;
-  sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-.00018;sun.shadow.normalBias=.025;sun.shadow.radius=1.4;
+  const header=side>=2;
+  sun.shadow.mapSize.set(header?512:1024,header?512:1024);sun.shadow.bias=-.00018;sun.shadow.normalBias=.025;sun.shadow.radius=1.4;
   scene.add(sun,sun.target);
   const floor=new Mesh(floorGeometry,floorMaterial);
   floor.rotation.x=-Math.PI/2;floor.position.y=-.025;floor.receiveShadow=true;floor.frustumCulled=false;floor.renderOrder=-2;scene.add(floor);
   const contacts=new InstancedMesh(resources.shadowGeometry,resources.shadowMaterial,12);
   contacts.count=0;contacts.instanceMatrix.setUsage(DynamicDrawUsage);contacts.frustumCulled=false;contacts.renderOrder=-1;
   scene.add(contacts);
-  return {scene,camera,sun,floor,contacts,people:[],talk:createTalk(side),side,x:0,w:0,h:0};
+  return {scene,camera,sun,floor,contacts,people:[],talk:header?quietTalk():createTalk(side),side,header,x:0,y:0,w:0,h:0,visible:!header};
  };
  worlds=[makeWorld(0),makeWorld(1)];
+ if(headerRegions)worlds.push(makeWorld(2),makeWorld(3));
+ const marginFor=(world,scale)=>Math.min(world.header?Math.max(44,26*scale+6):26*scale+6,world.w/2,world.h/2);
  function makeWalker(world,index,count){
   const prior=saved[world.side]?.[index],shirt=prior?prior.shirt:walkerShirt(index),color=prior?.color??(index===1?1:shirt===null?chooseColor():Math.random()<.25?1:0),person=createPerson(resources,color,shirt,false),scale=prior?.scale??random(.90,1.13);
   person.group.scale.setScalar(scale);
-  const margin=Math.min(26*scale+6,world.w/2,world.h/2),angle=random(0,Math.PI*2);
+  const margin=marginFor(world,scale),angle=world.header?(index%2?Math.PI:0)+random(-.3,.3):random(0,Math.PI*2);
   const p={...person,color,scale,x:clamp(prior?prior.x*world.w:random(margin,Math.max(margin,world.w-margin)),margin,world.w-margin),y:clamp(prior?prior.y*world.h:(index+.5)*world.h/count+random(-22,22),margin,world.h-margin),angle:prior?.angle??angle,heading:prior?.heading??angle,speed:prior?.speed??random(12,24),phase:prior?.phase??Math.random(),amount:prior?.amount??1,rest:prior?.rest??0,until:prior?.until??random(3,8)};
   world.scene.add(person.group);return p;
  }
@@ -84,25 +88,41 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
   const groundHalfH=halfH/vertical;
   world.floor.scale.set(halfW*2+4,groundHalfH*2+4,1);
   fitCrowdShadow(world.sun,halfW,groundHalfH);
-  const count=w<64||h<180?0:clamp(Math.round(w*h/30000),2,12);
+  const count=world.header?(w<100||h<88?0:clamp(Math.round(w*h/18000),1,3)):(w<64||h<180?0:clamp(Math.round(w*h/30000),2,12));
   while(world.people.length>count){const p=world.people.pop();world.scene.remove(p.group);p.dispose()}
-  for(const p of world.people){const margin=Math.min(26*p.scale+6,w/2,h/2);p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,margin,h-margin);place(world,p)}
+  for(const p of world.people){const margin=marginFor(world,p.scale);p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,margin,h-margin);place(world,p)}
   while(world.people.length<count){const p=makeWalker(world,world.people.length,count);world.people.push(p);place(world,p)}
+ }
+ // Header rectangles follow document scrolling while the exterior gutters
+ // remain fixed. Scrolling only moves the viewport; it does not rebuild
+ // geometry, reset walkers, or refit their shadow cameras.
+ function syncHeader(){
+  if(!headerRegions||disposed||!width||!height)return false;
+  const regions=headerRegions();let changed=false;
+  for(let i=0;i<2;i++){
+   const w=worlds[i+2],r=regions[i]??{x:0,y:0,w:0,h:0};
+   const visible=r.w>=100&&r.h>=88&&r.y+r.h>0&&r.y<height;
+   changed=changed||w.x!==r.x||w.y!==r.y||w.visible!==visible||w.w!==r.w||w.h!==r.h;
+   if(w.w!==r.w||w.h!==r.h){if(w.people.length)snapshot();sizeWorld(w,r.x,r.w,r.h)}
+   w.x=r.x;w.y=r.y;w.visible=visible;
+  }
+  return changed;
  }
  function resize(){
   const bounds=layer.getBoundingClientRect(),shell=document.querySelector('.public-shell')?.getBoundingClientRect();
   const nextWidth=Math.floor(bounds.width),nextHeight=Math.floor(bounds.height);
   if(!nextWidth||!nextHeight||!shell)return;
-  // One shared WebGL2 context. Only the two exterior scissor rectangles
-  // are rendered. The center is cleared transparent and stays untouched.
+  // One shared context for the exterior gutters and the two safe header
+  // rectangles. The logo, navigation, controls and reading area stay clear.
   const gutterLeft=Math.max(0,Math.floor(shell.left-bounds.left)),gutterRight=Math.max(0,Math.floor(bounds.right-shell.right));
   const nextRatio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(1900000/(nextWidth*nextHeight)));
-  if(nextWidth===width&&nextHeight===height&&nextRatio===pixelRatio&&gutterLeft===worlds[0].w&&gutterRight===worlds[1].w)return;
+  if(nextWidth===width&&nextHeight===height&&nextRatio===pixelRatio&&gutterLeft===worlds[0].w&&gutterRight===worlds[1].w){if(syncHeader())render(0);return}
   if(worlds.some(w=>w.people.length))snapshot();
   width=nextWidth;height=nextHeight;pixelRatio=nextRatio;
   renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);
   sizeWorld(worlds[0],0,gutterLeft,height);
   sizeWorld(worlds[1],width-gutterRight,gutterRight,height);
+  syncHeader();
   render(0);
  }
  function update(world,dt){
@@ -113,7 +133,7 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
     p.heading+=turn(p.heading,talking.get(p))*Math.min(1,dt*6);
     p.amount*=Math.max(0,1-dt*9);if(p.amount<.005)p.amount=0;continue;
    }
-   const margin=Math.min(26*p.scale+6,world.w/2,world.h/2);
+   const margin=marginFor(world,p.scale);
    if(p.rest>0)p.rest=Math.max(0,p.rest-dt);
    else if((p.until-=dt)<=0){
     p.until=random(3.5,9);p.angle+=random(-1.2,1.2);
@@ -128,7 +148,7 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
    p.x=clamp(nx,margin,world.w-margin);p.y=clamp(ny,margin,world.h-margin);
    p.phase=(p.phase+dt*(.75+p.speed*.019)*p.amount)%1;
   }
-  if(dt>0){separate(world.people,world.w,world.h,talking,dt);for(const p of world.people)place(world,p)}
+  if(dt>0){separate(world.people,world.w,world.h,talking,dt);for(const p of world.people){if(world.header){const m=marginFor(world,p.scale);p.x=clamp(p.x,m,world.w-m);p.y=clamp(p.y,m,world.h-m)}place(world,p)}}
   world.talk.draw(world.w,world.h);
  }
  function render(dt){
@@ -136,12 +156,14 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
   renderer.setScissorTest(false);renderer.setViewport(0,0,width,height);renderer.clear(true,true,false);
   renderer.setScissorTest(true);
   for(const w of worlds){
-   if(!w.people.length||!w.w){w.talk.step(w.people,0);w.talk.draw(w.w,w.h);continue}
+   if(!w.visible||!w.people.length||!w.w){w.talk.step(w.people,0);w.talk.draw(w.w,w.h);continue}
    update(w,dt);
    w.contacts.count=w.people.length;
    for(let i=0;i<w.people.length;i++)w.contacts.setMatrixAt(i,contactShadowMatrix(w.people[i].group,matrix));
    w.contacts.instanceMatrix.needsUpdate=true;
-   renderer.setViewport(w.x,0,w.w,w.h);renderer.setScissor(w.x,0,w.w,w.h);renderer.render(w.scene,w.camera);
+   const y=height-w.y-w.h,clipY=Math.max(0,y),clipTop=Math.min(height,y+w.h);
+   if(clipTop<=clipY)continue;
+   renderer.setViewport(w.x,y,w.w,w.h);renderer.setScissor(w.x,clipY,w.w,clipTop-clipY);renderer.render(w.scene,w.camera);
   }
   renderer.setScissorTest(false);
  }
@@ -155,5 +177,5 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=()=>({step:()=>ne
   for(const w of worlds){w.talk.dispose();for(const p of w.people)p.dispose();w.contacts.dispose();w.sun.shadow.dispose();w.scene.clear();w.people.length=0}
   resources.dispose();floorGeometry.dispose();floorMaterial.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();worlds=[];
  }
- return {resize,render,snapshot,dispose};
+ return {resize,render,snapshot,syncHeader,dispose};
 }

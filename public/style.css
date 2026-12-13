@@ -333,11 +333,12 @@ html[data-ui="public"] .card{padding:19px;background:var(--cb-card);border-radiu
 html[data-ui="public"] .metric::after{display:none}
 html[data-ui="public"] .metric{background:var(--cb-card)}
 html[data-ui="public"] footer{text-align:left;padding-block:4px 24px;width:var(--cb-public-frame);margin-inline:auto}
-/* Both canvases are confined to the exterior gutters, never the reading area. */
+/* One scene spans the exterior gutters and safe empty header rectangles. */
 .public-crowd{display:none;position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;user-select:none}
 .public-crowd canvas{position:absolute;top:0;bottom:0;width:max(0px,calc((100% - var(--cb-public-frame))/2));height:100%;display:block;pointer-events:none}
 .public-crowd canvas[data-crowd-side="left"]{left:0}
 .public-crowd canvas[data-crowd-side="right"]{right:0}
+.public-crowd canvas[data-crowd-header]{bottom:auto}
 .public-crowd canvas[data-crowd-webgl]{left:0;width:100%;height:100%}
 .public-crowd[data-crowd-renderer="three"] canvas[data-crowd-side]{display:none}
 .crowd-talk-area{position:absolute;inset-block:0;width:max(0px,calc((100% - var(--cb-public-frame))/2));overflow:hidden;pointer-events:none;z-index:1}

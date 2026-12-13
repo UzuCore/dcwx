@@ -8,7 +8,7 @@
  const layer=sides[0].parentElement;
  let paused=false,alive=true,frame=0,last=0,worlds=[],threeWorld=null,threeModule=null,loading=false,failed=false;
  try{paused=localStorage.getItem(key)==='1'}catch{}
- const stateKey='cb-crowd-state-v1';
+ const stateKey='cb-crowd-state-v1',headerStateKey='cb-crowd-header-v1';
  function validWalker(p){
   if(!p||!Number.isInteger(p.color)||p.color<0||p.color>4||!(p.shirt===null||Number.isInteger(p.shirt)&&p.shirt>=0&&p.shirt<4))return null;
   // Migrate the four previous shirt colors to black without resetting walkers.
@@ -17,27 +17,40 @@
   for(const k of ['angle','heading'])if(Math.abs(out[k])>Math.PI*8)out[k]=Math.atan2(Math.sin(out[k]),Math.cos(out[k]));
   return out;
  }
- function readState(){
+ function readPair(key,limit){
   try{
-   const raw=sessionStorage.getItem(stateKey);if(!raw||raw.length>16000)return [];
+   const raw=sessionStorage.getItem(key);if(!raw||raw.length>16000)return [[],[]];
    const v=JSON.parse(raw);
-   if(!Array.isArray(v)||v.length!==2)return [];
-   return v.map(a=>Array.isArray(a)&&a.length<=12?a.map(validWalker).filter(Boolean):[]);
-  }catch{return []}
+   if(!Array.isArray(v)||v.length!==2)return [[],[]];
+   return v.map(a=>Array.isArray(a)&&a.length<=limit?a.map(validWalker).filter(Boolean):[]);
+  }catch{return [[],[]]}
  }
+ const readState=()=>[...readPair(stateKey,12),...readPair(headerStateKey,3)];
  let roster=readState();
  function remember(){
   if(threeWorld)roster=threeWorld.snapshot();
   else if(worlds.length){
    for(const w of worlds){
-    const side=w.canvas.dataset.crowdSide==='right'?1:0;
+    const side=w.side;
     const active=w.people.map(p=>({color:p.color,shirt:p.shirt,scale:p.size/37,x:p.x/w.w,y:p.y/w.h,angle:p.angle,heading:p.angle,speed:p.speed,phase:p.phase/PHASES,amount:p.rest>0?0:1,rest:p.rest,until:p.until}));
     roster[side]=[...active,...(roster[side]??[]).slice(active.length)];
    }
   }
-  if(roster.length===2)try{sessionStorage.setItem(stateKey,JSON.stringify(roster))}catch{}
+  if(roster.length>=2)try{sessionStorage.setItem(stateKey,JSON.stringify(roster.slice(0,2)));if(roster.length===4)sessionStorage.setItem(headerStateKey,JSON.stringify(roster.slice(2)))}catch{}
  }
  const random=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ // Only the unobstructed space on either side of the logo is a walking
+ // area. Rectangles are in viewport coordinates, like the fixed canvas.
+ function headerRegions(){
+  const header=document.querySelector('header'),brand=header?.querySelector('.brand'),account=header?.querySelector('.account'),nav=header?.querySelector('nav');
+  if(!brand||!account||!nav)return [];
+  const frame=header.getBoundingClientRect(),logo=brand.getBoundingClientRect(),controls=account.getBoundingClientRect(),menu=nav.getBoundingClientRect(),bounds=layer.getBoundingClientRect();
+  const y=Math.ceil(Math.max(frame.top,logo.top+4)-bounds.top),bottom=Math.floor(Math.min(logo.bottom-4,menu.top-8)-bounds.top);
+  const h=Math.max(0,bottom-y);
+  const region=(left,right)=>{const x=Math.ceil(left-bounds.left),w=Math.max(0,Math.floor(right-bounds.left)-x);return {x,y,w,h}};
+  return [region(frame.left+8,logo.left-12),region(logo.right+12,Math.min(frame.right-8,controls.left-12))];
+ }
+ const quietTalk=()=>({step:()=>new Map(),draw(){},dispose(){}});
  // Gentle ground-plane separation. Do not push a talking pair apart;
  // other walkers move around them. A fixed index tie-break resolves
  // exact overlaps without introducing random jitter.
@@ -198,23 +211,45 @@
   sprites.set(id,canvas);return canvas;
  }
  function makePerson(w,h,index,count,side){
-  const prior=roster[side]?.[index],size=prior?prior.scale*37:random(33,42),margin=Math.min(size*.55+5,w/2,h/2);
+  const prior=roster[side]?.[index],size=prior?prior.scale*37:random(33,42),margin=Math.min(side>=2?40:size*.55+5,w/2,h/2);
   const y=clamp(prior?prior.y*h:(index+.5)*h/count+random(-28,28),margin,h-margin);
   const roll=Math.random(),shirt=prior?prior.shirt:index%2===0?0:null,color=prior?.color??(index===1?1:shirt!==null?roll<.25?1:0:roll<.68?0:roll<.81?1:roll<.89?2:roll<.96?3:4);
-  return {x:clamp(prior?prior.x*w:random(margin,Math.max(margin,w-margin)),margin,w-margin),y,size,palette:shirt!==null?5+Number(color===1):color,color,shirt,angle:prior?.heading??random(0,Math.PI*2),speed:prior?.speed??random(10,21),phase:prior?prior.phase*PHASES:random(0,8),until:prior?.until??random(2,7),rest:prior?.rest??0};
+  return {x:clamp(prior?prior.x*w:random(margin,Math.max(margin,w-margin)),margin,w-margin),y,size,palette:shirt!==null?5+Number(color===1):color,color,shirt,angle:prior?.heading??(side>=2?(index%2?Math.PI:0)+random(-.3,.3):random(0,Math.PI*2)),speed:prior?.speed??random(10,21),phase:prior?prior.phase*PHASES:random(0,8),until:prior?.until??random(2,7),rest:prior?.rest??0};
  }
- function createWorld(canvas){
+ function createWorld(canvas,side){
   const {width:w,height:h}=canvas.getBoundingClientRect();
-  if(w<65||h<180)return null;
+  if(side>=2?(w<100||h<88):(w<65||h<180))return null;
   const scale=Math.min(devicePixelRatio||1,1.5,Math.sqrt(950000/(w*h)));
   canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
   const g=canvas.getContext('2d',{alpha:true});if(!g)return null;
   g.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
-  const count=clamp(Math.round(w*h/30000),2,12);
-  const side=canvas.dataset.crowdSide==='right'?1:0;
-  return {canvas,g,w,h,talk:createTalk(side),people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count,side))};
+  const count=side>=2?clamp(Math.round(w*h/18000),1,3):clamp(Math.round(w*h/30000),2,12);
+  return {canvas,g,w,h,side,visible:true,talk:side>=2?quietTalk():createTalk(side),people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count,side))};
+ }
+ function positionHeader(canvas,r){
+  canvas.style.left=r.x+'px';canvas.style.top=r.y+'px';canvas.style.width=r.w+'px';canvas.style.height=r.h+'px';
+ }
+ function makeHeaderWorlds(){
+  return headerRegions().flatMap((r,i)=>{
+   if(r.w<100||r.h<88)return [];
+   const canvas=document.createElement('canvas');canvas.dataset.crowdHeader=String(i);canvas.setAttribute('aria-hidden','true');
+   positionHeader(canvas,r);layer.appendChild(canvas);
+   const world=createWorld(canvas,i+2);if(!world){canvas.remove();return []}
+   world.visible=r.y+r.h>0&&r.y<innerHeight;return [world];
+  });
+ }
+ function sync2dHeader(){
+  const regions=headerRegions();
+  for(const w of worlds){
+   if(w.side<2)continue;
+   const r=regions[w.side-2];
+   if(!r||r.w!==w.w||r.h!==w.h){refresh();return}
+   positionHeader(w.canvas,r);const wasVisible=w.visible;w.visible=r.y+r.h>0&&r.y<innerHeight;
+   if(w.visible&&!wasVisible)advance(w,0);
+  }
  }
  function advance(world,dt){
+  if(!world.visible)return;
   const {people,w,h,g}=world;
   const talking=world.talk.step(people,dt);
   for(const p of people){
@@ -222,7 +257,7 @@
    if(p.rest>0){p.rest=Math.max(0,p.rest-dt);continue}
    p.until-=dt;
    if(p.until<=0){p.until=random(3.5,9);p.angle+=random(-1.15,1.15);if(Math.random()<.23){p.rest=random(.8,2.8);continue}}
-   const margin=Math.min(p.size*.55+5,w/2,h/2),dx=Math.cos(p.angle)*p.speed*dt,dy=Math.sin(p.angle)*p.speed*dt*.75;
+   const margin=Math.min(world.side>=2?40:p.size*.55+5,w/2,h/2),dx=Math.cos(p.angle)*p.speed*dt,dy=Math.sin(p.angle)*p.speed*dt*.75;
    const nx=p.x+dx,ny=p.y+dy;
    if(nx<margin||nx>w-margin)p.angle=Math.PI-p.angle;
    if(ny<margin||ny>h-margin)p.angle=-p.angle;
@@ -230,6 +265,7 @@
    p.phase=(p.phase+dt*(4.2+p.speed*.13))%PHASES;
   }
   separate(people,w,h,talking,dt);
+  if(world.side>=2){const m=Math.min(40,w/2,h/2);for(const p of people){p.x=clamp(p.x,m,w-m);p.y=clamp(p.y,m,h-m)}}
   g.clearRect(0,0,w,h);
   // The long shadows all point in the same world-space light direction.
   for(const p of people){
@@ -254,7 +290,7 @@
  }
  function start(){if(!frame&&running())frame=requestAnimationFrame(tick)}
  function release3d(){const previous=threeWorld;threeWorld=null;previous?.dispose();delete layer.dataset.crowdRenderer}
- function clear2d(){for(const w of worlds)w.talk.dispose();worlds=[];sprites.clear();for(const c of sides){c.width=1;c.height=1}}
+ function clear2d(){for(const w of worlds){w.talk.dispose();if(w.side>=2){w.canvas.width=1;w.canvas.height=1;w.canvas.remove()}}worlds=[];sprites.clear();for(const c of sides){c.width=1;c.height=1}}
  function fallback(){remember();failed=true;release3d();refresh()}
  function load3d(){
   if(loading)return;loading=true;
@@ -271,12 +307,12 @@
   if(!failed){
    if(!threeModule){load3d();return}
    try{
-    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster,createTalk,separate);clear2d();layer.dataset.crowdRenderer='three'}
+    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster,createTalk,separate,headerRegions);clear2d();layer.dataset.crowdRenderer='three'}
     threeWorld.resize();start();return;
    }catch{failed=true;release3d()}
   }
   layer.dataset.crowdRenderer='2d';
-  remember();clear2d();worlds=sides.map(createWorld).filter(Boolean);
+  remember();clear2d();worlds=[...sides.map(createWorld).filter(Boolean),...makeHeaderWorlds()];
   for(const w of worlds)advance(w,0);
   start();
  }
@@ -285,8 +321,18 @@
   toggle.setAttribute('aria-pressed',String(paused));toggle.textContent=paused?'배경 움직임 켜기':'배경 움직임 끄기';
   if(paused){stop();remember()}else start();
  });
- let resize=0;
- addEventListener('resize',()=>{if(resize)cancelAnimationFrame(resize);resize=requestAnimationFrame(()=>{resize=0;refresh()})});
+ let resize=0,scrollFrame=0;
+ const scheduleResize=()=>{if(!alive||(!eligible.matches&&!threeWorld&&!worlds.length))return;if(resize)cancelAnimationFrame(resize);resize=requestAnimationFrame(()=>{resize=0;refresh()})};
+ addEventListener('resize',scheduleResize);
+ addEventListener('scroll',()=>{
+  if(!alive||!eligible.matches||document.hidden||scrollFrame)return;
+  scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;if(threeWorld){try{if(threeWorld.syncHeader?.()&&!frame)threeWorld.render(0)}catch{fallback()}}else sync2dHeader()});
+ },{passive:true});
+ // Fonts, responsive layout and account text may alter the free rectangles.
+ if(typeof ResizeObserver!=='undefined'){
+  const observer=new ResizeObserver(scheduleResize);
+  for(const el of document.querySelectorAll('header .brand,header .account,header nav'))observer.observe(el);
+ }
  eligible.addEventListener('change',refresh);
  // A hidden tab may have been resized without delivering its animation
  // callback. Recalculate the current gutters before resuming rendering.
@@ -294,10 +340,11 @@
   if(document.hidden){stop();remember();return}
   if(!eligible.matches||!alive||!threeWorld&&!worlds.length){refresh();return}
   if(threeWorld){try{threeWorld.resize();start()}catch{fallback()}return}
+  sync2dHeader();
   if(worlds.some(w=>{const r=w.canvas.getBoundingClientRect();return r.width!==w.w||r.height!==w.h})){refresh();return}
   start();
  });
- addEventListener('pagehide',()=>{remember();alive=false;stop();if(resize)cancelAnimationFrame(resize);resize=0;release3d();clear2d()});
+ addEventListener('pagehide',()=>{remember();alive=false;stop();if(resize)cancelAnimationFrame(resize);if(scrollFrame)cancelAnimationFrame(scrollFrame);resize=scrollFrame=0;release3d();clear2d()});
  addEventListener('pageshow',event=>{if(event.persisted){roster=readState();try{paused=localStorage.getItem(key)==='1'}catch{}alive=true;refresh()}});
  refresh();
 })();
