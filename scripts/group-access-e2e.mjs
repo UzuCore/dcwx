@@ -62,7 +62,7 @@ check('allowed member board/post',(await req(member,'/board/qa-gated')).status==
 check('allowed member search',(await req(member,'/search?q='+marker)).body.includes('href="'+post+'"'));
 check('allowed member original media',(await req(member,a.location)).bytes.equals(raw));
 check('public feed still omits restricted group content',!(await req(member,'/')).body.includes(marker));
-check('allowed member reply form',(await req(member,'/board/qa-gated/write?reply_to='+pid)).status===200);
+check('post reply form disabled even for allowed member',(await req(member,'/board/qa-gated/write?reply_to='+pid)).status===403);
 check('no derivative even for allowed member',(await req(member,thumb)).status===404);
 check('grant revoked',(await req(admin,group+'/revoke',{user_id:mid})).status===303&&(await req(member,post)).status===403&&(await req(member,a.location)).status===404);
 check('admin maintains access',(await req(admin,post)).body.includes(marker));

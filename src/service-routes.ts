@@ -163,13 +163,13 @@ export function mountServiceRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,
   const ids=selectedBoards(c.get('fields')),p=authorPolicy(c.get('fields')),uid=viewer(c)!.id;
   if(!ids||!p||field(c,'confirm')!=='1')return error(c,'선택 게시판 및 정책을 확인하세요.');
   if(!await rate(c,'board-policy-batch:'+uid,20,3600))return error(c,'요청이 너무 많습니다.',429);
-  const raw=JSON.stringify(ids),r=await c.env.DB.batch([stmt(c,'UPDATE boards SET body_min=?,body_max=?,write_template=?,edit_comment_limit=?,delete_comment_limit=?,search_enabled=?,gallery_preview=?,reply_enabled=?,extra_label_1=?,extra_label_2=? WHERE id IN (SELECT value FROM json_each(?)) AND (SELECT COUNT(*) FROM boards WHERE id IN (SELECT value FROM json_each(?)))=? AND '+adminGuard,p.body_min,p.body_max,p.write_template,p.edit_comment_limit,p.delete_comment_limit,p.search_enabled,p.gallery_preview,p.reply_enabled,p.extra_label_1,p.extra_label_2,raw,raw,ids.length,uid),stmt(c,"INSERT INTO audit_log(actor_id,action,target) SELECT ?,'board.policy_batch',? WHERE changes()=?",uid,ids.join(','),ids.length)]);
+  const raw=JSON.stringify(ids),r=await c.env.DB.batch([stmt(c,'UPDATE boards SET body_min=?,body_max=?,write_template=?,edit_comment_limit=?,delete_comment_limit=?,search_enabled=?,gallery_preview=?,extra_label_1=?,extra_label_2=? WHERE id IN (SELECT value FROM json_each(?)) AND (SELECT COUNT(*) FROM boards WHERE id IN (SELECT value FROM json_each(?)))=? AND '+adminGuard,p.body_min,p.body_max,p.write_template,p.edit_comment_limit,p.delete_comment_limit,p.search_enabled,p.gallery_preview,p.extra_label_1,p.extra_label_2,raw,raw,ids.length,uid),stmt(c,"INSERT INTO audit_log(actor_id,action,target) SELECT ?,'board.policy_batch',? WHERE changes()=?",uid,ids.join(','),ids.length)]);
   if(r[0].meta.changes!==ids.length)return error(c,'대상 또는 권한이 변경되었습니다.',409);
   return redirect(c,'/admin/board-policy');
  });
  app.post('/admin/board-policy/:id',async c=>{
   const id=idOf(c.req.param('id')),p=authorPolicy(c.get('fields'));if(!id||!p)return error(c,'작성 정책을 확인하세요.');
-  const r=await c.env.DB.batch([stmt(c,'UPDATE boards SET body_min=?,body_max=?,write_template=?,edit_comment_limit=?,delete_comment_limit=?,search_enabled=?,gallery_preview=?,reply_enabled=?,extra_label_1=?,extra_label_2=? WHERE id=? AND '+adminGuard,p.body_min,p.body_max,p.write_template,p.edit_comment_limit,p.delete_comment_limit,p.search_enabled,p.gallery_preview,p.reply_enabled,p.extra_label_1,p.extra_label_2,id,viewer(c)!.id),staffAudit(c,'board.policy',String(id))]);
+  const r=await c.env.DB.batch([stmt(c,'UPDATE boards SET body_min=?,body_max=?,write_template=?,edit_comment_limit=?,delete_comment_limit=?,search_enabled=?,gallery_preview=?,extra_label_1=?,extra_label_2=? WHERE id=? AND '+adminGuard,p.body_min,p.body_max,p.write_template,p.edit_comment_limit,p.delete_comment_limit,p.search_enabled,p.gallery_preview,p.extra_label_1,p.extra_label_2,id,viewer(c)!.id),staffAudit(c,'board.policy',String(id))]);
   if(!r[0].meta.changes)return error(c,'게시판을 찾을 수 없습니다.',404);
   return redirect(c,'/admin/board-policy/'+id);
  });

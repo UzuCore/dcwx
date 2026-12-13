@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {publishedMenu,homePromotions,contentInput,type SiteContent} from '../src/site-content.ts';
-import {replyEnabled,replyId,replyRootSql,replyChildrenSql,replyMarkup} from '../src/post-replies.ts';
+import {replyRootSql,replyChildrenSql} from './fixtures/legacy-post-replies.ts';
 import {extraLabel,extraValues,extraMarkup,extraForm} from '../src/post-extras.ts';
 import {pollInput,pollVoteSql,authorPolicy,defaultAuthorPolicy} from '../src/community-services.ts';
 import {layout} from '../src/views.ts';
@@ -69,7 +69,6 @@ test('poll rewards are opt-in, once per actual vote and atomic with the ledger a
 test('post replies respect board, parent, access, visibility and immutable relation; normal posts remain independent',()=>{
  const {sql}=fixture();
  const add=sql.prepare("INSERT INTO posts(board_id,author_id,title,body,secret,parent_post_id) VALUES(?,2,'Reply','reply body',?,?) RETURNING id");
- assert.equal(replyId(''),null);assert.equal(replyId('0'),undefined);assert.equal(replyId('1'),1);
  assert.throws(()=>add.get(2,0,1),/post_reply_denied/);
  sql.exec('UPDATE boards SET reply_enabled=1 WHERE id=2');
  assert.throws(()=>add.get(2,0,2),/post_reply_denied/);assert.throws(()=>add.get(2,0,3),/post_reply_denied/);assert.throws(()=>add.get(2,1,1),/post_reply_denied/);
@@ -88,7 +87,7 @@ test('post replies respect board, parent, access, visibility and immutable relat
  assert.equal(sql.prepare(replyRootSql).get(1,2,2,2,0,2),undefined);
  assert.equal(sql.prepare(replyChildrenSql).all(2,1,2,2,0,2).length,0);
  assert.equal(sql.prepare('SELECT deleted FROM posts WHERE id=?').get(child)!.deleted,0);
- assert.equal(replyMarkup('free',{id:child,title:'Reply',secret:0,parent_post_id:1},null,[],false),'');
+ assert.equal(sql.prepare('SELECT parent_post_id FROM posts WHERE id=?').get(child)!.parent_post_id,1);
  sql.close();
 });
 test('extra metadata validates lengths, preserves labels after board changes, and escapes content',()=>{

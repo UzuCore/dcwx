@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {commentVisible,commentSecret} from '../src/comment-privacy.ts';
-import {replyRootSql,replyChildrenSql} from '../src/post-replies.ts';
+import {replyRootSql,replyChildrenSql} from './fixtures/legacy-post-replies.ts';
 import {latestCommentsSql} from '../src/activity-extras.ts';
 import {reportTargetSql,targetArgs} from '../src/moderation.ts';
 function fixture(){

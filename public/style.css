@@ -386,7 +386,6 @@ html[data-ui="public"] .feed-note{margin:0 0 24px}
 .profile-photo[hidden]{display:none}
 .registration-notice{min-width:0;margin:8px 0;padding:12px;border:1px solid var(--cb-line);border-radius:6px;overflow-wrap:anywhere}
 .registration-notice .post-body{max-height:260px;overflow:auto}
-.post-replies{padding-left:22px;overflow-wrap:anywhere}
 .post-extra{margin:16px 0;padding:12px;border:1px solid var(--cb-line);border-radius:6px}
 .post-extra>div{display:grid;grid-template-columns:minmax(0,160px) minmax(0,1fr);gap:10px;padding:4px 0}
 .post-extra dt{font-weight:600;color:var(--cb-muted);overflow-wrap:anywhere}
