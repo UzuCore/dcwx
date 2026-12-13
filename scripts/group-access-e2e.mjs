@@ -36,7 +36,7 @@ check('public direct post before restriction',(await req(guest,post)).body.inclu
 check('scrap before restriction',(await req(other,post+'/scrap',{action:'add'})).status===303&&(await req(other,'/account/scraps')).body.includes(marker));
 check('comment before restriction',(await req(other,post+'/comment',{body:'QA group comment'})).status===303);
 const page=await req(other,post),cid=page.body.match(/id="comment-(\d+)"/)?.[1];check('comment fixture found',!!cid);
-check('reply before restriction',(await req(member,post+'/comment',{body:'QA group reply',parent_id:cid})).status===303);
+check('nested comment denied before restriction',(await req(member,post+'/comment',{body:'QA group reply',parent_id:cid})).status===400);
 const raw=Buffer.from(photoSource,'base64'),file=await req(member,post+'/attachments',undefined,{raw});check('original upload before restriction',file.status===201);
 const a=JSON.parse(file.body),thumb='/thumbnail/'+pid+'/'+a.id;
 check('thumbnail fixture',(await req(member,post+'/attachments/'+a.id+'/thumbnail',{thumbnail:profilePhoto})).status===201&&(await req(guest,thumb)).status===200);
