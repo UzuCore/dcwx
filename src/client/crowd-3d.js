@@ -28,7 +28,7 @@ export function fitCrowdShadow(sun,halfW,halfH){
  Object.assign(camera,{left:left-1,right:right+1,bottom:bottom-1,top:top+1,near:Math.max(.1,near-2),far:far+2});
  camera.updateProjectionMatrix();
 }
-const quietTalk=()=>({step:()=>new Map(),draw(){},dispose(){}});
+const quietTalk=()=>({step:()=>new Map(),draw(){},position(){},dispose(){}});
 export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separate=()=>{},headerRegions=null){
  const canvas=document.createElement('canvas');canvas.setAttribute('data-crowd-webgl','');canvas.setAttribute('aria-hidden','true');
  let renderer,resources,floorGeometry,floorMaterial,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
@@ -62,16 +62,18 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
   const contacts=new InstancedMesh(resources.shadowGeometry,resources.shadowMaterial,12);
   contacts.count=0;contacts.instanceMatrix.setUsage(DynamicDrawUsage);contacts.frustumCulled=false;contacts.renderOrder=-1;
   scene.add(contacts);
-  return {scene,camera,sun,floor,contacts,people:[],talk:header?quietTalk():createTalk(side),side,header,x:0,y:0,w:0,h:0,visible:!header};
+  return {scene,camera,sun,floor,contacts,people:[],talk:createTalk(side),side,header,x:0,y:0,w:0,h:0,visible:!header};
  };
  worlds=[makeWorld(0),makeWorld(1)];
  if(headerRegions)worlds.push(makeWorld(2),makeWorld(3));
  const marginFor=(world,scale)=>Math.min(world.header?Math.max(44,26*scale+6):26*scale+6,world.w/2,world.h/2);
+ const footMin=(world,scale)=>world.header?Math.min(world.h-14,48*scale+17):marginFor(world,scale);
+ const footMax=(world,scale)=>world.header?world.h-14:world.h-marginFor(world,scale);
  function makeWalker(world,index,count){
   const prior=saved[world.side]?.[index],shirt=prior?prior.shirt:walkerShirt(index),color=prior?.color??(index===1?1:shirt===null?chooseColor():Math.random()<.25?1:0),person=createPerson(resources,color,shirt,false),scale=prior?.scale??random(.90,1.13);
   person.group.scale.setScalar(scale);
   const margin=marginFor(world,scale),angle=world.header?(index%2?Math.PI:0)+random(-.3,.3):random(0,Math.PI*2);
-  const p={...person,color,scale,x:clamp(prior?prior.x*world.w:random(margin,Math.max(margin,world.w-margin)),margin,world.w-margin),y:clamp(prior?prior.y*world.h:(index+.5)*world.h/count+random(-22,22),margin,world.h-margin),angle:prior?.angle??angle,heading:prior?.heading??angle,speed:prior?.speed??random(12,24),phase:prior?.phase??Math.random(),amount:prior?.amount??1,rest:prior?.rest??0,until:prior?.until??random(3,8)};
+  const p={...person,color,scale,x:clamp(prior?prior.x*world.w:random(margin,Math.max(margin,world.w-margin)),margin,world.w-margin),y:clamp(prior?prior.y*world.h:(index+.5)*world.h/count+random(-22,22),footMin(world,scale),footMax(world,scale)),angle:prior?.angle??angle,heading:prior?.heading??angle,speed:prior?.speed??random(12,24),phase:prior?.phase??Math.random(),amount:prior?.amount??1,rest:prior?.rest??0,until:prior?.until??random(3,8)};
   world.scene.add(person.group);return p;
  }
  function place(world,p){
@@ -88,9 +90,9 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
   const groundHalfH=halfH/vertical;
   world.floor.scale.set(halfW*2+4,groundHalfH*2+4,1);
   fitCrowdShadow(world.sun,halfW,groundHalfH);
-  const count=world.header?(w<100||h<88?0:clamp(Math.round(w*h/18000),1,3)):(w<64||h<180?0:clamp(Math.round(w*h/30000),2,12));
+  const count=world.header?(w<100||h<88?0:clamp(Math.round(w*h/18000),w>=128?2:1,3)):(w<64||h<180?0:clamp(Math.round(w*h/30000),2,12));
   while(world.people.length>count){const p=world.people.pop();world.scene.remove(p.group);p.dispose()}
-  for(const p of world.people){const margin=marginFor(world,p.scale);p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,margin,h-margin);place(world,p)}
+  for(const p of world.people){const margin=marginFor(world,p.scale);p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,footMin(world,p.scale),footMax(world,p.scale));place(world,p)}
   while(world.people.length<count){const p=makeWalker(world,world.people.length,count);world.people.push(p);place(world,p)}
  }
  // Header rectangles follow document scrolling while the exterior gutters
@@ -105,6 +107,7 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
    changed=changed||w.x!==r.x||w.y!==r.y||w.visible!==visible||w.w!==r.w||w.h!==r.h;
    if(w.w!==r.w||w.h!==r.h){if(w.people.length)snapshot();sizeWorld(w,r.x,r.w,r.h)}
    w.x=r.x;w.y=r.y;w.visible=visible;
+   w.talk.position?.(r,visible&&w.people.length>1);
   }
   return changed;
  }
@@ -144,11 +147,12 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
    const dx=Math.cos(p.heading)*p.speed*dt*p.amount,dy=Math.sin(p.heading)*p.speed*dt*.72*p.amount;
    const nx=p.x+dx,ny=p.y+dy;
    if(nx<margin&&Math.cos(p.angle)<0||nx>world.w-margin&&Math.cos(p.angle)>0)p.angle=Math.PI-p.angle;
-   if(ny<margin&&Math.sin(p.angle)<0||ny>world.h-margin&&Math.sin(p.angle)>0)p.angle=-p.angle;
-   p.x=clamp(nx,margin,world.w-margin);p.y=clamp(ny,margin,world.h-margin);
+   const minY=footMin(world,p.scale),maxY=footMax(world,p.scale);
+   if(ny<minY&&Math.sin(p.angle)<0||ny>maxY&&Math.sin(p.angle)>0)p.angle=-p.angle;
+   p.x=clamp(nx,margin,world.w-margin);p.y=clamp(ny,minY,maxY);
    p.phase=(p.phase+dt*(.75+p.speed*.019)*p.amount)%1;
   }
-  if(dt>0){separate(world.people,world.w,world.h,talking,dt);for(const p of world.people){if(world.header){const m=marginFor(world,p.scale);p.x=clamp(p.x,m,world.w-m);p.y=clamp(p.y,m,world.h-m)}place(world,p)}}
+  if(dt>0){separate(world.people,world.w,world.h,talking,dt,world.header);for(const p of world.people)place(world,p)}
   world.talk.draw(world.w,world.h);
  }
  function render(dt){

@@ -50,11 +50,12 @@
   const region=(left,right)=>{const x=Math.ceil(left-bounds.left),w=Math.max(0,Math.floor(right-bounds.left)-x);return {x,y,w,h}};
   return [region(frame.left+8,logo.left-12),region(logo.right+12,Math.min(frame.right-8,controls.left-12))];
  }
- const quietTalk=()=>({step:()=>new Map(),draw(){},dispose(){}});
+ // Reserve headroom for a bubble without changing character scale.
+ const headerFootMin=(h,scale)=>Math.min(h-14,48*scale+17);
  // Gentle ground-plane separation. Do not push a talking pair apart;
  // other walkers move around them. A fixed index tie-break resolves
  // exact overlaps without introducing random jitter.
- function separate(people,w,h,talking,dt){
+ function separate(people,w,h,talking,dt,header=false){
   if(dt<=0)return;
   for(let i=0;i<people.length;i++)for(let j=i+1;j<people.length;j++){
    const a=people[i],b=people[j],fixedA=talking.has(a),fixedB=talking.has(b);
@@ -62,20 +63,24 @@
    const dx=b.x-a.x,dy=(b.y-a.y)/.72,dist2=dx*dx+dy*dy;
    const target=16*((a.scale??a.size/37)+(b.scale??b.size/37))/2;
    if(dist2>=target*target)continue;
-   const dist=Math.sqrt(dist2),nx=dist>1e-5?dx/dist:0,ny=dist>1e-5?dy/dist:1;
+   const dist=Math.sqrt(dist2),nx=dist>1e-5?dx/dist:Number(header),ny=dist>1e-5?dy/dist:Number(!header);
    const push=Math.min(target-dist,32*dt)/(fixedA||fixedB?1:2);
    for(const [p,sign,fixed] of [[a,-1,fixedA],[b,1,fixedB]]){
     if(fixed)continue;
     const margin=Math.min(p.scale===undefined?p.size*.55+5:26*p.scale+6,w/2,h/2);
-    p.x=clamp(p.x+sign*nx*push,margin,w-margin);p.y=clamp(p.y+sign*ny*push*.72,margin,h-margin);
+    const scale=p.scale??p.size/37;
+    const mx=header?Math.min(Math.max(44,margin),w/2):margin;
+    p.x=clamp(p.x+sign*nx*push,mx,w-mx);p.y=clamp(p.y+sign*ny*push*.72,header?headerFootMin(h,scale):margin,header?h-14:h-margin);
    }
   }
  }
  // One small speech bubble per close pair. Both renderers share the same
  // proximity, duration and cooldown rules; no separate timer or requests.
  function createTalk(side){
-  const area=document.createElement('div');area.className='crowd-talk-area';area.dataset.crowdTalkArea=side===0?'left':'right';area.setAttribute('aria-hidden','true');
-  const bubbles=Array.from({length:2},()=>{
+  const header=side>=2,limit=header?1:2;
+  const area=document.createElement('div');area.className='crowd-talk-area';area.dataset.crowdTalkArea=['left','right','header-left','header-right'][side];area.setAttribute('aria-hidden','true');
+  area.hidden=header;
+  const bubbles=Array.from({length:limit},()=>{
    const b=document.createElement('div');b.className='crowd-talk';b.dataset.crowdTalk='';b.hidden=true;
    for(let i=0;i<3;i++)b.appendChild(document.createElement('span'));
    area.appendChild(b);return b;
@@ -84,6 +89,21 @@
   const cooldown=new WeakMap(),headings=new Map(),pairs=[];
   let clock=0;
   const distance=(a,b)=>Math.hypot(a.x-b.x,(a.y-b.y)*1.25);
+  // Most conversations are brief; occasional longer chats keep the
+  // background from looking like a repetitive loop. Time is active
+  // animation time, so paused/hidden frames do not consume it.
+  function duration(){
+   const roll=Math.random();
+   return roll<.45?random(3,8):roll<.75?random(8,20):roll<.95?random(20,40):random(40,60);
+  }
+  function position(r,visible){
+   if(!header)return;
+   area.hidden=!visible;
+   const next=[r.x,r.y,r.w,r.h].join(',');
+   if(area.dataset.bounds===next)return;
+   area.dataset.bounds=next;
+   area.style.left=r.x+'px';area.style.top=r.y+'px';area.style.width=r.w+'px';area.style.height=r.h+'px';
+  }
   function step(people,dt){
    clock+=dt;headings.clear();
    for(let i=pairs.length-1;i>=0;i--){
@@ -93,7 +113,7 @@
     }
    }
    const busy=new Set(pairs.flatMap(p=>[p.a,p.b]));
-   if(dt>0&&pairs.length<2){
+   if(dt>0&&pairs.length<limit){
     // Pick the closest available neighbors; don't interrupt a pair twice.
     const candidates=[];
     for(let i=0;i<people.length;i++)for(let j=i+1;j<people.length;j++){
@@ -103,9 +123,9 @@
     }
     candidates.sort((a,b)=>a.d-b.d);
     for(const {a,b} of candidates){
-     if(pairs.length>=2)break;
+     if(pairs.length>=limit)break;
      if(busy.has(a)||busy.has(b))continue;
-     pairs.push({a,b,elapsed:0,duration:random(2.8,3.6)});busy.add(a);busy.add(b);
+     pairs.push({a,b,elapsed:0,duration:duration()});busy.add(a);busy.add(b);
     }
    }
    for(const {a,b} of pairs){
@@ -128,7 +148,7 @@
     if(bubble.style.transform!==transform)bubble.style.transform=transform;
    }
   }
-  return {step,draw,dispose(){area.remove();pairs.length=0;headings.clear()}};
+  return {step,draw,position,dispose(){area.remove();pairs.length=0;headings.clear()}};
  }
  const colors=[
   {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce'},
@@ -211,8 +231,8 @@
   sprites.set(id,canvas);return canvas;
  }
  function makePerson(w,h,index,count,side){
-  const prior=roster[side]?.[index],size=prior?prior.scale*37:random(33,42),margin=Math.min(side>=2?40:size*.55+5,w/2,h/2);
-  const y=clamp(prior?prior.y*h:(index+.5)*h/count+random(-28,28),margin,h-margin);
+  const prior=roster[side]?.[index],size=prior?prior.scale*37:random(33,42),margin=Math.min(side>=2?44:size*.55+5,w/2,h/2);
+  const y=clamp(prior?prior.y*h:(index+.5)*h/count+random(-28,28),side>=2?headerFootMin(h,size/37):margin,side>=2?h-14:h-margin);
   const roll=Math.random(),shirt=prior?prior.shirt:index%2===0?0:null,color=prior?.color??(index===1?1:shirt!==null?roll<.25?1:0:roll<.68?0:roll<.81?1:roll<.89?2:roll<.96?3:4);
   return {x:clamp(prior?prior.x*w:random(margin,Math.max(margin,w-margin)),margin,w-margin),y,size,palette:shirt!==null?5+Number(color===1):color,color,shirt,angle:prior?.heading??(side>=2?(index%2?Math.PI:0)+random(-.3,.3):random(0,Math.PI*2)),speed:prior?.speed??random(10,21),phase:prior?prior.phase*PHASES:random(0,8),until:prior?.until??random(2,7),rest:prior?.rest??0};
  }
@@ -223,8 +243,8 @@
   canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
   const g=canvas.getContext('2d',{alpha:true});if(!g)return null;
   g.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
-  const count=side>=2?clamp(Math.round(w*h/18000),1,3):clamp(Math.round(w*h/30000),2,12);
-  return {canvas,g,w,h,side,visible:true,talk:side>=2?quietTalk():createTalk(side),people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count,side))};
+  const count=side>=2?clamp(Math.round(w*h/18000),w>=128?2:1,3):clamp(Math.round(w*h/30000),2,12);
+  return {canvas,g,w,h,side,visible:true,talk:createTalk(side),people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count,side))};
  }
  function positionHeader(canvas,r){
   canvas.style.left=r.x+'px';canvas.style.top=r.y+'px';canvas.style.width=r.w+'px';canvas.style.height=r.h+'px';
@@ -235,7 +255,7 @@
    const canvas=document.createElement('canvas');canvas.dataset.crowdHeader=String(i);canvas.setAttribute('aria-hidden','true');
    positionHeader(canvas,r);layer.appendChild(canvas);
    const world=createWorld(canvas,i+2);if(!world){canvas.remove();return []}
-   world.visible=r.y+r.h>0&&r.y<innerHeight;return [world];
+   world.visible=r.y+r.h>0&&r.y<innerHeight;world.talk.position(r,world.visible&&world.people.length>1);return [world];
   });
  }
  function sync2dHeader(){
@@ -245,6 +265,7 @@
    const r=regions[w.side-2];
    if(!r||r.w!==w.w||r.h!==w.h){refresh();return}
    positionHeader(w.canvas,r);const wasVisible=w.visible;w.visible=r.y+r.h>0&&r.y<innerHeight;
+   w.talk.position(r,w.visible&&w.people.length>1);
    if(w.visible&&!wasVisible)advance(w,0);
   }
  }
@@ -257,15 +278,15 @@
    if(p.rest>0){p.rest=Math.max(0,p.rest-dt);continue}
    p.until-=dt;
    if(p.until<=0){p.until=random(3.5,9);p.angle+=random(-1.15,1.15);if(Math.random()<.23){p.rest=random(.8,2.8);continue}}
-   const margin=Math.min(world.side>=2?40:p.size*.55+5,w/2,h/2),dx=Math.cos(p.angle)*p.speed*dt,dy=Math.sin(p.angle)*p.speed*dt*.75;
+   const margin=Math.min(world.side>=2?44:p.size*.55+5,w/2,h/2),dx=Math.cos(p.angle)*p.speed*dt,dy=Math.sin(p.angle)*p.speed*dt*.75;
    const nx=p.x+dx,ny=p.y+dy;
    if(nx<margin||nx>w-margin)p.angle=Math.PI-p.angle;
-   if(ny<margin||ny>h-margin)p.angle=-p.angle;
-   p.x=clamp(nx,margin,w-margin);p.y=clamp(ny,margin,h-margin);
+   const minY=world.side>=2?headerFootMin(h,p.size/37):margin,maxY=world.side>=2?h-14:h-margin;
+   if(ny<minY||ny>maxY)p.angle=-p.angle;
+   p.x=clamp(nx,margin,w-margin);p.y=clamp(ny,minY,maxY);
    p.phase=(p.phase+dt*(4.2+p.speed*.13))%PHASES;
   }
-  separate(people,w,h,talking,dt);
-  if(world.side>=2){const m=Math.min(40,w/2,h/2);for(const p of people){p.x=clamp(p.x,m,w-m);p.y=clamp(p.y,m,h-m)}}
+  separate(people,w,h,talking,dt,world.side>=2);
   g.clearRect(0,0,w,h);
   // The long shadows all point in the same world-space light direction.
   for(const p of people){

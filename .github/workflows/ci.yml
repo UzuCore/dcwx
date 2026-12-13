@@ -18,7 +18,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
-      - run: node --test tests/crowd-model.test.mjs
+      - run: node --test tests/crowd-model.test.mjs tests/crowd-talk.test.mjs
       - run: node scripts/oauth-runtime-e2e.mjs
       - run: node scripts/storage-runtime-e2e.mjs
       - run: node scripts/signup-email-e2e.mjs

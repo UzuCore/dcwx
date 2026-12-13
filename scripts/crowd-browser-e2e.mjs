@@ -14,8 +14,9 @@ const profile=mkdtempSync(join(tmpdir(),'cb-crowd-browser-')),proc=spawn(chrome,
 let ws,call,count=0;
 try{
  const marker=join(profile,'DevToolsActivePort'),deadline=Date.now()+15000;
- while(!existsSync(marker)){if(Date.now()>deadline||proc.exitCode!==null)throw Error('Browser startup failed');await delay(100)}
- const port=Number(readFileSync(marker,'utf8').split(/\r?\n/)[0]),target=(await(await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(x=>x.type==='page');
+ let port=0;
+ while(!port){if(Date.now()>deadline||proc.exitCode!==null)throw Error('Browser startup failed');try{port=Number(readFileSync(marker,'utf8').split(/\r?\n/)[0])||0}catch(error){if(!['ENOENT','EBUSY','EPERM'].includes(error.code))throw error}if(!port)await delay(100)}
+ const target=(await(await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(x=>x.type==='page');
  ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((ok,no)=>{ws.addEventListener('open',ok,{once:true});ws.addEventListener('error',no,{once:true})});
  let id=0;const pending=new Map(),errors=[],requests=[];
  ws.addEventListener('message',event=>{const v=JSON.parse(event.data);if(v.id){const p=pending.get(v.id);if(p){pending.delete(v.id);v.error?p.reject(Error(v.error.message)):p.resolve(v.result)}}else if(v.method==='Runtime.exceptionThrown')errors.push(v.params.exceptionDetails.text);else if(v.method==='Network.requestWillBeSent')requests.push(v.params.request.url)});
@@ -124,18 +125,24 @@ try{
  await width(1920);await delay(350);
  // Seed nearby walkers for a deterministic conversation fixture. All other
  // visual tests above use the ordinary randomized roster.
- const conversationSeed=await call('Page.addScriptToEvaluateOnNewDocument',{source:"try{const k='cb-crowd-state-v1',v=JSON.parse(sessionStorage.getItem(k));if(v){for(const a of v){a.forEach((p,i)=>{p.x=i<2?.45+i*.065:.72;p.y=i<2?.5:.10+i*.058;p.angle=i===0?0:Math.PI;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8})}sessionStorage.setItem(k,JSON.stringify(v))}}catch{}"});
+ const headerSeed=JSON.stringify(headerRects.map(r=>({w:r.width,h:r.height})));
+ const conversationSeed=await call('Page.addScriptToEvaluateOnNewDocument',{source:"Math.random=()=>.1;try{const k='cb-crowd-state-v1',v=JSON.parse(sessionStorage.getItem(k));if(v){for(const a of v){a.forEach((p,i)=>{p.x=i<2?.45+i*.065:.72;p.y=i<2?.5:.10+i*.058;p.angle=i===0?0:Math.PI;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8})}sessionStorage.setItem(k,JSON.stringify(v))}const hk='cb-crowd-header-v1',hv=JSON.parse(sessionStorage.getItem(hk));if(hv){const rects="+headerSeed+";hv.forEach((a,j)=>a.forEach((p,i)=>{p.x=.5+(i===0?-12:i===1?12:80)/rects[j].w;p.y=(rects[j].h-24)/rects[j].h;p.angle=i===0?0:Math.PI;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8}));sessionStorage.setItem(hk,JSON.stringify(hv))}}catch{}"});
  await nav('/');await wait(ready3d);
  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:conversationSeed.identifier});
  const bubbleQuery=".crowd-talk-area[data-crowd-talk-area=left] .crowd-talk:not([hidden])";
  const bubbleState=()=>ev("(()=>{const b=document.querySelector("+JSON.stringify(bubbleQuery)+");if(!b)return null;const r=b.getBoundingClientRect(),a=b.parentElement.getBoundingClientRect();return {dots:+b.dataset.dots,speaker:b.dataset.speaker,visible:[...b.children].filter(s=>getComputedStyle(s).visibility!=='hidden').length,inside:r.left>=a.left&&r.right<=a.right&&r.top>=a.top&&r.bottom<=a.bottom,events:getComputedStyle(b).pointerEvents}})()");
  await wait("!!document.querySelector("+JSON.stringify(bubbleQuery)+")");
+ const headerBubble=".crowd-talk-area[data-crowd-talk-area^=header-]:not([hidden]) .crowd-talk:not([hidden])";
+ await wait("document.querySelectorAll("+JSON.stringify(headerBubble)+").length===2");
+ check('both header pairs converse inside the free rectangles',await ev("(()=>[...document.querySelectorAll("+JSON.stringify(headerBubble)+")].every(b=>{const r=b.getBoundingClientRect(),a=b.parentElement.getBoundingClientRect(),logo=document.querySelector('.brand').getBoundingClientRect();return r.left>=a.left&&r.right<=a.right&&r.top>=a.top&&r.bottom<=a.bottom&&(r.right<=logo.left||r.left>=logo.right)&&getComputedStyle(b).pointerEvents==='none'}))()"));
+ const headerDialogue=()=>ev("JSON.stringify([...document.querySelectorAll("+JSON.stringify(headerBubble)+")].map(b=>[b.dataset.dots,b.dataset.speaker,b.style.transform]))");
  const stages=new Set(),speakers=new Set(),end=Date.now()+13000;
  while(Date.now()<end){const b=await bubbleState();if(!b)break;assert.equal(b.visible,b.dots);assert.ok(b.inside&&b.events==='none');stages.add(b.dots);speakers.add(b.speaker);if(stages.size===3&&speakers.size===2)break;await delay(75)}
  check('nearby walkers alternate speech bubbles with one two three dots',stages.size===3&&speakers.size===2);
  await capture('conversation-1920');
  await ev("document.querySelector('[data-crowd-toggle]').click()");
- const stillBubble=await bubbleState();await delay(350);check('speech bubble animation pauses with crowd',JSON.stringify(stillBubble)===JSON.stringify(await bubbleState()));
+ const stillBubble=await bubbleState(),stillHeader=await headerDialogue();await delay(350);check('speech bubble animation pauses with crowd',JSON.stringify(stillBubble)===JSON.stringify(await bubbleState()));
+ check('header speech pauses too',stillHeader===await headerDialogue());
  await ev("document.querySelector('[data-crowd-toggle]').click()");
  await wait("!document.querySelector("+JSON.stringify(bubbleQuery)+")");
  check('speech bubble clears after conversation',!await bubbleState());
@@ -154,7 +161,7 @@ try{
  await ev("document.querySelector('[data-crowd-webgl]').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()");
  await wait("document.querySelector('.public-crowd')?.dataset.crowdRenderer==='2d'&&!document.querySelector('[data-crowd-webgl]')&&document.querySelector('[data-crowd-side]').width>1");
  check('context loss gracefully uses 2D fallback',await ev("(()=>[...document.querySelectorAll('[data-crowd-side]')].every(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((v,i)=>i%4===3&&v>0)}))()"));
- check('fallback retains a single pair of clipped conversation overlays',await ev("document.querySelectorAll('.crowd-talk-area').length===2&&document.querySelectorAll('.crowd-talk').length===4"));
+ check('fallback retains exactly one clipped overlay per walking region',await ev("document.querySelectorAll('.crowd-talk-area').length===4&&document.querySelectorAll('.crowd-talk').length===6"));
  check('2D fallback renders header walkers in bounded canvases',await ev("(()=>{const cs=[...document.querySelectorAll('canvas[data-crowd-header]')],h=document.querySelector('header'),b=h.querySelector('.brand').getBoundingClientRect(),a=h.querySelector('.account').getBoundingClientRect(),n=h.querySelector('nav').getBoundingClientRect();return cs.length===2&&cs.every(c=>{const r=c.getBoundingClientRect(),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return r.bottom<=n.top&&r.top>=b.top&&getComputedStyle(c).pointerEvents==='none'&&(r.right<=b.left||r.left>=b.right&&r.right<=a.left)&&d.some((v,i)=>i%4===3&&v>0)})})()"));
  const mode=()=>ev("document.documentElement.dataset.mode");
  const toggle=()=>ev("document.querySelector('#cb-appearance').click()");
