@@ -7,6 +7,8 @@ import {registrationPolicyInput,registrationPolicy,registrationFields,signupChoi
 import {decodePhoto,photoPutSql,photoReadSql,historicalIconSql} from '../src/profile-photo.ts';
 import {googlePicture,fetchGooglePhoto,tryGooglePhoto} from '../src/google-photo.ts';
 import {profilePhoto} from './fixtures/profile-photo.mjs';
+import {handoverSql} from '../scripts/admin-handover-sql.mjs';
+import {adminSocialSessionSql,socialSessionSql} from '../src/social-login.ts';
 
 function fixture(){
  const db=new DatabaseSync(':memory:');
@@ -131,7 +133,7 @@ test('released historical public icons disappear after claim and full image rest
   // Original release prerequisites are covered by the legacy import reviews.
   db.exec("PRAGMA foreign_keys=OFF;DROP TRIGGER legacy_live_release_guard;INSERT INTO users(id,username,email,display_name,password_hash,role,level,active,profile_public,receive_messages,receive_notifications) VALUES(4,'legacy_0123456789abcdef0','archive-fixture@invalid.test','Archived','!legacy-archive-locked','member',1,0,0,0,0);UPDATE users SET email_verified_at=unixepoch() WHERE id=2");
   db.prepare("INSERT INTO legacy_import_batches(source,digest,group_id,actor_id,board_count,post_count,comment_count,archived_members) VALUES(?,?,1,1,1,1,0,1)").run(source,key);
-  db.prepare("INSERT INTO legacy_archived_members(source,source_id,source_no,user_id,profile_json,state) VALUES(?,?,1,4,?,'identity_verification_required')").run(source,'old',JSON.stringify({source_id:'old',source_no:1,state:'identity_verification_required'}));
+  db.prepare("INSERT INTO legacy_archived_members(source,source_id,source_no,user_id,profile_json,state) VALUES(?,?,1,4,?,'identity_verification_required')").run(source,'old',JSON.stringify({source_id:'old',source_no:1,source_display_name:'Original nickname',state:'identity_verification_required'}));
   db.prepare('INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,1)').run(source);
   db.prepare("INSERT INTO legacy_member_recovery_keys(source,source_id,email_key,state) VALUES(?,'old',?,'ready')").run(source,key);
   db.prepare('INSERT INTO legacy_profile_photos(user_id,data_base64,bytes,icon_base64,icon_bytes) VALUES(4,?,110,?,110)').run(profilePhoto,profilePhoto);
@@ -143,6 +145,30 @@ test('released historical public icons disappear after claim and full image rest
   assert.equal(db.prepare(photoReadSql).get(2,2)?.data_base64,profilePhoto);
   assert.equal(db.prepare(photoReadSql).get(2,0),undefined);
   assert.equal(db.prepare('SELECT photo_count FROM profile_photo_quota').get()?.photo_count,1);
+  // Test the actual offline handover against the complete schema. A wrong
+  // provider identity must not demote the bootstrap admin or change ownership.
+  const subject='b'.repeat(64),client='c'.repeat(64),emailHash='d'.repeat(64),ts=Number(db.prepare('SELECT unixepoch() n').get()!.n);
+  db.prepare("INSERT INTO social_accounts(user_id,subject_hash,client_hash,created_at) VALUES(2,?,?,?)").run(subject,client,ts);
+  db.prepare("INSERT INTO settings(key,value) VALUES('oauth_config_google','fixture-config') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
+  db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,1,?),(?,2,?)").run('1'.repeat(64),ts+3600,'2'.repeat(64),ts+3600);
+  const input={old_id:1,new_id:2,old_username:'admin',expected_username:'member',email:'m@invalid.test',new_username:'original_member',nickname:'Original nickname',public_profile:1,source,source_id:'old',subject_hash:subject,client_hash:client,admin_email_hash:emailHash,linked_at:ts,config_revision:'fixture-config'};
+  db.exec('SAVEPOINT wrong_binding');
+  assert.throws(()=>db.exec(handoverSql({...input,subject_hash:'e'.repeat(64)})),/handover_precondition_changed/);
+  db.exec('ROLLBACK TO wrong_binding;RELEASE wrong_binding');
+  assert.equal(db.prepare('SELECT role FROM users WHERE id=1').get()?.role,'admin');
+  assert.equal(db.prepare('SELECT role FROM users WHERE id=2').get()?.role,'member');
+  db.exec(handoverSql(input));
+  assert.deepEqual({...db.prepare('SELECT username,display_name,role,level,active,profile_public FROM users WHERE id=2').get()},{username:'original_member',display_name:'Original nickname',role:'admin',level:10,active:1,profile_public:1});
+  assert.equal(db.prepare('SELECT active FROM users WHERE id=1').get()?.active,0);
+  assert.equal(db.prepare('SELECT recovery_blocked FROM users WHERE id=1').get()?.recovery_blocked,1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM users WHERE username='admin'").get()?.n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id IN(1,2)').get()?.n,0);
+  assert.equal(db.prepare(photoReadSql).get(2,0)?.data_base64,profilePhoto);
+  assert.equal(db.prepare('SELECT user_id FROM legacy_content_claims WHERE source=? AND source_id=?').get(source,'old')?.user_id,2);
+  assert.equal(db.prepare('SELECT actor_id FROM legacy_live_releases WHERE source=?').get(source)?.actor_id,1);
+  assert.equal(db.prepare(socialSessionSql).get('3'.repeat(64),ts+3600,subject,client,'m@invalid.test'),undefined);
+  assert.equal(db.prepare(adminSocialSessionSql).get('4'.repeat(64),ts+3600,subject,client,'e'.repeat(64)),undefined);
+  assert.equal(db.prepare(adminSocialSessionSql).get('5'.repeat(64),ts+3600,subject,client,emailHash)?.user_id,2);
  }finally{db.close()}
 });
 test('migration preserves populated legacy members and registration default',()=>{

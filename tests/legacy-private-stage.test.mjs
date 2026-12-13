@@ -325,7 +325,13 @@ test('complete offline archive maps every original post and comment, preserves s
  target.prepare("INSERT INTO social_accounts(user_id,subject_hash,client_hash) VALUES(?,?,?)").run(writer,subject,'c'.repeat(64));
  assert.equal(await recoverLegacyMember(recoveryEnv,writer,{provider:'google',subjectHash:'d'.repeat(64)}),0);
  assert.equal(await recoverLegacyMember(recoveryEnv,2),0);
+ // The historical release actor can retire without preventing later members
+ // from claiming their verified legacy identity.
+ const successor=target.prepare("INSERT INTO users(username,email,display_name,password_hash,role,level) VALUES('successor_fixture','successor@invalid.test','Successor','!fixture','admin',10) RETURNING id").get().id;
+ target.exec('UPDATE users SET active=0 WHERE id=1');
  assert.equal(await recoverLegacyMember(recoveryEnv,writer,{provider:'google',subjectHash:subject}),1);
+ assert.equal(target.prepare('SELECT actor_id FROM legacy_content_claims WHERE source=? AND source_id=?').get(source,owner).actor_id,successor);
+ target.exec('UPDATE users SET active=1 WHERE id=1');
  assert.equal(await recoverLegacyMember(recoveryEnv,writer,{provider:'google',subjectHash:subject}),0);
  assert.equal(target.prepare("SELECT author_id FROM posts WHERE id=?").get(pub.id).author_id,writer);
  assert.equal(target.prepare("SELECT role FROM users WHERE id=?").get(writer).role,'member');

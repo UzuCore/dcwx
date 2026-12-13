@@ -19,10 +19,10 @@ const memberSql="SELECT u.email FROM users u WHERE u.id=? AND u.role='member' AN
 // claim by email, or claim a second historical account. Verified email-only
 // members can recover without a Google binding.
 export const legacyAutoClaimSql=`INSERT INTO legacy_content_claims(source,source_id,user_id,actor_id)
- SELECT k.source,k.source_id,u.id,r.actor_id FROM legacy_member_recovery_keys k
+ SELECT k.source,k.source_id,u.id,a.id FROM legacy_member_recovery_keys k
  JOIN legacy_live_releases r ON r.source=k.source
  JOIN users u ON u.id=? AND u.role='member' AND u.active=1 AND u.withdrawn_at IS NULL AND u.email_verified_at IS NOT NULL AND u.email=?
- JOIN users a ON a.id=r.actor_id AND a.active=1 AND a.role='admin' AND a.withdrawn_at IS NULL
+ JOIN users a ON a.id=COALESCE((SELECT id FROM users WHERE id=r.actor_id AND active=1 AND role='admin' AND withdrawn_at IS NULL),(SELECT id FROM users WHERE active=1 AND role='admin' AND withdrawn_at IS NULL ORDER BY id LIMIT 1))
  WHERE k.state='ready'
  AND ((? IS NOT NULL AND k.google_key=?)
  OR (k.email_key=? AND (? IS NULL OR k.google_key IS NULL) AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM legacy_member_recovery_keys g WHERE g.source=k.source AND g.google_key=?))))

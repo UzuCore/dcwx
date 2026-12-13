@@ -150,6 +150,10 @@ try{
     await nav(path);
     const valid=await ev("(()=>{const d=document.documentElement,m=document.querySelector('main').getBoundingClientRect(),h=document.querySelector('header').getBoundingClientRect(),b=document.querySelector('#cb-appearance').getBoundingClientRect(),auth=document.querySelector('.shell.narrow');return ("+palette(wanted)+")&&d.scrollWidth<=d.clientWidth+1&&m.left>=-1&&m.right<=d.clientWidth+1&&b.left>=0&&b.right<=d.clientWidth+1&&b.width>=30&&(auth||Math.abs(h.left-m.left)<1&&Math.abs(h.right-m.right)<1)&&[...document.querySelectorAll('.card,.home-feed-panel')].every(c=>getComputedStyle(c).backgroundColor!=="+JSON.stringify(wanted==='dark'?'rgb(255, 255, 255)':'rgb(28, 34, 44)')+")})()");
     check(wanted+' '+size+'px '+path,valid);
+    if(path==='/'&&size<=768){
+     check('mobile search is visible on its own row '+wanted+' '+size,await ev("(()=>{const h=document.querySelector('.header-search'),r=h.getBoundingClientRect(),brand=document.querySelector('.brand').getBoundingClientRect(),nav=document.querySelector('header nav').getBoundingClientRect();return getComputedStyle(h).display==='flex'&&r.height>=40&&r.top>=brand.bottom-1&&r.bottom<=nav.top+1&&r.left>=0&&r.right<=document.documentElement.clientWidth+1&&getComputedStyle(h.querySelector('input')).fontSize==='16px'})()"));
+     if(size<=640)check('mobile menu wraps without hidden links '+wanted+' '+size,await ev("(()=>{const n=document.querySelector('.public-nav'),r=n.getBoundingClientRect();return getComputedStyle(n).flexWrap==='wrap'&&[...n.querySelectorAll('a')].every(a=>{const b=a.getBoundingClientRect();return b.left>=r.left-1&&b.right<=r.right+1&&b.top>=r.top-1&&b.bottom<=r.bottom+1&&b.height>=38})})()"));
+    }
     if(size===390&&path==='/')await capture('public-'+wanted+'-390');
     if(path==='/board/free'&&size===390){
      check('mobile board row keeps title, number, author and date '+wanted,await ev("(()=>{const t=document.querySelector('.community-table'),r=t.querySelector('tbody tr'),cells=[...r.querySelectorAll('td')];return cells.length===4&&getComputedStyle(r).display==='grid'&&cells[1].getBoundingClientRect().top<cells[2].getBoundingClientRect().top&&cells.every(c=>c.getBoundingClientRect().right<=t.getBoundingClientRect().right+1)})()"));
@@ -167,6 +171,11 @@ try{
  await wait("location.pathname!=='/login'&&document.readyState==='complete'");
  // Administrator sign-in redirects to the independent admin console.
  await nav('/board/free');check('signed-in public dark mode persists',await ev(palette('dark')));
+ await width(320);await wait('innerWidth===320');
+ await ev("document.querySelector('.account-trigger').click()");
+ check('signed-in mobile account menu is fully reachable',await ev("(()=>{const d=document.documentElement,r=document.querySelector('.account-panel').getBoundingClientRect();return document.querySelector('.account-menu').open&&r.left>=0&&r.right<=d.clientWidth+1&&r.height>0&&d.scrollWidth<=d.clientWidth+1})()"));
+ await capture('mobile-account-320');
+ await width(1920);
  await nav('/admin');const admin=await info();check('admin keeps full-width layout and no background',admin.shell.width===admin.viewport&&admin.header.width===admin.viewport&&admin.canvas.length===0&&await ev("document.documentElement.dataset.ui==='admin'&&!document.querySelector('script[src^=\"/crowd.js\"]')"));
  check('admin remains independently dark',await ev("document.documentElement.dataset.mode==='dark'"));
  await toggle();await width(1366);await nav('/board/free/write');
