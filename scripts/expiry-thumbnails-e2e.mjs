@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {profilePhoto,photoSource} from '../tests/fixtures/profile-photo.mjs';
+import {galleryThumbnail} from '../tests/fixtures/gallery-thumbnail.mjs';
 const base='http://127.0.0.1:8794',admin=new Map(),member=new Map(),guest=new Map(),other=new Map();
 let count=0;
 function check(name,ok){assert.ok(ok,name);count++;console.log('PASS '+name);}
@@ -62,9 +63,9 @@ if(process.argv.includes('--settlement')){
  check('other user cannot attach derivative',(await req(other,put,{thumbnail:profilePhoto})).status===409);
  check('thumbnail CSRF protected',(await req(member,put,{thumbnail:profilePhoto},{noCsrf:true})).status===403);
  check('invalid thumbnail dimensions denied',(await req(member,put,{thumbnail:photoSource})).status===400);
- check('thumbnail stored',(await req(member,put,{thumbnail:profilePhoto})).status===201);
+ check('384px thumbnail stored',(await req(member,put,{thumbnail:galleryThumbnail})).status===201);
  check('duplicate thumbnail immutable',(await req(member,put,{thumbnail:profilePhoto})).status===409);
- const view=await req(guest,thumb);check('public derivative bytes and safe headers',view.status===200&&view.type==='image/webp'&&view.bytes.equals(Buffer.from(profilePhoto,'base64'))&&view.cache.includes('no-store')&&view.corp==='same-origin');
+ const view=await req(guest,thumb);check('public derivative bytes and safe headers',view.status===200&&view.type==='image/webp'&&view.bytes.equals(Buffer.from(galleryThumbnail,'base64'))&&view.cache.includes('no-store')&&view.corp==='same-origin');
  check('cross site embed blocked',(await req(guest,thumb,undefined,{headers:{'Sec-Fetch-Site':'cross-site'}})).status===404);
  check('gallery prefers derivative',(await req(guest,'/board/qa-gallery')).body.includes('src="'+thumb+'"'));
  check('download restriction still permits only the published derivative',(await req(admin,'/admin/boards/'+bid,{...board,download_level:'2'})).status===303&&(await req(guest,thumb)).status===200&&(await req(guest,a.location)).status===404&&(await req(guest,'/board/qa-gallery')).body.includes('src="'+thumb+'"'));

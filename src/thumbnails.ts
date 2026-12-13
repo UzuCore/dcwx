@@ -1,7 +1,9 @@
 import {decodeStaticWebp} from './profile-photo.ts';
 import {publicGroup} from './group-access.ts';
-export const THUMBNAIL_BYTES=16384,THUMBNAIL_COUNT=512;
-export const decodeThumbnail=(value:string)=>decodeStaticWebp(value,128,128,THUMBNAIL_BYTES);
+export const THUMBNAIL_BYTES=16384,THUMBNAIL_COUNT=512,THUMBNAIL_SIDE=384;
+// Legacy derivatives stay readable; the bounded new variants can use
+// progressively smaller square sizes when a complex image hits the byte cap.
+export const decodeThumbnail=(value:string)=>decodeStaticWebp(value,THUMBNAIL_SIDE,THUMBNAIL_SIDE,THUMBNAIL_BYTES,[320,256,128]);
 export const thumbnailPath=(post:number,attachment:number)=>'/thumbnail/'+post+'/'+attachment;
 const publicGallery=publicGroup()+" AND a.state='active' AND a.image_mime IN ('image/png','image/jpeg','image/webp') AND p.deleted=0 AND p.secret=0 AND b.enabled=1 AND b.skin='gallery' AND b.gallery_preview=1 AND b.list_level=0 AND b.read_level=0 AND ((b.read_cost=0 AND b.download_cost=0) OR (SELECT value FROM settings WHERE key='points_enabled')='0')";
 export const thumbnailReadSql="SELECT t.data_base64,t.bytes FROM attachment_thumbnails t JOIN attachments a ON a.id=t.attachment_id JOIN posts p ON p.id=a.post_id JOIN boards b ON b.id=p.board_id WHERE a.id=? AND p.id=? AND "+publicGallery;

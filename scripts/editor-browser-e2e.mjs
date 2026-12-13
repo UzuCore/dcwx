@@ -196,7 +196,17 @@ try{
   const filePath=await waitFor("Array.from(document.querySelectorAll('a')).find(a=>a.textContent==='synthetic-photo.webp')?.getAttribute('href')");
   const thumb='/thumbnail/'+galleryPost.split('/').at(-1)+'/'+filePath.split('/').at(-1);
   await call('Page.navigate',{url:base+'/board/qa-gallery'});
-  await waitFor("Array.from(document.querySelectorAll('img')).some(i=>i.getAttribute('src')==="+JSON.stringify(thumb)+"&&i.naturalWidth===128&&i.naturalHeight===128)");
+  await waitFor("Array.from(document.querySelectorAll('img')).some(i=>i.getAttribute('src')==="+JSON.stringify(thumb)+"&&i.naturalWidth===384&&i.naturalHeight===384)");
+  for(const width of [1920,1366,768,390,320]){
+   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+   await waitFor('innerWidth==='+width);
+   const grid=await evalJS("(()=>{const l=document.querySelector('.gallery-list'),i=l.querySelector('.gallery-preview'),r=i.getBoundingClientRect();return {cols:getComputedStyle(l).gridTemplateColumns.split(' ').length,w:r.width,h:r.height,ok:document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&getComputedStyle(i).objectFit==='contain'}})()");
+   assert.equal(grid.cols,width<=480?1:width<=850?2:3);
+   assert.ok(grid.ok&&grid.w>=250&&Math.abs(grid.w-grid.h)<2);
+   console.log('PASS enlarged gallery '+width+'px '+grid.cols+' columns '+Math.round(grid.w)+'px');
+   if(width===1366||width===390)await captureUi('gallery-'+width);
+  }
+  await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
   await call('Page.navigate',{url:base+galleryPost});
   await waitFor("document.querySelector('form[action='+JSON.stringify("+JSON.stringify(filePath+'/delete')+")+']')");
   await evalJS("Array.from(document.forms).find(f=>f.getAttribute('action')==="+JSON.stringify(filePath+'/delete')+").requestSubmit()");

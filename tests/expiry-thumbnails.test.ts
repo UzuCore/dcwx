@@ -5,6 +5,9 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {expiryDays,balanceSql,balanceMarkup,settleExpirySql} from '../src/point-expiry.ts';
 import {decodeThumbnail,thumbnailPutSql,thumbnailReadSql,galleryPreviewSql,publicGalleryEnabled} from '../src/thumbnails.ts';
 import {profilePhoto,photoSource} from './fixtures/profile-photo.mjs';
+import {galleryThumbnail} from './fixtures/gallery-thumbnail.mjs';
+import {decodePhoto} from '../src/profile-photo.ts';
+import {inspectRaster} from '../src/images.ts';
 
 function fixture(last='9999'){
  const db=new DatabaseSync(':memory:');
@@ -90,6 +93,9 @@ test('expiry guard limits outstanding days and refuses role change while rewards
 });
 test('thumbnail validates bounded static WebP and current public gallery rules, preferred derivative leaves original intact',()=>{
  const db=fixture();
+ const large=decodeThumbnail(galleryThumbnail)!;
+ assert.ok(large);assert.equal(inspectRaster(large)!.width,384);assert.equal(inspectRaster(large)!.height,384);
+ assert.equal(decodePhoto(galleryThumbnail),null);
  const data=decodeThumbnail(profilePhoto)!;assert.ok(data);assert.equal(decodeThumbnail(photoSource),null);assert.equal(decodeThumbnail('invalid'),null);
  db.exec("UPDATE boards SET skin='gallery',gallery_preview=1,list_level=0,read_level=0,download_level=0 WHERE id=2;INSERT INTO posts(id,board_id,author_id,title,body) VALUES(1,2,2,'Test','body');INSERT INTO attachments(id,post_id,uploader_id,object_key,name,bytes,image_mime) VALUES(1,1,2,'files/small','small.webp',100,'image/webp'),(2,1,2,'files/large','large.webp',300000,'image/webp');UPDATE attachments SET state='active' WHERE id IN(1,2)");
  const put=db.prepare(thumbnailPutSql),get=db.prepare(thumbnailReadSql),gallery=db.prepare(galleryPreviewSql);
@@ -97,6 +103,7 @@ test('thumbnail validates bounded static WebP and current public gallery rules, 
  assert.equal(save(3),undefined);assert.equal(save(1),undefined);
  assert.deepEqual(gallery.all('[1]').map(x=>({...x})),[{id:1,post_id:1,thumbnail:0}]);
  assert.equal(save()!.attachment_id,2);assert.equal(save(),undefined);
+ assert.throws(()=>db.prepare("UPDATE attachment_thumbnails SET data_base64=?,bytes=? WHERE attachment_id=2").run(galleryThumbnail,large.length),/thumbnail_immutable/);
  assert.equal(get.get(2,1)!.bytes,data.length);
  assert.deepEqual(gallery.all('[1]').map(x=>({...x})),[{id:2,post_id:1,thumbnail:1}]);
  assert.equal(db.prepare('SELECT bytes FROM attachments WHERE id=2').get()!.bytes,300000);
@@ -127,6 +134,21 @@ test('thumbnail validates bounded static WebP and current public gallery rules, 
  db.exec('DELETE FROM attachments WHERE id=2');
  assert.equal(db.prepare('SELECT thumbnail_count FROM thumbnail_quota').get()!.thumbnail_count,0);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);db.close();
+});
+test('existing gallery preview can be atomically refreshed from the original without quota or permission changes',()=>{
+ const db=fixture();
+ db.exec("UPDATE boards SET skin='gallery',gallery_preview=1,list_level=0,read_level=0,download_level=2 WHERE id=2;INSERT INTO posts(id,board_id,author_id,title,body) VALUES(1,2,2,'Test','body');INSERT INTO attachments(id,post_id,uploader_id,object_key,name,bytes,image_mime) VALUES(1,1,2,'files/a','a.webp',100000,'image/webp');UPDATE attachments SET state='active'");
+ const put=db.prepare(thumbnailPutSql),data=decodeThumbnail(galleryThumbnail)!;
+ assert.equal(put.get(profilePhoto,decodeThumbnail(profilePhoto)!.length,1,1,'free',2)!.attachment_id,1);
+ db.exec('BEGIN; DELETE FROM attachment_thumbnails WHERE attachment_id=1');
+ assert.equal(put.get(galleryThumbnail,data.length,1,1,'free',2)!.attachment_id,1);
+ db.exec('COMMIT');
+ assert.equal(db.prepare(thumbnailReadSql).get(1,1)!.data_base64,galleryThumbnail);
+ assert.equal(db.prepare('SELECT thumbnail_count FROM thumbnail_quota').get()!.thumbnail_count,1);
+ assert.equal(db.prepare('SELECT bytes FROM attachments WHERE id=1').get()!.bytes,100000);
+ db.exec("UPDATE posts SET secret=1 WHERE id=1");
+ assert.equal(db.prepare(thumbnailReadSql).get(1,1),undefined);
+ db.close();
 });
 test('thumbnail global cap refuses new derivative but preserves upload and existing originals',()=>{
  const db=fixture();

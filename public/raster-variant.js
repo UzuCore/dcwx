@@ -19,17 +19,25 @@
   new DataView(result.buffer).setUint32(4,result.length-8,true);
   return btoa(String.fromCharCode(...result));
  }
- async function variant(file,maxBytes,crop){
+ async function variant(file,maxBytes,crop,sides=[128]){
   if(!file||file.size<24||file.size>5000000||!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('file');
   const image=await createImageBitmap(file);
   try{
    if(!image.width||!image.height||image.width>4096||image.height>4096)throw Error('size');
-   const c=document.createElement('canvas');c.width=c.height=128;
+   const c=document.createElement('canvas');
    const ctx=c.getContext('2d');if(!ctx)throw Error('canvas');
-   ctx.fillStyle='#ffffff';ctx.fillRect(0,0,128,128);
-   if(crop){const side=Math.min(image.width,image.height);ctx.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,128,128);}
-   else{const ratio=128/Math.max(image.width,image.height),w=Math.max(1,Math.round(image.width*ratio)),h=Math.max(1,Math.round(image.height*ratio));ctx.drawImage(image,Math.floor((128-w)/2),Math.floor((128-h)/2),w,h);}
-   try{return imageOnly(c.toDataURL('image/webp',0.86),maxBytes);}catch{return imageOnly(c.toDataURL('image/webp',0.65),maxBytes);}
+   for(const size of sides){
+    c.width=c.height=size;ctx.imageSmoothingQuality='high';
+    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,size,size);
+    if(crop){const side=Math.min(image.width,image.height);ctx.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,size,size);}
+    else{const ratio=size/Math.max(image.width,image.height),w=Math.max(1,Math.round(image.width*ratio)),h=Math.max(1,Math.round(image.height*ratio));ctx.drawImage(image,Math.floor((size-w)/2),Math.floor((size-h)/2),w,h);}
+    // Keep the original profile photo behavior. Gallery derivatives prefer
+    // resolution, then reduce quality and finally size to stay under 16 KiB.
+    for(const quality of crop?[.86,.65]:[.86,.72,.58,.45]){
+     try{return imageOnly(c.toDataURL('image/webp',quality),maxBytes)}catch{}
+    }
+   }
+   throw Error('size');
   }finally{image.close();}
  }
  window.cbRasterVariant=variant;
@@ -37,7 +45,7 @@
  window.cbAttachThumbnail=async(file,response,uploadUrl,csrf)=>{
   if(!response.thumbnailEligible||!Number.isSafeInteger(response.id)||response.id<1)return false;
   try{
-   const thumb=await variant(file,16384,false);
+   const thumb=await variant(file,16384,false,[384,320,256,128]);
    const r=await fetch(uploadUrl+'/'+response.id+'/thumbnail',{method:'POST',body:new URLSearchParams({csrf,thumbnail:thumb}),credentials:'same-origin'});
    return r.ok;
   }catch{return false;}

@@ -488,7 +488,7 @@ html[data-ui="public"] .community-table{margin-top:9px}
 .board-search-panel .choice-field{margin:0}
 .board-search-panel .choice-field legend{margin-bottom:4px}
 .board-search-panel .search-actions{justify-content:center}
-html[data-ui="public"] .gallery-list{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}
+html[data-ui="public"] .gallery-list{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
 html[data-ui="public"] .gallery-item{min-width:0;padding:0;gap:0;overflow:hidden;background:var(--cb-card);border:1.5px solid var(--cb-line-strong);border-radius:12px}
 .gallery-cover{display:grid;place-items:center;aspect-ratio:1/1;overflow:hidden;background:var(--cb-raised);border-bottom:1px solid var(--cb-line);color:var(--cb-muted);text-decoration:none}
 .gallery-cover:hover{text-decoration:none;box-shadow:inset 0 0 0 2px var(--cb-accent)}
@@ -499,7 +499,7 @@ html[data-ui="public"] .gallery-item{min-width:0;padding:0;gap:0;overflow:hidden
 .gallery-card-info>strong a{color:var(--cb-text)}
 .gallery-card-info>strong a:hover{color:var(--cb-cyan)}
 .gallery-meta{display:block;font-size:12px;overflow-wrap:anywhere}
-@media(max-width:850px){html[data-ui="public"] .gallery-list{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}}
+@media(max-width:850px){html[data-ui="public"] .gallery-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
 html[data-ui="public"] [data-page-kind="search"]>form{background:var(--cb-raised);border:1px solid var(--cb-line);padding:16px;border-radius:5px}
 html[data-ui="public"] [data-page-kind="search"]>form .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
 html[data-ui="public"] .result-heading{display:flex;align-items:baseline;gap:10px}
@@ -636,7 +636,8 @@ html[data-ui="public"] footer{border-top:1px solid var(--cb-line);padding:12px 0
  .member-summary{padding:12px;gap:10px}
  .member-summary>.profile-photo,.member-avatar{width:52px;height:52px;flex-basis:52px}
 }
-@media(max-width:360px){html[data-ui="public"] .brand{font-size:16px;gap:5px}html[data-ui="public"] .brand-mark{width:27px;height:27px;flex-basis:27px}html[data-ui="public"] .header-inner>.account{gap:4px}html[data-ui="public"] .account>a.btn{padding:7px 8px}html[data-ui="public"] .gallery-list{grid-template-columns:1fr}}
+@media(max-width:480px){html[data-ui="public"] .gallery-list{grid-template-columns:1fr;gap:12px}}
+@media(max-width:360px){html[data-ui="public"] .brand{font-size:16px;gap:5px}html[data-ui="public"] .brand-mark{width:27px;height:27px;flex-basis:27px}html[data-ui="public"] .header-inner>.account{gap:4px}html[data-ui="public"] .account>a.btn{padding:7px 8px}}
 
 /* Public paper-and-ink treatment. Keep the existing responsive geometry,
    native choices, content behavior and independently styled admin console. */
