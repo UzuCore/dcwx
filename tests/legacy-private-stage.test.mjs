@@ -426,6 +426,13 @@ test('offline identity and materialization commands require approved hashes and 
  if(process.platform!=='win32'){const {chmodSync}=await import('node:fs');chmodSync(previous,0o600)}
  const oldHash=hash(readFileSync(previous));assert.equal((await upgradeReview({review:previous,reviewSha:oldHash,output:upgraded,confirm:'stage-private'})).output_written,true);
  assert.equal(hash(readFileSync(previous)),oldHash);
+ const prior62=join(dir,'previous62.sqlite'),upgraded62=join(dir,'upgraded62.sqlite'),currentCopy=join(dir,'current-copy.sqlite');
+ const db62=new DatabaseSync(prior62);for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')&&f<'0063_chronological_covering_index.sql').sort())db62.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));db62.close();
+ if(process.platform!=='win32')chmodSync(prior62,0o600);
+ const hash62=hash(readFileSync(prior62));assert.equal((await upgradeReview({review:prior62,reviewSha:hash62,output:upgraded62,confirm:'stage-private'})).output_written,true);
+ assert.equal(hash(readFileSync(prior62)),hash62);
+ assert.equal((await upgradeReview({review:upgraded62,reviewSha:hash(readFileSync(upgraded62)),output:currentCopy,confirm:'stage-private'})).output_written,true);
+ const checked=new DatabaseSync(currentCopy,{readOnly:true});try{assert.deepEqual(checked.prepare("SELECT name FROM pragma_index_info('posts_board_chrono_idx') ORDER BY seqno").all().map(r=>r.name),['board_id','pinned','created_at','id','secret','author_id','category']);verifyDatabase(checked)}finally{checked.close()}
 });
 
 test('explicit reviewed attachment and presentation conversion produces exact private file requirements and a scoped local mirror',async t=>{

@@ -32,8 +32,12 @@ test('admin navigation has unique paths and opens only the current section witho
 });
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {escapeHtml,randomToken,digest,hashPassword,verifyPassword,validPassword,validUsername,validSlug,validEmail,canAccess,sameOrigin,escapeLike,intRange,equal} from '../src/security.ts';
+import {escapeHtml,hex,randomToken,digest,hashPassword,verifyPassword,validPassword,validUsername,validSlug,validEmail,canAccess,sameOrigin,escapeLike,intRange,equal} from '../src/security.ts';
 test('escape HTML',()=>assert.equal(escapeHtml('<script>"&'), '&lt;script&gt;&quot;&amp;'));
+test('hex encoding matches every byte and respects view boundaries',()=>{
+ const bytes=Uint8Array.from({length:256},(_,i)=>i);
+ for(const b of [bytes,bytes.subarray(1,33),bytes.subarray(127,255),bytes.subarray(256)])assert.equal(hex(b),Buffer.from(b).toString('hex'));
+});
 test('random tokens',()=>{assert.match(randomToken(),/^[a-f0-9]{64}$/);assert.notEqual(randomToken(),randomToken());});
 test('digest',async()=>assert.equal(await digest('abc'),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'));
 test('password verification',async()=>{const h=await hashPassword('example password 123');assert.ok(await verifyPassword('example password 123',h));assert.ok(!await verifyPassword('wrong',h));assert.ok(!await verifyPassword('x','invalid'));});

@@ -185,6 +185,7 @@ test('filtered and deep board snapshots preserve ranked candidates, permission g
      compare(admin,uid,lvl,live,{...basic,cursor,mode:'body',q:'Needle %'});
     }
     compare(admin,uid,lvl,live,{...basic,page:500,category:'missing'});
+    for(const page of [19,20,21,50])compare(admin,uid,lvl,live,{...basic,page});
    }
   };
   exercise(false);
@@ -194,6 +195,15 @@ test('filtered and deep board snapshots preserve ranked candidates, permission g
   db.exec("UPDATE boards SET read_cost=0,read_level=3 WHERE id=2");exercise(false);
   db.exec("UPDATE boards SET read_level=0 WHERE id=2;UPDATE board_groups SET members_only=1 WHERE id=1;INSERT INTO group_members VALUES(1,2)");exercise(false);
   db.exec("UPDATE board_groups SET members_only=0 WHERE id=1;PRAGMA foreign_keys=OFF;DROP TRIGGER legacy_live_release_guard;DROP TRIGGER legacy_live_release_activate;DROP TRIGGER legacy_service_board_policy_guard;INSERT INTO legacy_service_board_policies(source,source_board,board_id,visibility,policy_json,notice_json) VALUES('fixture','free',2,'public','{}','[]');INSERT INTO legacy_live_releases(source,actor_id) VALUES('fixture',1)");exercise(true);
+  // A historical orphan before the OFFSET must be excluded, not merely
+  // dropped from the projected result after the page has been selected.
+  db.exec('UPDATE posts SET author_id=999999 WHERE id IN (8,9,30,100,200,201,202,250,251,300,301,350)');
+  exercise(true);
+  const deep=boardPageSnapshotQuery('free',0,false,0,{...basic,page:20})!;
+  assert.ok(db.prepare(deep.sql).all(...deep.args).length>0);
+  assert.match(db.prepare('EXPLAIN QUERY PLAN '+deep.sql).all(...deep.args).map(x=>x.detail).join(' '),/posts_board_chrono_idx/);
+  const indexColumns=db.prepare("SELECT name FROM pragma_index_xinfo('posts_board_chrono_idx') WHERE key=1 ORDER BY seqno").all().map(x=>x.name);
+  assert.deepEqual(indexColumns,['board_id','pinned','created_at','id','secret','author_id','category']);
  }finally{db.close()}
 });
 test('initial board page shares the frame transport and matches old list, gallery and permission gates',async()=>{

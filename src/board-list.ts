@@ -68,8 +68,14 @@ export function boardPageSnapshotQuery(slug:string,level:number,admin:boolean,ui
   // most 2,048 entries or one tenth of the requested offset, plus one read.
   const probe=!ranked&&condition==='legacy_live=1'&&o.category?" AND EXISTS(SELECT 1 FROM posts INDEXED BY posts_board_category_idx WHERE board_id=target.id AND deleted=0 AND category=? LIMIT 1 OFFSET "+(cursor?'0':"MIN(2048,COALESCE((SELECT page_size*"+(n-1)+"/10 FROM target),0))")+")":"";
   args.push(...(probe?[o.category]:[]),...values,...extraArgs);
-  const fields=ranked?'p.id':boardListFields+','+(condition==='legacy_live=1'?'p.created_at':'0')+' AS sort_created';
-  return "SELECT "+fields+" FROM "+(ranked?'candidates k CROSS JOIN posts p ON p.id=k.id':'posts p')+" CROSS JOIN users u ON u.id=p.author_id WHERE p.board_id=(SELECT id FROM target WHERE "+condition+probe+") AND p.deleted=0"+predicate+extra+" ORDER BY "+order+" LIMIT "+limit+(offset?" OFFSET "+offset:"");
+  // Deep chronological pages without LIKE can skip from the covering
+  // chronological index, including secrecy/category and author existence.
+  // Fetch full post/author fields only after LIMIT/OFFSET; the inner author
+  // join still excludes orphaned rows before counting the offset.
+  const deferred=!ranked&&!cursor&&condition==='legacy_live=1'&&n>=20&&!o.q;
+  const fields=ranked||deferred?'p.id':boardListFields+','+(condition==='legacy_live=1'?'p.created_at':'0')+' AS sort_created';
+  const query="SELECT "+fields+" FROM "+(ranked?'candidates k CROSS JOIN posts p ON p.id=k.id':deferred?'posts p INDEXED BY posts_board_chrono_idx':'posts p')+" CROSS JOIN users u ON u.id=p.author_id WHERE p.board_id=(SELECT id FROM target WHERE "+condition+probe+") AND p.deleted=0"+predicate+extra+" ORDER BY "+order+" LIMIT "+limit+(offset?" OFFSET "+offset:"");
+  return deferred?"SELECT "+boardListFields+",p.created_at AS sort_created FROM ("+query+") ids CROSS JOIN posts p ON p.id=ids.id CROSS JOIN users u ON u.id=p.author_id":query;
  };
  let picked:string,order:string;
  if(o.order!=='latest'){

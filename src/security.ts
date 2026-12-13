@@ -1,5 +1,8 @@
 export const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-export const hex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2,'0')).join('');
+const hexBytes=Array.from({length:256},(_,x)=>x.toString(16).padStart(2,'0'));
+export const hex = (b: Uint8Array) => {
+ let out='';for(let i=0;i<b.length;i++)out+=hexBytes[b[i]];return out;
+};
 export const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 export async function digest(s: string) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))); }
 export function equal(a:string,b:string) { if(a.length!==b.length) return false; let diff=0; for(let i=0;i<a.length;i++) diff|=a.charCodeAt(i)^b.charCodeAt(i); return diff===0; }
