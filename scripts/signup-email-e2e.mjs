@@ -5,7 +5,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readdirSync,readFileSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
 import {hashPassword} from '../src/security.ts';
-import {decryptResend} from '../src/mail-config.ts';
+import {decryptResend,openGmail,loadMailConfig} from '../src/mail-config.ts';
+import {GMAIL_SCOPE,GMAIL_CALLBACK} from '../src/gmail-api.ts';
 const require=createRequire(import.meta.url),wr=createRequire(require.resolve('wrangler/package.json')),{build}=wr('esbuild');
 const bundle=await build({entryPoints:['src/index.ts'],bundle:true,format:'esm',platform:'neutral',write:false});
 const worker=(await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))).default;
@@ -123,5 +124,64 @@ try{
  const revision=sha(cipher);
  check('disable stored provider without fallback',(await req('/admin/mail/config',admin,{...fields,revision,enabled:'0'},configEnv)).status===303);
  check('disabled provider cannot test',(await req('/admin/mail/test',admin,{},configEnv)).status===400);
+ // Dedicated Gmail OAuth permission, callback and automatic refresh. The
+ // network is mocked at exact provider endpoints; no real mail is sent.
+ const gmailClient={from:'fixture.sender@gmail.com',client_id:'fixture-123456.apps.googleusercontent.com',client_secret:'fixture-client-secret-123456',password};
+ const refresh='fixture-refresh-token-123456789',access='fixture-access-token-123456789';
+ const cfgPage=await req('/admin/mail',admin,undefined,configEnv);
+ const rev=cfgPage.body.match(/action="\/admin\/mail\/gmail\/connect"[^>]*>[\s\S]*?name="revision" value="([a-f0-9]{64})"/)?.[1];
+ assert.ok(rev,'Gmail form revision');
+ const connect={...gmailClient,revision:rev};
+ check('Gmail settings only available to administrator',cfgPage.body.includes(GMAIL_CALLBACK)&&cfgPage.cache.includes('no-store')&&(await req('/admin/mail/gmail/connect',a,connect,configEnv)).status===403);
+ check('Gmail authorization requires administrator password',(await req('/admin/mail/gmail/connect',admin,{...connect,password:'Wrong-password-1'},configEnv)).status===403);
+ let auth=await req('/admin/mail/gmail/connect',admin,connect,configEnv);
+ assert.equal(auth.status,303);
+ let url=new URL(auth.location),state=url.searchParams.get('state');
+ check('OAuth authorization asks send-only scope with offline PKCE',url.origin==='https://accounts.google.com'&&url.searchParams.get('scope')==='openid email '+GMAIL_SCOPE&&url.searchParams.get('access_type')==='offline'&&url.searchParams.get('code_challenge_method')==='S256'&&url.searchParams.get('redirect_uri')===origin+GMAIL_CALLBACK);
+ check('wrong state does not consume valid authorization',(await req(GMAIL_CALLBACK+'?code=fixture&state='+token(),admin,undefined,configEnv)).location.endsWith('gmail=expired'));
+ let wrongAccount=true,sendFail=false,sends=0,refreshes=0,exchanges=0,mime='';
+ try{
+  globalThis.fetch=async (url,opts={})=>{
+   const u=String(url),headers=new Headers(opts.headers);
+   if(u==='https://oauth2.googleapis.com/token'){
+    const params=new URLSearchParams(opts.body);
+    assert.equal(params.get('client_id'),gmailClient.client_id);
+    assert.equal(params.get('client_secret'),gmailClient.client_secret);
+    if(params.get('grant_type')==='authorization_code'){
+     exchanges++;
+     assert.equal(params.get('redirect_uri'),origin+GMAIL_CALLBACK);
+     assert.equal(createHash('sha256').update(params.get('code_verifier')).digest('base64url'),new URL(auth.location).searchParams.get('code_challenge'));
+     return Response.json({access_token:access,token_type:'Bearer',refresh_token:refresh,scope:'openid email '+GMAIL_SCOPE});
+    }
+    assert.equal(params.get('grant_type'),'refresh_token');
+    assert.equal(params.get('refresh_token'),refresh);refreshes++;
+    return Response.json({access_token:access,token_type:'Bearer'});
+   }
+   assert.equal(headers.get('Authorization'),'Bearer '+access);
+   if(u==='https://openidconnect.googleapis.com/v1/userinfo')return Response.json({email:wrongAccount?'other@gmail.com':gmailClient.from,email_verified:true});
+   assert.equal(u,'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+   sends++;mime=Buffer.from(JSON.parse(opts.body).raw,'base64url').toString('utf8');
+   return sendFail?new Response(null,{status:403}):Response.json({id:'gmail-fixture-message'});
+  };
+  check('reject another Google account without sending',(await req(GMAIL_CALLBACK+'?code=fixture&state='+state,admin,undefined,configEnv)).location.endsWith('gmail=oauth')&&sends===0);
+  check('callback cannot be replayed',(await req(GMAIL_CALLBACK+'?code=fixture&state='+state,admin,undefined,configEnv)).location.endsWith('gmail=expired')&&exchanges===1);
+  wrongAccount=false;sendFail=true;
+  auth=await req('/admin/mail/gmail/connect',admin,connect,configEnv);state=new URL(auth.location).searchParams.get('state');
+  check('provider failure preserves previous configuration',(await req(GMAIL_CALLBACK+'?code=fixture&state='+state,admin,undefined,configEnv)).location.endsWith('gmail=test')&&(await loadMailConfig(DB,configEnv)).selected==='resend');
+  sendFail=false;
+  auth=await req('/admin/mail/gmail/connect',admin,connect,configEnv);state=new URL(auth.location).searchParams.get('state');
+  check('successful OAuth and self-test selects Gmail',(await req(GMAIL_CALLBACK+'?code=fixture&state='+state,admin,undefined,configEnv)).location.endsWith('gmail=connected'));
+  const gmailEntry=await loadMailConfig(DB,configEnv);
+  check('Gmail credentials encrypted, Resend retained',gmailEntry.selected==='gmail'&&gmailEntry.config.MAIL_PROVIDER==='gmail'&&gmailEntry.credentials.apiKey===replacement&&!gmailEntry.gmailStored.includes(refresh)&&(await openGmail(configEnv,'credentials',gmailEntry.gmailStored)).refreshToken===refresh);
+  check('Gmail MIME is send-only Unicode plain text',mime.includes('From: '+gmailClient.from+'\r\n')&&mime.includes('To: '+gmailClient.from+'\r\n')&&mime.includes('Subject: =?UTF-8?B?')&&mime.includes('Content-Transfer-Encoding: base64'));
+  const page=await req('/admin/mail',admin,undefined,configEnv);
+  check('admin sees Gmail client secret but never refresh token',page.body.includes(gmailClient.client_secret)&&!page.body.includes(refresh)&&!page.body.includes(gmailEntry.gmailStored));
+  check('Gmail is ready for registration verification',(await req('/admin/registration-policy/email',admin,{enabled:'1'},configEnv)).status===303);
+  reset();
+  check('registration verification uses Gmail API and refresh',(await req('/register/email',a,{email:'gmail-fixture@invalid.test'},configEnv)).status===303&&mime.includes('To: gmail-fixture@invalid.test\r\n')&&refreshes===3&&sends===3);
+  check('public response never contains Gmail secret or refresh token',!(await req('/register',a,undefined,configEnv)).body.includes(refresh)&&!(await req('/',a,undefined,configEnv)).body.includes(gmailClient.client_secret));
+  check('disable registration verification after Gmail tests',(await req('/admin/registration-policy/email',admin,{enabled:'0'},configEnv)).status===303);
+  check('switch back preserves Gmail credentials',(await req('/admin/mail/config',admin,{...fields,revision:gmailEntry.revision,enabled:'1'},configEnv)).status===303&&(await loadMailConfig(DB,configEnv)).selected==='resend'&&(await loadMailConfig(DB,configEnv)).gmail.from===gmailClient.from);
+ }finally{globalThis.fetch=realFetch;}
  console.log('Signup email, admin mail and search '+checks+' checks passed');
 }finally{sql.close()}

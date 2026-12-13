@@ -1,8 +1,9 @@
 import {digest,validEmail} from './security.ts';
+import {gmailCredentialsValid,sendGmail,type GmailCredentials} from './gmail-api.ts';
 export type MailBinding={send(message:{to:string;from:string;subject:string;text:string}):Promise<unknown>};
-export type MailConfig={EMAIL?:MailBinding;EMAIL_FROM?:string;MAIL_PROVIDER?:string;RESEND_API_KEY?:string;MAIL_DAILY_LIMIT?:string;MAIL_MONTHLY_LIMIT?:string;MAIL_ANNOUNCEMENTS_ENABLED?:string;MAIL_PUBLIC_ORIGIN?:string};
+export type MailConfig={EMAIL?:MailBinding;EMAIL_FROM?:string;MAIL_PROVIDER?:string;RESEND_API_KEY?:string;gmail?:GmailCredentials;MAIL_DAILY_LIMIT?:string;MAIL_MONTHLY_LIMIT?:string;MAIL_ANNOUNCEMENTS_ENABLED?:string;MAIL_PUBLIC_ORIGIN?:string};
 export type MailKind='verification'|'reset';
-export type MailMode='off'|'invalid'|'binding'|'resend';
+export type MailMode='off'|'invalid'|'binding'|'resend'|'gmail';
 export const DEFAULT_MAIL_DAY=20,DEFAULT_MAIL_MONTH=300,MAX_MAIL_DAY=100,MAX_MAIL_MONTH=1000;
 export const MAIL_SUBSCRIBER_LIMIT=5000;
 export function mailbox(value:unknown):value is string{
@@ -24,10 +25,11 @@ export function mailMode(config:MailConfig):MailMode{
  if(choice===undefined&&!config.EMAIL&&!config.RESEND_API_KEY&&!config.EMAIL_FROM)return 'off';
  if(!mailLimits(config)||!mailbox(config.EMAIL_FROM))return 'invalid';
  if(choice==='resend')return typeof config.RESEND_API_KEY==='string'&&/^re_[A-Za-z0-9_-]{8,200}$/.test(config.RESEND_API_KEY)?'resend':'invalid';
+ if(choice==='gmail')return config.gmail&&gmailCredentialsValid(config.gmail)&&config.gmail.from===config.EMAIL_FROM?'gmail':'invalid';
  if(choice===undefined||choice==='binding')return config.EMAIL&&typeof config.EMAIL.send==='function'?'binding':'invalid';
  return 'invalid';
 }
-export const mailReady=(config:MailConfig)=>['binding','resend'].includes(mailMode(config))&&!(config.MAIL_PROVIDER==='resend'&&/@resend\.dev$/i.test(config.EMAIL_FROM||''));
+export const mailReady=(config:MailConfig)=>['binding','resend','gmail'].includes(mailMode(config))&&!(config.MAIL_PROVIDER==='resend'&&/@resend\.dev$/i.test(config.EMAIL_FROM||''));
 const day="unixepoch('now','start of day')",month="unixepoch('now','start of month')";
 export const mailUsageSql="SELECT CASE WHEN day_start="+day+" THEN day_attempts ELSE 0 END AS day_attempts,CASE WHEN month_start="+month+" THEN month_attempts ELSE 0 END AS month_attempts FROM mail_usage WHERE id=1";
 export const reserveMailBudgetSql="UPDATE mail_usage SET day_start="+day+",month_start="+month+",day_attempts=CASE WHEN day_start="+day+" THEN day_attempts+1 ELSE 1 END,month_attempts=CASE WHEN month_start="+month+" THEN month_attempts+1 ELSE 1 END WHERE id=1 AND day_start<="+day+" AND month_start<="+month+" AND (day_start<>"+day+" OR day_attempts<?) AND (month_start<>"+month+" OR month_attempts<?)";
@@ -54,10 +56,11 @@ async function accepted(response:Response){
 // Internal transport for already reserved, single-recipient messages. Never mount as a route.
 export async function deliverReservedMail(config:MailConfig,message:{to:string;subject:string;text:string},idempotency:string,fetcher:typeof fetch=fetch){
  const mode=mailMode(config);
- if((mode!=='binding'&&mode!=='resend')||!mailbox(message.to)||!mailbox(config.EMAIL_FROM))return false;
+ if((mode!=='binding'&&mode!=='resend'&&mode!=='gmail')||!mailbox(message.to)||!mailbox(config.EMAIL_FROM))return false;
  const payload={from:config.EMAIL_FROM,...message};
  try{
   if(mode==='binding'){await config.EMAIL!.send(payload);return true;}
+  if(mode==='gmail')return sendGmail(config.gmail!,message.to,message.subject,message.text,await digest(idempotency),fetcher);
   const response=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+config.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':idempotency},body:JSON.stringify({...payload,to:[message.to]})});
   return await accepted(response);
  }catch{return false;}
