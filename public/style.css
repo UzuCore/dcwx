@@ -19,6 +19,10 @@ button,input,select,textarea{font:inherit}
 .skip-link:focus{top:10px}
 .ui-icon{width:17px;height:17px;flex:0 0 17px;vertical-align:middle}
 header{position:sticky;top:0;z-index:20;background:var(--cb-chrome);border-bottom:1px solid var(--cb-line)}
+/* An open header dropdown must escape the normal header stacking order,
+   including editor overlays and fixed site notices. Native modal dialogs
+   still keep their browser-managed top-layer priority. */
+header:has(.account-menu[open],.menu-branch[open]){z-index:10000}
 .header-inner{width:100%;padding:9px var(--cb-gutter);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) minmax(0,1fr);gap:12px;align-items:center;min-height:60px}
 .brand{display:flex;align-items:center;gap:9px;min-width:0;width:fit-content;color:var(--cb-text);font-size:18px;font-weight:760;line-height:1.15;letter-spacing:-.35px}
 .brand:hover,.nav-pill a:hover,.account a:hover,.sidebar-links a:hover{text-decoration:none}
@@ -40,13 +44,14 @@ nav::-webkit-scrollbar{display:none}
 .icon-button,.account-trigger{display:flex;align-items:center;justify-content:center;border:1px solid var(--cb-line);background:var(--cb-raised);color:var(--cb-text);border-radius:999px;min-height:35px}
 .icon-button{width:35px;flex:0 0 35px}
 .account-menu{position:relative;min-width:0}
+.account-menu[open]{z-index:2}
 .account-trigger{cursor:pointer;list-style:none;gap:6px;padding:4px 8px 4px 4px;max-width:205px}
 .account-trigger::-webkit-details-marker{display:none}
 .account-trigger::marker{content:""}
 .account-name{min-width:0;max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:620}
 .avatar{display:grid;place-items:center;width:26px;height:26px;flex:0 0 26px;border-radius:50%;background:var(--cb-avatar-bg);color:var(--cb-avatar-ink)}
 .avatar .ui-icon{width:15px;height:15px}
-.account-panel{position:absolute;top:calc(100% + 8px);right:0;width:min(240px,calc(100vw - 24px));max-height:70dvh;overflow:auto;padding:7px;border:1px solid var(--cb-line-strong);border-radius:12px;background:var(--cb-menu-bg);box-shadow:0 14px 42px var(--cb-shadow)}
+.account-panel{position:absolute;z-index:3;top:calc(100% + 8px);right:0;width:min(240px,calc(100vw - 24px));max-height:min(70dvh,calc(100dvh - 90px));overflow:auto;padding:7px;border:1px solid var(--cb-line-strong);border-radius:12px;background:var(--cb-menu-bg);box-shadow:0 14px 42px var(--cb-shadow)}
 .account-panel-heading{font-size:12px;color:var(--cb-muted);overflow-wrap:anywhere;padding:8px 10px;border-bottom:1px solid var(--cb-line);margin-bottom:4px}
 .account-panel>a,.sidebar-links a{display:flex;align-items:center;gap:9px;padding:8px 10px;color:var(--cb-muted);font-size:13px;border-radius:8px;min-width:0}
 .account-panel>a:hover,.sidebar-links a:hover{background:var(--cb-raised);color:var(--cb-text)}
@@ -292,6 +297,7 @@ html[data-ui="public"][data-mode="dark"]{
 }
 html[data-ui="public"] body{isolation:isolate}
 html[data-ui="public"] header{position:static;width:var(--cb-public-frame);margin-inline:auto}
+html[data-ui="public"] header:has(.account-menu[open],.menu-branch[open]){position:relative;z-index:10000}
 html[data-ui="public"] .header-inner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0;min-height:0;padding:0 var(--cb-gutter)}
 html[data-ui="public"] .brand{font-size:23px;padding:18px 0;grid-column:1;grid-row:1;letter-spacing:-.5px}
 html[data-ui="public"] .brand-mark{border-radius:5px}
@@ -545,6 +551,8 @@ html[data-ui="public"] [data-page-kind="auth"]>a.btn{margin:5px 4px 5px 0}
 .auth-links{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 15px;margin:16px 0;font-size:13px}
 .auth-links a{color:var(--cb-muted)}
 .auth-links a:hover{color:var(--cb-cyan)}
+.signup-steps{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 12px;padding:10px 0;margin-bottom:16px;border-bottom:1px solid var(--cb-line);font-size:12px;color:var(--cb-muted)}
+.signup-steps strong{color:var(--cb-cyan);font-weight:700}
 .compose-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
 .attachment-panel{margin-block:18px;border:1px solid var(--cb-line);border-radius:5px;padding:12px 14px;background:var(--cb-card)}
 html[data-ui="public"] .attachment-panel h2:first-child{margin-top:0}

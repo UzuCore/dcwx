@@ -31,4 +31,19 @@
  });
  addEventListener('storage',event=>{if(event.key===key||event.key===null)set(read())});
  addEventListener('pageshow',event=>{if(event.persisted)set(read())});
+ // Only header disclosures, never FAQ, editor, or admin sidebar details.
+ const openMenus=()=>document.querySelectorAll('header :is(.account-menu,.menu-branch)[open]');
+ document.addEventListener('click',event=>{
+  for(const menu of openMenus())if(!menu.contains(event.target))menu.open=false;
+ },true);
+ document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||event.defaultPrevented)return;
+  const menus=[...openMenus()];
+  if(!menus.length)return;
+  const active=menus.find(menu=>menu.contains(document.activeElement))||menus.at(-1);
+  for(const menu of menus)menu.open=false;
+  active.querySelector('summary')?.focus();
+  event.preventDefault();
+ },true);
+ addEventListener('pagehide',()=>{for(const menu of openMenus())menu.open=false});
 })();

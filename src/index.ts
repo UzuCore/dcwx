@@ -43,7 +43,9 @@ import {mountMailRoutes} from './mail-routes';
 import {mountAnnouncementRoutes} from './mail-announcement-routes';
 import {mountSocialRoutes,socialLoginLinks} from './social-routes';
 import type {SocialConfig} from './social-login';
-import {registrationPolicy,registrationFields,signupChoice,signupSql} from './registration-policy';
+import {registrationPolicy,registrationFields,signupChoice,signupSql,verifiedSignupSql} from './registration-policy';
+import {signupBrowserHash,signupEmailState,issueSignupEmail,verifySignupEmail} from './signup-email';
+import {mailbox} from './mail';
 import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
 import {photoMarkup} from './profile-photo';
 import {groupGate,publicGroup,sameGroupPolicy} from './group-access';
@@ -148,7 +150,7 @@ const canManage=(c:C,p:{author_id:number;legacy_original?:number;legacy_live?:nu
 
 app.use('*',async(c,next)=>{
  c.header('X-Content-Type-Options','nosniff'); c.header('Referrer-Policy','same-origin');
- const challengePage=challengeMode(c.env)==='ready'&&(['/login','/register','/account/recover','/password-reset','/auth/google','/auth/naver','/auth/kakao'].includes(c.req.path)||/^\/board\/[a-z0-9-]+\/(?:write|post\/\d+)$/.test(c.req.path));
+ const challengePage=challengeMode(c.env)==='ready'&&(['/login','/register','/register/email','/register/verify','/account/recover','/password-reset','/auth/google','/auth/naver','/auth/kakao'].includes(c.req.path)||/^\/board\/[a-z0-9-]+\/(?:write|post\/\d+)$/.test(c.req.path));
  const richEditorPage=c.req.method==='GET'&&editorEnabled(c.env,true)&&(/^(?:\/board\/[a-z0-9-]+\/(?:write|post\/\d+\/(?:edit|guest\/edit))|\/admin\/site-content\/page(?:\/\d+)?)$/.test(c.req.path));
  const origin=challengePage?' https://challenges.cloudflare.com':'';
  // Chromium also checks form-action against the destination of a POST
@@ -259,18 +261,60 @@ app.post('/login',async c=>{
  const old=getCookie(c,'cb_session');if(old)await run(c,'DELETE FROM sessions WHERE token_hash=?',await digest(old));
  if(!await startSession(c,u.id,u.password_hash,u.role==='admin'))return error(c,'로그인 정보를 다시 확인하세요.',403);return redir(c,u.role==='admin'?'/admin':'/');
 });
-app.get('/register',async c=>{const s=await settings(c);if(s.registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);const policy=await registrationPolicy(c.env.DB,s.registration_policy_id);return page(c,'회원가입',form('/register',token(c),input('아이디 (영문·숫자·밑줄 3~24자)','username','','text','required maxlength="24" autocomplete="username"')+input('닉네임','display_name','','text','required maxlength="40"')+input('이메일','email','','email','required maxlength="254"')+input('비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+registrationFields(policy)+challengeMarkup(c.env,'register')+button('가입')));});
+async function signupPage(c:C,message='',status:200|400|403|409|429=200){
+ const s=await settings(c);if(s.registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);
+ const required=(s.signup_email_required??'0')!=='0',state=required?await signupEmailState(c.env.DB,token(c)):null;
+ const notice=message?'<p class="notice" role="status">'+e(message)+'</p>':'';
+ const step=(n:number)=>'<div class="signup-steps" aria-label="회원가입 단계">'+(n===1?'<strong aria-current="step">1. 이메일 인증</strong>':'<span>1. 이메일 인증 완료</span>')+'<span aria-hidden="true">›</span>'+(n===2?'<strong aria-current="step">2. 회원정보 입력</strong>':'<span>2. 회원정보 입력</span>')+'</div>';
+ if(required&&!state?.verified_at){
+  const pending=!!state?.sent&&state.attempts<5;
+  const verify=pending?'<p>인증번호를 보낸 이메일: <strong>'+e(state.email)+'</strong></p>'+form('/register/verify',token(c),input('6자리 인증번호','code','','text','required inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code"')+button('인증 확인'))+'<p class="muted">15분 이내에 입력해 주세요. 남은 입력 횟수: '+(5-state.attempts)+'회</p>':'';
+  const send=mailReady(c.env)?form('/register/email',token(c),input('이메일','email',state?.email||'','email','required maxlength="254" autocomplete="email"')+challengeMarkup(c.env,'register')+button(pending?'인증번호 다시 발송':'인증번호 발송')):'<p class="notice">현재 이메일 발송 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.</p>';
+  return page(c,'회원가입',notice+step(1)+verify+send+'<p class="muted">인증번호는 15분 동안 유효하며, 재발송은 1분 후 가능합니다. 인증 메일이 보이지 않으면 스팸함도 확인하세요.</p>',status);
+ }
+ const policy=await registrationPolicy(c.env.DB,s.registration_policy_id);
+ const email=required&&state?.verified_at?input('이메일 (인증 완료)','email',state.email,'email','required readonly autocomplete="email"'):input('이메일','email','','email','required maxlength="254" autocomplete="email"');
+ return page(c,'회원가입',notice+(required?step(2):'')+form('/register',token(c),input('아이디 (영문·숫자·밑줄 3~24자)','username','','text','required maxlength="24" autocomplete="username"')+input('닉네임','display_name','','text','required maxlength="40"')+email+input('비밀번호 (8자 이상)','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+registrationFields(policy)+challengeMarkup(c.env,'register')+button('가입'))+(required?form('/register/restart',token(c),'<button class="secondary" type="submit">다른 이메일로 인증</button>'):''),status);
+}
+app.get('/register',c=>signupPage(c));
+app.post('/register/email',async c=>{
+ const s=await settings(c);if(s.registration!=='1'||s.signup_email_required!=='1'||!mailReady(c.env))return error(c,'가입 이메일 인증을 이용할 수 없습니다.',403);
+ const email=field(c,'email').trim().toLowerCase();
+ if(!mailbox(email))return signupPage(c,'올바른 이메일 주소를 입력하세요.',400);
+ if(!await rate(c,'signup-mail-ip:'+ip(c),10,3600)||!await rate(c,'signup-mail-browser:'+token(c),3,3600)||!await rate(c,'signup-mail-email:'+email,3,3600))return signupPage(c,'인증 요청이 너무 많습니다. 잠시 후 다시 시도하세요.',429);
+ if(!await challenge(c,'register'))return signupPage(c,'보안 인증에 실패했습니다.',403);
+ if(!await issueSignupEmail(c.env,c.env.DB,token(c),email))return signupPage(c,'인증번호를 발송하지 못했습니다. 이메일 주소를 확인하고 잠시 후 다시 시도하세요.',409);
+ return redir(c,'/register');
+});
+app.post('/register/verify',async c=>{
+ const s=await settings(c);if(s.registration!=='1'||s.signup_email_required!=='1')return error(c,'가입 이메일 인증을 이용할 수 없습니다.',403);
+ if(!await rate(c,'signup-verify:'+ip(c),60,3600))return signupPage(c,'인증 요청이 너무 많습니다.',429);
+ if(!await verifySignupEmail(c.env.DB,token(c),field(c,'code').trim()))return signupPage(c,'인증번호가 올바르지 않거나 만료되었습니다.',400);
+ return redir(c,'/register');
+});
+app.post('/register/restart',async c=>{
+ if((await settings(c)).signup_email_required!=='1')return redir(c,'/register');
+ // Keep the same browser token so the hourly request rate cannot be reset.
+ await run(c,'UPDATE signup_email_challenges SET verified_at=NULL,sent=0,attempts=5 WHERE browser_hash=? AND verified_at IS NOT NULL',await signupBrowserHash(token(c)));
+ return redir(c,'/register');
+});
 app.post('/register',async c=>{
  const s=await settings(c);if(s.registration!=='1')return error(c,'회원가입이 중지되었습니다.',403);
  if(!(await rate(c,'register:'+ip(c),5,3600)))return error(c,'가입 요청이 너무 많습니다.',429);
  if(!await challenge(c,'register'))return error(c,'보안 인증에 실패했습니다.',403);
  const username=field(c,'username').trim().toLowerCase(),email=field(c,'email').trim().toLowerCase(),name=cut(field(c,'display_name'),40),password=field(c,'password');
  if((username==='admin'||username==='root')||email==='admin@cloudboard.invalid'||!validUsername(username)||!validEmail(email)||!name||!validPassword(password)||password!==field(c,'confirm'))return error(c,'입력 정보를 확인하세요.');
+ const required=(s.signup_email_required??'0')!=='0';
+ if(required){
+  const proof=await signupEmailState(c.env.DB,token(c));
+  if(!proof?.verified_at||proof.email!==email)return signupPage(c,'먼저 등록할 이메일의 인증을 완료하세요.',403);
+ }
  const policy=await registrationPolicy(c.env.DB,s.registration_policy_id),choice=signupChoice(policy,c.get('fields'),now());
  if(!choice)return error(c,'현재 가입 안내를 다시 확인하고 필요한 동의를 선택하세요.',409);
  const hash=await hashPassword(password);
  let u:{id:number}|null;
- try{u=await one<{id:number}>(c,signupSql,username,email,name,hash,intRange(s.default_member_level,1,9,2),choice.id,choice.agreed,choice.public,s.registration_policy_id||'0');}
+ const args=[name,hash,intRange(s.default_member_level,1,9,2),choice.id,choice.agreed,choice.public,s.registration_policy_id||'0'];
+ try{u=required?await one<{id:number}>(c,verifiedSignupSql,username,...args,await signupBrowserHash(token(c)),email):await one<{id:number}>(c,signupSql,username,email,...args);}
  catch(err){if(String(err).includes('signup_policy_changed'))return error(c,'가입 정책이 변경되었습니다. 다시 시도하세요.',409);throw err;}
  if(!u)return error(c,'이미 사용 중인 아이디·이메일이거나 가입 설정이 변경되었습니다.',409);
  if(!await startSession(c,u.id,hash))return error(c,'가입은 완료되었습니다. 다시 로그인해주세요.',409);return redir(c,'/');
@@ -306,7 +350,7 @@ app.get('/search',async c=>{
  const frame=await loadSearchFrame(c.env.DB,actor.level,actor.admin,actor.uid,hasQuery&&!raw);
  c.set('settingsPromise',Promise.resolve(frame.settings));c.set('navPromise',Promise.resolve(frame.boards));
  const boards=frame.searchBoards;
- const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자 닉네임']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+input('분류 (정확히 일치)','category',category,'text','maxlength="50"')+radioOptions('기간 (한국 시간)','period',[['all','전체'],['7','최근 7일'],['30','최근 30일']],period)+'</div>'+button('검색')+'</form>';
+ const searchForm='<form method="get" action="/search"><div class="form-grid">'+input('검색어','q',q,'search','required minlength="2" maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자 닉네임']],mode)+select('게시판','board',[['','전체'],...boards.map(b=>[b.slug,b.name] as [string,string])],board)+radioOptions('기간 (한국 시간)','period',[['all','전체'],['7','최근 7일'],['30','최근 30일']],period)+'</div>'+button('검색')+'</form>';
  const popularEnabled=(await settings(c)).popular_search_enabled==='1',day=searchDay(now());
  const popular=async()=>popularEnabled?popularMarkup(await all<PopularTerm>(c,popularSql,day-6,day)):'';
  const note='<p class="muted">최신 글부터 검색합니다. 한 번에 최대 '+SEARCH_SPAN+'개의 글 번호 범위를 확인하며, 다음 구간을 선택하면 이전 글을 계속 검색합니다. 열람할 수 없는 본문은 검색하지 않습니다.</p>';
@@ -341,7 +385,8 @@ async function publishedArchiveList(c:C){
  const rows=await all<{id:number;title:string;pinned:number;created_at:number;comment_count:number;display_name:string}>(c,archivePostListQuery(mode as ArchiveListMode,sort as 'latest'|'comments'),archiveLevel(c),b.id,q,pattern,...(mode==='all'?[pattern]:[]),size+1,(n-1)*size);
  const url='/board/'+b.slug,qlink=(p:number)=>url+'?'+new URLSearchParams({page:String(p),q,mode,sort});
  const list=table(['번호','제목','작성자','날짜'],rows.slice(0,size).map(r=>[r.pinned?'공지':String(r.id),link(url+'/post/'+r.id,r.title)+(r.comment_count?' <span class="muted">['+e(r.comment_count)+']</span>':''),e(r.display_name),fmtDate(r.created_at)]),'board',rows.slice(0,size).map(r=>!!r.pinned));
- return page(c,b.name,'<p class="notice">이전 자료 · 읽기 전용</p>'+list+'<div class="pagination">'+(n>1?link(qlink(n-1),'이전'):'')+(rows.length>size?link(qlink(n+1),'다음'):'')+'</div><section class="board-search-panel" aria-label="게시판 검색"><form method="get" action="'+e(url)+'" class="board-search-form"><div class="form-grid">'+input('검색어','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자']],mode)+radioOptions('정렬','sort',[['latest','최신 글'],['comments','댓글 순']],sort)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form></section>');
+ const sorting='<div class="board-list-bar"><nav class="board-sort" aria-label="게시글 정렬">'+[['latest','최신순'],['comments','댓글순']].map(([value,label])=>'<a href="'+e(url+'?'+new URLSearchParams({q,mode,sort:value}))+'"'+(sort===value?' class="active" aria-current="page"':'')+'>'+e(label)+'</a>').join('')+'</nav></div>';
+ return page(c,b.name,'<p class="notice">이전 자료 · 읽기 전용</p>'+sorting+list+'<div class="pagination">'+(n>1?link(qlink(n-1),'이전'):'')+(rows.length>size?link(qlink(n+1),'다음'):'')+'</div><section class="board-search-panel" aria-label="게시판 검색"><form method="get" action="'+e(url)+'" class="board-search-form"><input type="hidden" name="sort" value="'+e(sort)+'"><div class="form-grid">'+input('검색어','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자']],mode)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form></section>');
 }
 async function publishedArchiveDetail(c:C){
  const p=await one<PublishedArchivePost>(c,archivePostReadSql,archiveLevel(c),c.req.param('slug'),idOf(c.req.param('id')));
@@ -406,7 +451,7 @@ app.get('/board/:slug',async c=>{
  const preview=(id:number)=>{const img=galleryImages.find(x=>x.post_id===id);return img?'<img class="gallery-preview" loading="lazy" decoding="async" src="'+e(img.thumbnail?thumbnailPath(id,img.id):mediaPath(id,img.id))+'" alt="첨부 이미지 미리보기">':'';};
  const list=b.skin==='gallery'?'<div class="cards gallery-list">'+rows.map(x=>'<div class="card gallery-item">'+preview(x.id)+(x.pinned?'<span class="notice">공지</span> ':'')+'<strong>'+title(x)+'</strong><span class="muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div>').join('')+'</div>':table(['번호','제목','작성자','날짜'],rows.map(x=>[x.pinned?'<span class="notice">공지</span>':String(x.id),(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]),'board',rows.map(x=>!!x.pinned));
  const categories=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
- const search='<form method="get" action="'+e(url)+'" class="board-search-form"><div class="form-grid">'+select('분류','category',[['','전체'],...categories.map(x=>[x,x] as [string,string])],cat)+input('검색','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+radioOptions('정렬','sort',bodyAllowed?[['latest','최신순'],['popular','추천순'],['comments','댓글순'],...(showViews?[['views','조회순'] as [string,string]]:[])]:[['latest','최신순']],order)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form>';
+ const search='<form method="get" action="'+e(url)+'" class="board-search-form"><input type="hidden" name="category" value="'+e(cat)+'"><input type="hidden" name="sort" value="'+e(order)+'"><div class="form-grid">'+input('검색','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form>';
  const canWrite=(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c))||(!viewer(c)&&guestAllowed(b,'write',(await settings(c)).points_enabled==='1')&&await one(c,'SELECT 1 FROM board_groups WHERE id=? AND members_only=0',b.group_id));
  const tabs=categories.length?'<nav class="board-categories" aria-label="게시글 분류">'+[['','전체'],...categories.map(x=>[x,x])].map(([value,label])=>'<a href="'+e(url+'?'+new URLSearchParams({q,category:value,sort:order,mode}))+'"'+(cat===value?' class="active" aria-current="page"':'')+'>'+e(label)+'</a>').join('')+'</nav>':'';
  const sorts:[string,string][]=bodyAllowed?[['latest','최신순'],['popular','추천순'],['comments','댓글순'],...(showViews?[['views','조회순'] as [string,string]]:[])]:[['latest','최신순']];

@@ -24,4 +24,8 @@ export function signupChoice(p:RegistrationPolicy|null,fields:Record<string,stri
  if(fields.signup_policy!==String(p.id)||(p.agreement_required&&fields.signup_agree!=='1')||(!p.profile_choice&&fields.signup_public==='1')||(fields.signup_public!==undefined&&!['0','1'].includes(fields.signup_public)))return null;
  return {id:p.id,agreed:p.agreement_required?ts:null,public:p.profile_choice&&fields.signup_public==='1'?1:0};
 }
-export const signupSql="INSERT INTO users(username,email,display_name,password_hash,level,signup_policy_id,signup_agreed_at,profile_public) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM settings WHERE key='registration' AND value='1') AND EXISTS(SELECT 1 FROM settings WHERE key='registration_policy_id' AND value=?) ON CONFLICT DO NOTHING RETURNING id";
+const signupPolicyGuard="EXISTS(SELECT 1 FROM settings WHERE key='registration' AND value='1') AND EXISTS(SELECT 1 FROM settings WHERE key='registration_policy_id' AND value=?)";
+export const signupSql="INSERT INTO users(username,email,display_name,password_hash,level,signup_policy_id,signup_agreed_at,profile_public) SELECT ?,?,?,?,?,?,?,? WHERE "+signupPolicyGuard+" AND COALESCE((SELECT value FROM settings WHERE key='signup_email_required'),'0')='0' ON CONFLICT DO NOTHING RETURNING id";
+// Proof, policy, and creation are checked atomically. The users insert
+// trigger consumes all pending challenges for that email on success.
+export const verifiedSignupSql="INSERT INTO users(username,email,display_name,password_hash,level,signup_policy_id,signup_agreed_at,profile_public,email_verified_at) SELECT ?,email,?,?,?,?,?,?,verified_at FROM signup_email_challenges WHERE "+signupPolicyGuard+" AND EXISTS(SELECT 1 FROM settings WHERE key='signup_email_required' AND value='1') AND browser_hash=? AND email=? COLLATE NOCASE AND sent=1 AND verified_at IS NOT NULL AND expires_at>unixepoch() ON CONFLICT DO NOTHING RETURNING id";

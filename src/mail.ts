@@ -30,10 +30,11 @@ export function mailMode(config:MailConfig):MailMode{
 export const mailReady=(config:MailConfig)=>['binding','resend'].includes(mailMode(config));
 const day="unixepoch('now','start of day')",month="unixepoch('now','start of month')";
 export const mailUsageSql="SELECT CASE WHEN day_start="+day+" THEN day_attempts ELSE 0 END AS day_attempts,CASE WHEN month_start="+month+" THEN month_attempts ELSE 0 END AS month_attempts FROM mail_usage WHERE id=1";
+export const reserveMailBudgetSql="UPDATE mail_usage SET day_start="+day+",month_start="+month+",day_attempts=CASE WHEN day_start="+day+" THEN day_attempts+1 ELSE 1 END,month_attempts=CASE WHEN month_start="+month+" THEN month_attempts+1 ELSE 1 END WHERE id=1 AND day_start<="+day+" AND month_start<="+month+" AND (day_start<>"+day+" OR day_attempts<?) AND (month_start<>"+month+" OR month_attempts<?)";
 export function reserveMailSql(kind:MailKind){
  const table=kind==='verification'?'email_challenges':'password_resets';
  const eligible=kind==='verification'?'u.email_verified_at IS NULL':"u.email_verified_at IS NOT NULL AND EXISTS(SELECT 1 FROM settings WHERE key='password_reset_enabled' AND value='1')";
- return "UPDATE mail_usage SET day_start="+day+",month_start="+month+",day_attempts=CASE WHEN day_start="+day+" THEN day_attempts+1 ELSE 1 END,month_attempts=CASE WHEN month_start="+month+" THEN month_attempts+1 ELSE 1 END WHERE id=1 AND day_start<="+day+" AND month_start<="+month+" AND (day_start<>"+day+" OR day_attempts<?) AND (month_start<>"+month+" OR month_attempts<?) AND EXISTS(SELECT 1 FROM "+table+" t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND t.email=? AND u.email=t.email AND t.token_hash=? AND t.expires_at>unixepoch() AND u.active=1 AND u.role='member' AND u.withdrawn_at IS NULL AND "+eligible+") RETURNING id";
+ return reserveMailBudgetSql+" AND EXISTS(SELECT 1 FROM "+table+" t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND t.email=? AND u.email=t.email AND t.token_hash=? AND t.expires_at>unixepoch() AND u.active=1 AND u.role='member' AND u.withdrawn_at IS NULL AND "+eligible+") RETURNING id";
 }
 const messages={
  verification:{subject:'CloudBoard 이메일 인증',intro:'CloudBoard 이메일 인증 코드입니다. 로그인 상태에서 회원정보의 이메일 인증 화면에 입력하세요.'},

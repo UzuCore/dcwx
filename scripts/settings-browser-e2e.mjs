@@ -75,7 +75,9 @@ try{
   }
  }
  await width(1366);await nav('/board/'+slug);
- await ev("(()=>{const f=document.querySelector('form.board-search-form');f.querySelector('input[name=mode][value=title]').click();f.querySelector('input[name=sort][value=comments]').click();f.requestSubmit();return true})()");
+ await ev("document.querySelector('.board-sort a[href*=\"sort=comments\"]').click()");
+ await wait("new URLSearchParams(location.search).get('sort')==='comments'&&document.readyState==='complete'");
+ await ev("(()=>{const f=document.querySelector('form.board-search-form');f.querySelector('input[name=mode][value=title]').click();if(f.querySelector('select[name=category],input[type=radio][name=sort]'))throw Error('Duplicate search filters');f.requestSubmit();return true})()");
  await wait("new URLSearchParams(location.search).get('mode')==='title'&&new URLSearchParams(location.search).get('sort')==='comments'&&document.readyState==='complete'");
  await nav('/board/'+slug+'/write');
  assert.ok(await ev("(()=>{const f=[...document.querySelectorAll('main form')].find(x=>x.querySelector('input[name=title]'));f.querySelector('input[name=secret][value=\"1\"]').click();f.querySelector('input[type=checkbox][name=pinned]').click();const d=new FormData(f);return d.get('secret')==='1'&&d.getAll('pinned').join(',')==='0,1'})()"));
@@ -101,6 +103,29 @@ try{
  console.log('PASS '+nativeChecks+' native public choice layouts, keyboard focus, unchanged admin choice boxes');
  await nav('/board/'+slug+'/write');
  assert.ok(!await ev("!!document.querySelector('.admin-nav-group')"));
+ // Real pointer hit testing, not merely programmatic disclosure toggles.
+ let menuTests=0;
+ const click=async selector=>{
+  const point=await ev("(()=>{const e=document.querySelector("+JSON.stringify(selector)+"),r=e.getBoundingClientRect();return {x:r.left+"+(selector==='main h1'?'Math.min(8,r.width/2)':'r.width/2')+",y:r.top+Math.min(12,r.height/2)}})()");
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+ };
+ for(const size of [320,390,1366]){
+  await width(size);await nav('/board/'+slug);
+  await click('.account-trigger');await wait("document.querySelector('.account-menu').open");
+  assert.ok(await ev("(()=>{const p=document.querySelector('.account-panel'),r=p.getBoundingClientRect(),o=document.createElement('div');o.id='qa-overlap';Object.assign(o.style,{position:'fixed',inset:'0',zIndex:'9999',background:'transparent'});document.body.append(o);const hit=document.elementFromPoint(r.left+r.width/2,r.top+12);return p.contains(hit)&&r.left>=-1&&r.right<=innerWidth+1})()"),'menu above high stacking layer '+size);
+  await click('.account-panel-heading');
+  assert.ok(await ev("document.querySelector('.account-menu').open"),'inside menu click stays open');
+  await ev("document.getElementById('qa-overlap').remove()");
+  await click('main h1');
+  await wait("!document.querySelector('.account-menu').open");
+  await click('.account-trigger');await wait("document.querySelector('.account-menu').open");
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  assert.ok(await ev("!document.querySelector('.account-menu').open&&document.activeElement===document.querySelector('.account-trigger')&&getComputedStyle(document.querySelector('header')).zIndex==='20'"));
+  menuTests++;
+ }
+ console.log('PASS menu stacking, pointer dismissal and Escape/focus at '+menuTests+' viewport widths');
  assert.equal(errors.length,0,JSON.stringify(errors));
  console.log('PASS settings checkbox roundtrip, board creation radio/checkbox roundtrip, board search and write form, '+tested+' responsive layouts (dark/light)');
 }finally{

@@ -21,6 +21,7 @@ jobs:
       - run: node --test tests/crowd-model.test.mjs
       - run: node scripts/oauth-runtime-e2e.mjs
       - run: node scripts/storage-runtime-e2e.mjs
+      - run: node scripts/signup-email-e2e.mjs
       - run: python3 -B tests/test_gnuboard5_package.py -v
       - run: python3 -B tests/test_gnuboard5_editor_package.py -v
       - run: pnpm editor:prepare

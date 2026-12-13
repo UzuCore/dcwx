@@ -1,0 +1,84 @@
+// Isolated database and synthetic email transport. Never send real mail.
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {DatabaseSync} from 'node:sqlite';
+import {readdirSync,readFileSync} from 'node:fs';
+import {createHash,randomBytes} from 'node:crypto';
+const require=createRequire(import.meta.url),wr=createRequire(require.resolve('wrangler/package.json')),{build}=wr('esbuild');
+const bundle=await build({entryPoints:['src/index.ts'],bundle:true,format:'esm',platform:'neutral',write:false});
+const worker=(await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))).default;
+const sql=new DatabaseSync(':memory:');
+const sha=s=>createHash('sha256').update(s).digest('hex'),token=()=>randomBytes(32).toString('hex');
+const count=(s,...args)=>sql.prepare(s).get(...args).n;
+let checks=0;
+const check=(name,condition)=>{assert.ok(condition,name);console.log('PASS '+name);checks++};
+function prepare(query,args=[]){
+ function run(){const results=sql.prepare(query).all(...args);return {results,success:true,meta:{changes:sql.prepare('SELECT changes() AS n').get().n}}}
+ return {query,args,bind(...a){return prepare(query,a)},async first(){return run().results[0]??null},async all(){return run()},async run(){return run()}};
+}
+const DB={prepare,async batch(stmts){sql.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
+let messages=[],fail=false;
+const env={DB,FILES:{},EMAIL_FROM:'sender@invalid.test',MAIL_PROVIDER:'binding',EMAIL:{async send(m){if(fail)throw Error('fixture mail failure');messages.push(m)}},MAIL_DAILY_LIMIT:'20',MAIL_MONTHLY_LIMIT:'20'};
+const noMail={DB,FILES:{}};
+const browser=()=>({csrf:token(),session:''});
+const admin=browser(),a=browser(),b=browser();
+const origin='https://fixture.invalid';
+async function req(path,client=a,fields,config=env){
+ const r=await worker.fetch(new Request(origin+path,{method:fields?'POST':'GET',headers:{Cookie:'cb_csrf='+client.csrf+(client.session?'; cb_session='+client.session:''),Origin:origin,'CF-Connecting-IP':client.csrf.slice(0,8),...(fields?{'Content-Type':'application/x-www-form-urlencoded'}:{})},...(fields?{body:new URLSearchParams({...fields,csrf:client.csrf})}:{})}),config,{waitUntil(){}});
+ return {status:r.status,body:await r.text(),location:r.headers.get('location')};
+}
+const reset=()=>sql.exec('DELETE FROM rate_limits');
+const user=(email,username='qa_signup')=>({username,email,display_name:'QA signup',password:'Fixture-only-12345',confirm:'Fixture-only-12345'});
+const proof=client=>sql.prepare('SELECT * FROM signup_email_challenges WHERE browser_hash=?').get(sha('signup-browser:'+client.csrf));
+const expireCooldown=client=>sql.prepare('UPDATE signup_email_challenges SET issued_at=unixepoch()-61 WHERE browser_hash=?').run(sha('signup-browser:'+client.csrf));
+const lastCode=()=>messages.at(-1).text.match(/\b\d{6}\b/)[0];
+try{
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'admin','admin@invalid.test','Admin','fixture','admin',10); UPDATE settings SET value='1' WHERE key='registration';UPDATE settings SET value='0' WHERE key='visit_stats_enabled'");
+ admin.session=token();sql.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,1,unixepoch()+3600)').run(sha(admin.session));
+ check('unconfigured mail preserves ordinary registration',(await req('/register',a,undefined,noMail)).body.includes('name="username"'));
+ check('anonymous cannot enable policy',(await req('/admin/registration-policy/email',a,{enabled:'1'})).status===403);
+ check('unconfigured mail cannot enable required verification',(await req('/admin/registration-policy/email',admin,{enabled:'1'},noMail)).status===400);
+ check('configured mail allows admin activation',(await req('/admin/registration-policy/email',admin,{enabled:'1'})).status===303);
+ check('registration starts with email and no credentials',(await req('/register')).body.includes('action="/register/email"')&&!(await req('/register')).body.includes('name="username"'));
+ check('direct unverified registration denied',(await req('/register',a,user('first@invalid.test'))).status===403);
+ check('send code without creating account',(await req('/register/email',a,{email:'first@invalid.test'})).status===303&&messages.length===1&&count('SELECT count(*) n FROM users')===1);
+ const first=lastCode();check('code is six digits and stored only as HMAC',/^\d{6}$/.test(first)&&proof(a).code_hash.length===64&&proof(a).code_hash!==sha(first)&&proof(a).sent===1);
+ check('email is bound to requesting browser',(await req('/register/verify',b,{code:first})).status===400);
+ check('resend cooldown', (await req('/register/email',a,{email:'first@invalid.test'})).status===409&&messages.length===1);
+ const wrong=first==='000000'?'000001':'000000';
+ for(let i=0;i<5;i++)assert.equal((await req('/register/verify',a,{code:wrong})).status,400);
+ check('five failed attempts invalidate code',(await req('/register/verify',a,{code:first})).status===400&&proof(a).attempts===5);
+ expireCooldown(a);reset();
+ check('resend creates a fresh challenge',(await req('/register/email',a,{email:'first@invalid.test'})).status===303&&messages.length===2&&proof(a).attempts===0);
+ const fresh=lastCode();
+ check('verify current code',(await req('/register/verify',a,{code:fresh})).status===303&&!!proof(a).verified_at);
+ check('verified signup form locks address',(await req('/register')).body.includes('name="username"')&&(await req('/register')).body.includes('readonly'));
+ check('verified proof cannot register another address',(await req('/register',a,user('other@invalid.test'))).status===403);
+ check('verified proof cannot be used by other browser',(await req('/register',b,user('first@invalid.test'))).status===403);
+ check('verified signup succeeds',(await req('/register',a,user('first@invalid.test'))).status===303);
+ check('account is verified and proof consumed',!!sql.prepare("SELECT email_verified_at FROM users WHERE email='first@invalid.test'").get()?.email_verified_at&&!proof(a));
+ reset();
+ check('used proof cannot be replayed',(await req('/register',a,user('first@invalid.test','qa_replay'))).status===403);
+ check('duplicate address does not send mail',(await req('/register/email',a,{email:'first@invalid.test'})).status===409&&messages.length===2);
+ fail=true;
+ check('provider failure leaves no usable code',(await req('/register/email',a,{email:'failure@invalid.test'})).status===409&&!proof(a));
+ fail=false;reset();
+ check('new email code issued',(await req('/register/email',a,{email:'expiry@invalid.test'})).status===303);
+ sql.prepare('UPDATE signup_email_challenges SET issued_at=unixepoch()-1000,expires_at=unixepoch()-1 WHERE browser_hash=?').run(sha('signup-browser:'+a.csrf));
+ check('expired code rejected',(await req('/register/verify',a,{code:lastCode()})).status===400);
+ check('configured mail outage does not bypass required policy',(await req('/register',b,user('bypass@invalid.test','qa_bypass'),noMail)).status===403);
+ check('admin can disable signup verification',(await req('/admin/registration-policy/email',admin,{enabled:'0'})).status===303&&count('SELECT count(*) n FROM signup_email_challenges')===0);
+ reset();
+ check('disabled policy permits ordinary signup',(await req('/register',b,user('ordinary@invalid.test','qa_ordinary'),noMail)).status===303);
+ check('ordinary account remains unverified',sql.prepare("SELECT email_verified_at FROM users WHERE email='ordinary@invalid.test'").get()?.email_verified_at===null);
+ check('mail budget counts failed sends',sql.prepare('SELECT day_attempts FROM mail_usage WHERE id=1').get().day_attempts===4);
+ // The search forms only expose the requested controls. Old links and
+ // server-side category/sort filtering remain supported.
+ const board=await req('/board/free?sort=comments');
+ const boardForm=board.body.match(/<form[^>]*class="board-search-form">([\s\S]*?)<\/form>/)?.[1];
+ check('board search no duplicate category or sort inputs',!!boardForm&&boardForm.includes('name="q"')&&boardForm.includes('name="mode"')&&!/<select[^>]*name="category"|type="radio"[^>]*name="sort"/.test(boardForm)&&board.body.includes('class="board-sort"'));
+ const global=(await req('/search')).body;
+ check('global search retains board and period, not category',global.includes('name="board"')&&global.includes('name="period"')&&!global.includes('name="category"'));
+ console.log('Signup email and search '+checks+' checks passed');
+}finally{sql.close()}
