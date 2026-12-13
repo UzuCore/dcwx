@@ -37,6 +37,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0052_mail_announcement_delivery.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0053_signup_email.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0054_compose_uploads.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0055_compose_upload_expiry.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);check('all existing table columns preserved',JSON.stringify(fingerprint())===JSON.stringify(before));
  check('existing permissions unchanged',db.prepare('SELECT count(*) n FROM boards WHERE guest_write<>0 OR guest_comment<>0').get().n===0);
  check('no anonymous user row before a valid guest post',!db.prepare('SELECT id FROM users WHERE id=-1').get());
@@ -52,6 +53,7 @@ try{
  check('guest cannot use member reply path',(await request(path,guest,{...fields,reply_to:'1'})).status===400);
  const created=await request(path,guest,fields);check('guest post creation',created.status===303);const post=created.location,id=Number(post.split('/').at(-1));
  const row=db.prepare('SELECT author_id,guest_name,guest_password_hash FROM posts WHERE id=?').get(id);
+ check('guest obsolete link ignored',db.prepare('SELECT link_1 FROM posts WHERE id=?').get(id).link_1==='');
  check('post has own salted credential',row.author_id===-1&&row.guest_name===fields.guest_name&&row.guest_password_hash.startsWith('pbkdf2-sha256$100000$')&&!row.guest_password_hash.includes(fields.guest_password));
  check('guest sentinel cannot log in',db.prepare('SELECT active,point_balance FROM users WHERE id=-1').get().active===0);
  check('guest does not earn points',db.prepare('SELECT count(*) n FROM point_ledger WHERE user_id=-1').get().n===0);

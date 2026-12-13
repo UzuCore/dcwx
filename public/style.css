@@ -552,7 +552,6 @@ html[data-ui="public"] [data-page-kind="auth"]>a.btn{margin:5px 4px 5px 0}
 .auth-links a:hover{color:var(--cb-cyan)}
 .signup-steps{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 12px;padding:10px 0;margin-bottom:16px;border-bottom:1px solid var(--cb-line);font-size:12px;color:var(--cb-muted)}
 .signup-steps strong{color:var(--cb-cyan);font-weight:700}
-.compose-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
 .compose-attachments{margin:16px 0;padding:14px 0;border-block:1px solid var(--cb-line);min-width:0}
 .compose-attachments h2{margin:0 0 10px;font-size:15px}
 .compose-attachments input[type=file]{max-width:100%}
@@ -626,7 +625,6 @@ html[data-ui="public"] footer{border-top:1px solid var(--cb-line);padding:12px 0
  .member-nav-group>a .ui-icon{display:none}
  html[data-ui="public"] .gallery-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
  html[data-ui="public"] .gallery-item{padding:10px}
- .compose-links{grid-template-columns:1fr}
  .community-table[data-table="activity"] td[data-column="2"]{grid-column:3;text-align:right;font-size:11px}
  .member-summary{padding:12px;gap:10px}
  .member-summary>.profile-photo,.member-avatar{width:52px;height:52px;flex-basis:52px}

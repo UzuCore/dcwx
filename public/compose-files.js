@@ -32,7 +32,7 @@
   try{
    if(!x.missing){
     const r=await fetch(cfg.url+'/'+x.id+'/delete',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({csrf:csrf(),...(id?{compose_id:id.value}:{})})});
-    if(!r.ok||(!id&&!r.redirected))throw Error('첨부파일 제거에 실패했습니다.');
+    if(!(id&&r.status===404)&&(!r.ok||(!id&&!r.redirected)))throw Error('첨부파일 제거에 실패했습니다.');
    }
    removeImage(x.id);items=items.filter(i=>i.id!==x.id);missing=missing.filter(n=>n!==x.id);localFiles.delete(x.id);removed.add(x.id);sync();message('첨부파일을 제거했습니다.');
   }catch(error){message(error.message)}finally{busy=false;render()}

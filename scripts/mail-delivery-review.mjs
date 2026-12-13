@@ -22,6 +22,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0052_mail_announcement_delivery.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0053_signup_email.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0054_compose_uploads.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0055_compose_upload_expiry.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprints(),before);
  check('all '+tables.length+' existing tables unchanged by migration',true);
  // Changes below are to the in-memory copy only.
