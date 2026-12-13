@@ -4,6 +4,8 @@ import {createRequire} from 'node:module';
 import {DatabaseSync} from 'node:sqlite';
 import {readdirSync,readFileSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
+import {hashPassword} from '../src/security.ts';
+import {decryptResend} from '../src/mail-config.ts';
 const require=createRequire(import.meta.url),wr=createRequire(require.resolve('wrangler/package.json')),{build}=wr('esbuild');
 const bundle=await build({entryPoints:['src/index.ts'],bundle:true,format:'esm',platform:'neutral',write:false});
 const worker=(await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))).default;
@@ -25,7 +27,7 @@ const admin=browser(),a=browser(),b=browser();
 const origin='https://fixture.invalid';
 async function req(path,client=a,fields,config=env){
  const r=await worker.fetch(new Request(origin+path,{method:fields?'POST':'GET',headers:{Cookie:'cb_csrf='+client.csrf+(client.session?'; cb_session='+client.session:''),Origin:origin,'CF-Connecting-IP':client.csrf.slice(0,8),...(fields?{'Content-Type':'application/x-www-form-urlencoded'}:{})},...(fields?{body:new URLSearchParams({...fields,csrf:client.csrf})}:{})}),config,{waitUntil(){}});
- return {status:r.status,body:await r.text(),location:r.headers.get('location')};
+ return {status:r.status,body:await r.text(),location:r.headers.get('location'),cache:r.headers.get('cache-control')};
 }
 const reset=()=>sql.exec('DELETE FROM rate_limits');
 const user=(email,username='qa_signup')=>({username,email,display_name:'QA signup',password:'Fixture-only-12345',confirm:'Fixture-only-12345'});
@@ -80,5 +82,46 @@ try{
  check('board search no duplicate category or sort inputs',!!boardForm&&boardForm.includes('name="q"')&&boardForm.includes('name="mode"')&&!/<select[^>]*name="category"|type="radio"[^>]*name="sort"/.test(boardForm)&&board.body.includes('class="board-sort"'));
  const global=(await req('/search')).body;
  check('global search retains board and period, not category',global.includes('name="board"')&&global.includes('name="period"')&&!global.includes('name="category"'));
- console.log('Signup email and search '+checks+' checks passed');
+ // Administrator-owned settings, test-only sender, encrypted storage,
+ // authorization and effective production credentials on every mail path.
+ const configEnv={...noMail,OAUTH_CONFIG_KEY:token(),MAIL_PROVIDER:'resend',EMAIL_FROM:'onboarding@resend.dev',RESEND_API_KEY:'re_fixture_only_123456789',TURNSTILE_SECRET_KEY:undefined};
+ const password='Fixture-admin-12345';
+ sql.prepare('UPDATE users SET password_hash=? WHERE id=1').run(await hashPassword(password));
+ admin.session=token();sql.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,1,unixepoch()+3600)').run(sha(admin.session));
+ const settings=await req('/admin/mail',admin,undefined,configEnv);
+ check('administrator sees environment key in no-store settings',settings.status===200&&settings.cache?.includes('no-store')&&settings.body.includes(configEnv.RESEND_API_KEY));
+ check('anonymous never sees configured key',(await req('/admin/mail',a,undefined,configEnv)).status===403&&!(await req('/admin/mail',a,undefined,configEnv)).body.includes(configEnv.RESEND_API_KEY));
+ check('test-only sender cannot enable registration verification',(await req('/admin/registration-policy/email',admin,{enabled:'1'},configEnv)).status===400);
+ const replacement='re_fixture_replacement_123456789',fields={revision:'new',enabled:'1',email_from:'sender@invalid.test',api_key:replacement,password};
+ check('unauthorized key save denied',(await req('/admin/mail/config',a,fields,configEnv)).status===403);
+ check('wrong password cannot save key',(await req('/admin/mail/config',admin,{...fields,password:'Wrong-password-1'},configEnv)).status===403);
+ check('admin saves encrypted configuration',(await req('/admin/mail/config',admin,fields,configEnv)).status===303);
+ const cipher=sql.prepare("SELECT value FROM settings WHERE key='mail_config_resend'").get().value;
+ check('stored credential ciphertext and roundtrip',!cipher.includes(replacement)&&(await decryptResend(configEnv,cipher)).apiKey===replacement);
+ check('stale config update denied',(await req('/admin/mail/config',admin,fields,configEnv)).status===409);
+ const updated=await req('/admin/mail',admin,undefined,configEnv);
+ check('administrator sees new key, not previous key',updated.body.includes(replacement)&&!updated.body.includes(configEnv.RESEND_API_KEY));
+ for(const p of ['/','/login','/register','/search','/admin/mail']){
+  const response=await req(p,a,undefined,configEnv);
+  check('no public secret '+p,!response.body.includes(replacement)&&!response.body.includes(cipher)&&!response.body.includes(configEnv.OAUTH_CONFIG_KEY));
+ }
+ const realFetch=globalThis.fetch,requests=[];
+ try{
+  globalThis.fetch=async (url,opts)=>{
+   assert.equal(String(url),'https://api.resend.com/emails');
+   assert.equal(opts.headers.Authorization,'Bearer '+replacement);
+   requests.push(JSON.parse(opts.body));
+   return new Response(JSON.stringify({id:'synthetic'}),{status:200});
+  };
+  check('admin test uses saved credentials and simulator only',(await req('/admin/mail/test',admin,{},configEnv)).status===303&&requests[0].to[0]==='delivered@resend.dev');
+  check('configured domain enables signup verification',(await req('/admin/registration-policy/email',admin,{enabled:'1'},configEnv)).status===303);
+  reset();
+  check('signup uses saved provider, not environment',(await req('/register/email',a,{email:'resend-fixture@invalid.test'},configEnv)).status===303&&requests[1].from==='sender@invalid.test'&&requests[1].to[0]==='resend-fixture@invalid.test');
+  check('disable signup verification after test',(await req('/admin/registration-policy/email',admin,{enabled:'0'},configEnv)).status===303);
+ }finally{globalThis.fetch=realFetch;}
+ check('failed decryption never reuses environment key',!(await req('/admin/mail',admin,undefined,{...configEnv,OAUTH_CONFIG_KEY:token()})).body.includes(configEnv.RESEND_API_KEY));
+ const revision=sha(cipher);
+ check('disable stored provider without fallback',(await req('/admin/mail/config',admin,{...fields,revision,enabled:'0'},configEnv)).status===303);
+ check('disabled provider cannot test',(await req('/admin/mail/test',admin,{},configEnv)).status===400);
+ console.log('Signup email, admin mail and search '+checks+' checks passed');
 }finally{sql.close()}

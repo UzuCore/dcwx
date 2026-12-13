@@ -5,6 +5,7 @@ import {checkOption,input,area,select,button,form,link,table,fmtDate} from './vi
 import {approvedTerm,termAdminSql,searchDay,SEARCH_DAILY_CAP,type PopularTerm} from './popular-search.ts';
 import {registrationPolicyInput,type RegistrationPolicy} from './registration-policy.ts';
 import {mailReady} from './mail.ts';
+import {effectiveMail} from './mail-config.ts';
 import {decodePhoto,photoPutSql,photoReadSql,photoMarkup,PHOTO_COUNT,PHOTO_BYTES} from './profile-photo.ts';
 
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>};
@@ -51,7 +52,7 @@ export function mountMemberExtraRoutes(app:Hono<{Bindings:Bindings;Variables:Var
  app.get('/admin/registration-policy',async c=>{
   const [rows,current,emailPolicy]=await Promise.all([all<RegistrationPolicy>(c,'SELECT id,notice,agreement_required,profile_choice,created_at FROM registration_policies ORDER BY id DESC LIMIT 100'),one<{value:string}>(c,"SELECT value FROM settings WHERE key='registration_policy_id'"),one<{value:string}>(c,"SELECT value FROM settings WHERE key='signup_email_required'")]);
   const p=rows.find(r=>String(r.id)===current?.value);
-  const emailSettings='<h2>가입 이메일 인증</h2><p class="muted">메일 발송 서비스: '+(mailReady(c.env)?'설정됨 · 실제 수신 테스트 후 활성화하세요.':'미연결 · 발송 서비스를 먼저 연결해야 합니다.')+'</p>'+form('/admin/registration-policy/email',token(c),checkOption('신규 일반 회원가입 시 이메일 인증 필수','enabled',emailPolicy?.value==='1'?1:0)+button('인증 설정 저장'))+'<p class="muted">6자리 인증번호 · 15분 유효 · 기존 회원 및 제공자가 검증한 소셜 가입 이메일에는 재인증을 요구하지 않습니다. 활성화 후 발송 장애가 발생하면 인증을 건너뛸 수 없습니다.</p>';
+  const emailSettings='<h2>가입 이메일 인증</h2><p class="muted">메일 발송 서비스: '+(mailReady(await effectiveMail(c))?'설정됨 · 실제 수신 테스트 후 활성화하세요.':'미연결 · 발송 서비스를 먼저 연결해야 합니다.')+'</p>'+form('/admin/registration-policy/email',token(c),checkOption('신규 일반 회원가입 시 이메일 인증 필수','enabled',emailPolicy?.value==='1'?1:0)+button('인증 설정 저장'))+'<p class="muted">6자리 인증번호 · 15분 유효 · 기존 회원 및 제공자가 검증한 소셜 가입 이메일에는 재인증을 요구하지 않습니다. 활성화 후 발송 장애가 발생하면 인증을 건너뛸 수 없습니다.</p>';
   return page(c,'회원가입 정책','<p class="muted">현재 '+(p?'정책 #'+p.id:'기본 가입 방식')+' · 기존 회원의 가입 기록은 변경하지 않습니다.</p>'+emailSettings+form('/admin/registration-policy',token(c),area('가입 안내 (운영자가 작성, 일반 텍스트)','notice',p?.notice??'','maxlength="4000"')+checkOption('가입 안내 동의 필수','agreement_required',p?.agreement_required??0)+checkOption('가입 시 공개 프로필 선택 허용','profile_choice',p?.profile_choice??0)+button('새 정책 활성화'))+form('/admin/registration-policy/disable',token(c),button('기본 가입 방식으로 복귀'))+'<p class="muted">내용 변경 시 새 버전을 생성하며 이전 동의 기록을 보존합니다. 최대 100개 버전. 가입 동의 기능이 개인정보·법률 요건 충족을 보장하지는 않습니다.</p>'+table(['버전','동의 필수','공개 선택','등록일'],rows.map(r=>[link('/admin/registration-policy/'+r.id,'#'+r.id+(p?.id===r.id?' (현재)':'')),r.agreement_required?'예':'아니오',r.profile_choice?'예':'아니오',fmtDate(r.created_at)])),200,true);
  });
  app.get('/admin/registration-policy/:id',async c=>{
@@ -61,7 +62,7 @@ export function mountMemberExtraRoutes(app:Hono<{Bindings:Bindings;Variables:Var
  });
  app.post('/admin/registration-policy/email',async c=>{
   const enabled=field(c,'enabled');
-  if(!['0','1'].includes(enabled)||(enabled==='1'&&!mailReady(c.env)))return error(c,'메일 발송 서비스를 먼저 연결하세요.',400);
+  if(!['0','1'].includes(enabled)||(enabled==='1'&&!mailReady(await effectiveMail(c))))return error(c,'메일 발송 서비스를 먼저 연결하세요.',400);
   if(!await rate(c,'signup-email-policy:'+uid(c),20,3600))return error(c,'요청이 너무 많습니다.',429);
   await c.env.DB.batch([
    stmt(c,"INSERT INTO settings(key,value) SELECT 'signup_email_required',? WHERE "+adminGuard+" ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value<>excluded.value",enabled,uid(c)),

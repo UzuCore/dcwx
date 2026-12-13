@@ -40,6 +40,7 @@ import {mountGroupAccessRoutes} from './group-access-routes';
 import {mountStaffItemRoutes} from './staff-item-routes';
 import {mountBoardPresentationRoutes} from './board-presentation-routes';
 import {mountMailRoutes} from './mail-routes';
+import {effectiveMail,type MailEntry} from './mail-config';
 import {mountAnnouncementRoutes} from './mail-announcement-routes';
 import {mountSocialRoutes,socialLoginLinks} from './social-routes';
 import type {SocialConfig} from './social-login';
@@ -66,7 +67,7 @@ import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,live
 import {legacySourceLocation,type LegacySourceBody} from './legacy-presentation';
 
 export type Bindings=ChallengeConfig & MailConfig & SocialConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
-export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>};
+export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>;mailPromise:Promise<MailEntry>};
 export type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
 type Group={id:number;name:string;sort_order:number};
@@ -229,20 +230,20 @@ app.get('/content/:slug',async c=>{
 });
 app.get('/login',async c=>page(c,'로그인',form('/login',token(c),input('아이디 또는 이메일','account','','text','required autocomplete="username" maxlength="254"')+input('비밀번호','password','','password','required autocomplete="current-password" maxlength="128"')+challengeMarkup(c.env,'login')+button('로그인'))+'<div class="auth-links">'+link('/register','회원가입')+link('/password-reset','비밀번호 찾기')+link('/account/recover','탈퇴 계정 복구')+'</div>'+await socialLoginLinks(c)));
 app.get('/password-reset',async c=>{
- if((await settings(c)).password_reset_enabled!=='1'||!mailReady(c.env))return error(c,'비밀번호 찾기가 현재 비활성화되어 있습니다.',403);
+ if((await settings(c)).password_reset_enabled!=='1'||!mailReady(await effectiveMail(c)))return error(c,'비밀번호 찾기가 현재 비활성화되어 있습니다.',403);
  return page(c,'비밀번호 찾기',form('/password-reset/request',token(c),input('인증한 이메일','email','','email','required maxlength="254" autocomplete="email"')+challengeMarkup(c.env,'password-reset')+button('재설정 코드 요청'))+'<p class="muted">이메일 인증을 완료한 일반 회원만 이용 가능합니다. 관리자 계정과 탈퇴·차단 계정은 제외합니다.</p><h2>코드로 변경</h2>'+form('/password-reset/confirm',token(c),input('이메일 재설정 코드','code','','text','required minlength="64" maxlength="64" autocomplete="one-time-code"')+input('새 비밀번호','password','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+input('비밀번호 확인','confirm','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+button('비밀번호 변경')));
 });
 app.post('/password-reset/request',async c=>{
- if((await settings(c)).password_reset_enabled!=='1'||!mailReady(c.env))return error(c,'비밀번호 찾기가 현재 비활성화되어 있습니다.',403);
+ if((await settings(c)).password_reset_enabled!=='1'||!mailReady(await effectiveMail(c)))return error(c,'비밀번호 찾기가 현재 비활성화되어 있습니다.',403);
  const email=field(c,'email').trim().toLowerCase();
  if(!validEmail(email))return error(c,'이메일 형식을 확인하세요.');
  if(!await rate(c,'reset-ip:'+ip(c),10,3600)||!await rate(c,'reset-email:'+email,3,3600)||!await rate(c,'reset-site',50,86400))return error(c,'요청이 너무 많습니다.',429);
  if(!await challenge(c,'password-reset'))return error(c,'보안 인증에 실패했습니다.',403);
- try{await issuePasswordReset(c.env,c.env.DB,email);}catch{console.warn('CloudBoard password reset request unavailable');}
+ try{await issuePasswordReset(await effectiveMail(c),c.env.DB,email);}catch{console.warn('CloudBoard password reset request unavailable');}
  return page(c,'재설정 코드 요청','<p>해당 이메일이 재설정 조건을 충족하는 경우 코드를 발송합니다. 이메일을 확인하세요.</p>'+link('/password-reset','코드 입력','btn secondary'));
 });
 app.post('/password-reset/confirm',async c=>{
- if((await settings(c)).password_reset_enabled!=='1'||!mailReady(c.env))return error(c,'비밀번호 찾기가 현재 비활성화되어 있습니다.',403);
+ if((await settings(c)).password_reset_enabled!=='1'||!mailReady(await effectiveMail(c)))return error(c,'비밀번호 찾기가 현재 비활성화되어 있습니다.',403);
  if(!await rate(c,'reset-confirm:'+ip(c),10,3600))return error(c,'요청이 너무 많습니다.',429);
  const code=field(c,'code').trim(),password=field(c,'password');
  if(!validPassword(password)||password!==field(c,'confirm')||!await completePasswordReset(c.env.DB,code,password))return error(c,'코드 또는 비밀번호를 확인하세요.',403);
@@ -269,7 +270,7 @@ async function signupPage(c:C,message='',status:200|400|403|409|429=200){
  if(required&&!state?.verified_at){
   const pending=!!state?.sent&&state.attempts<5;
   const verify=pending?'<p>인증번호를 보낸 이메일: <strong>'+e(state.email)+'</strong></p>'+form('/register/verify',token(c),input('6자리 인증번호','code','','text','required inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code"')+button('인증 확인'))+'<p class="muted">15분 이내에 입력해 주세요. 남은 입력 횟수: '+(5-state.attempts)+'회</p>':'';
-  const send=mailReady(c.env)?form('/register/email',token(c),input('이메일','email',state?.email||'','email','required maxlength="254" autocomplete="email"')+challengeMarkup(c.env,'register')+button(pending?'인증번호 다시 발송':'인증번호 발송')):'<p class="notice">현재 이메일 발송 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.</p>';
+  const send=mailReady(await effectiveMail(c))?form('/register/email',token(c),input('이메일','email',state?.email||'','email','required maxlength="254" autocomplete="email"')+challengeMarkup(c.env,'register')+button(pending?'인증번호 다시 발송':'인증번호 발송')):'<p class="notice">현재 이메일 발송 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.</p>';
   return page(c,'회원가입',notice+step(1)+verify+send+'<p class="muted">인증번호는 15분 동안 유효하며, 재발송은 1분 후 가능합니다. 인증 메일이 보이지 않으면 스팸함도 확인하세요.</p>',status);
  }
  const policy=await registrationPolicy(c.env.DB,s.registration_policy_id);
@@ -278,12 +279,12 @@ async function signupPage(c:C,message='',status:200|400|403|409|429=200){
 }
 app.get('/register',c=>signupPage(c));
 app.post('/register/email',async c=>{
- const s=await settings(c);if(s.registration!=='1'||s.signup_email_required!=='1'||!mailReady(c.env))return error(c,'가입 이메일 인증을 이용할 수 없습니다.',403);
+ const s=await settings(c);if(s.registration!=='1'||s.signup_email_required!=='1'||!mailReady(await effectiveMail(c)))return error(c,'가입 이메일 인증을 이용할 수 없습니다.',403);
  const email=field(c,'email').trim().toLowerCase();
  if(!mailbox(email))return signupPage(c,'올바른 이메일 주소를 입력하세요.',400);
  if(!await rate(c,'signup-mail-ip:'+ip(c),10,3600)||!await rate(c,'signup-mail-browser:'+token(c),3,3600)||!await rate(c,'signup-mail-email:'+email,3,3600))return signupPage(c,'인증 요청이 너무 많습니다. 잠시 후 다시 시도하세요.',429);
  if(!await challenge(c,'register'))return signupPage(c,'보안 인증에 실패했습니다.',403);
- if(!await issueSignupEmail(c.env,c.env.DB,token(c),email))return signupPage(c,'인증번호를 발송하지 못했습니다. 이메일 주소를 확인하고 잠시 후 다시 시도하세요.',409);
+ if(!await issueSignupEmail(await effectiveMail(c),c.env.DB,token(c),email))return signupPage(c,'인증번호를 발송하지 못했습니다. 이메일 주소를 확인하고 잠시 후 다시 시도하세요.',409);
  return redir(c,'/register');
 });
 app.post('/register/verify',async c=>{
@@ -1180,17 +1181,17 @@ app.get('/account/email',async c=>{
  const v=viewer(c);if(!v||v.role!=='member')return error(c,'일반 회원만 이용할 수 있습니다.',403);
  const u=await one<{email:string;email_verified_at:number|null}>(c,'SELECT email,email_verified_at FROM users WHERE id=? AND active=1',v.id);
  if(!u)return error(c,'회원정보가 없습니다.',403);
- return page(c,'이메일 인증','<p>등록 이메일: '+e(u.email)+'</p>'+(u.email_verified_at?'<p>인증 완료 · '+fmtDate(u.email_verified_at)+'</p>':!mailReady(c.env)?'<p class="notice">현재 이메일 발송 서비스가 연결되지 않았습니다. 인증은 아직 사용할 수 없습니다.</p>':'<p class="muted">인증 코드는 등록된 이메일로만 발송되며 15분 동안 유효합니다.</p>'+form('/account/email/request',token(c),button('인증 코드 발송'))+form('/account/email/confirm',token(c),input('이메일 인증 코드','code','','text','required minlength="64" maxlength="64" autocomplete="off"')+button('인증 확인'))));
+ return page(c,'이메일 인증','<p>등록 이메일: '+e(u.email)+'</p>'+(u.email_verified_at?'<p>인증 완료 · '+fmtDate(u.email_verified_at)+'</p>':!mailReady(await effectiveMail(c))?'<p class="notice">현재 이메일 발송 서비스가 연결되지 않았습니다. 인증은 아직 사용할 수 없습니다.</p>':'<p class="muted">인증 코드는 등록된 이메일로만 발송되며 15분 동안 유효합니다.</p>'+form('/account/email/request',token(c),button('인증 코드 발송'))+form('/account/email/confirm',token(c),input('이메일 인증 코드','code','','text','required minlength="64" maxlength="64" autocomplete="off"')+button('인증 확인'))));
 });
 app.post('/account/email/request',async c=>{
- const v=viewer(c);if(!v||v.role!=='member'||!mailReady(c.env))return error(c,'이메일 인증을 사용할 수 없습니다.',403);
+ const v=viewer(c);if(!v||v.role!=='member'||!mailReady(await effectiveMail(c)))return error(c,'이메일 인증을 사용할 수 없습니다.',403);
  if(!await rate(c,'email-send:'+v.id,3,3600)||!await rate(c,'email-send-ip:'+ip(c),20,3600)||!await rate(c,'email-send-global',100,86400))return error(c,'인증 요청이 너무 많습니다.',429);
  const u=await one<{id:number;email:string}>(c,"SELECT id,email FROM users WHERE id=? AND active=1 AND role='member' AND email_verified_at IS NULL",v.id);
- if(!u||!await issueEmailChallenge(c.env,c.env.DB,u))return error(c,'인증 메일을 발송하지 못했습니다.',409);
+ if(!u||!await issueEmailChallenge(await effectiveMail(c),c.env.DB,u))return error(c,'인증 메일을 발송하지 못했습니다.',409);
  return page(c,'인증 코드 발송','<p>인증 메일 발송 요청을 처리했습니다. 이메일을 확인하세요.</p>'+link('/account/email','코드 입력','btn secondary'));
 });
 app.post('/account/email/confirm',async c=>{
- const v=viewer(c);if(!v||v.role!=='member'||!mailReady(c.env))return error(c,'이메일 인증을 사용할 수 없습니다.',403);
+ const v=viewer(c);if(!v||v.role!=='member'||!mailReady(await effectiveMail(c)))return error(c,'이메일 인증을 사용할 수 없습니다.',403);
  if(!await rate(c,'email-confirm:'+v.id,10,900))return error(c,'인증 요청이 너무 많습니다.',429);
  if(!await confirmEmailChallenge(c.env.DB,v.id,field(c,'code').trim()))return error(c,'인증 코드가 올바르지 않거나 만료되었습니다.',409);
  await tryRecoverLegacyMember(c.env,v.id);
@@ -1246,11 +1247,11 @@ mountAnnouncementRoutes(app,{page,error,rate});
 mountSocialRoutes(app,{page,error,rate,challenge});
 app.get('/admin/password-reset',async c=>{
  const s=await settings(c);
- return page(c,'비밀번호 찾기 설정',form('/admin/password-reset',token(c),checkOption('이메일 비밀번호 재설정 사용','enabled',s.password_reset_enabled||'0')+button('저장'))+'<p class="muted">메일 연결 '+(mailReady(c.env)?'설정됨':'미설정')+' · 실제 발송 가능 주소 및 인증은 운영자가 별도 확인해야 합니다. 인증한 일반 회원만 사용할 수 있으며 15분 일회용 코드로 기존 세션을 모두 해지합니다.</p>',200,true);
+ return page(c,'비밀번호 찾기 설정',form('/admin/password-reset',token(c),checkOption('이메일 비밀번호 재설정 사용','enabled',s.password_reset_enabled||'0')+button('저장'))+'<p class="muted">메일 연결 '+(mailReady(await effectiveMail(c))?'설정됨':'미설정')+' · 실제 발송 가능 주소 및 인증은 운영자가 별도 확인해야 합니다. 인증한 일반 회원만 사용할 수 있으며 15분 일회용 코드로 기존 세션을 모두 해지합니다.</p>',200,true);
 });
 app.post('/admin/password-reset',async c=>{
  const raw=field(c,'enabled'),uid=viewer(c)!.id;
- if(!['0','1'].includes(raw)||(raw==='1'&&!mailReady(c.env)))return error(c,'메일 연결 및 설정을 확인하세요.');
+ if(!['0','1'].includes(raw)||(raw==='1'&&!mailReady(await effectiveMail(c))))return error(c,'메일 연결 및 설정을 확인하세요.');
  await c.env.DB.batch([stmt(c,"UPDATE settings SET value=? WHERE key='password_reset_enabled' AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin')",raw,uid),stmt(c,"INSERT INTO audit_log(actor_id,action,target) SELECT ?,'reset.setting',? WHERE changes()=1",uid,raw)]);
  return redir(c,'/admin/password-reset');
 });
@@ -1489,7 +1490,7 @@ app.get('/admin',async c=>{
  const chartTable=table(['날짜','가입','게시글','댓글'],trend.rows.map(r=>[e(fmtDate(dayStart(r.day))),e(r.users),e(r.posts),e(r.comments)]));
  return page(c,'운영 현황','<div class="dashboard-intro"><p class="muted">CloudBoard · 전체 운영 기록 요약</p>'+link('/admin/stats','상세 통계','btn secondary')+'</div><div class="metrics admin-metrics dashboard-kpis">'+metrics.map(([n,v,path,icon,detail])=>'<a class="metric metric-link" href="'+e(path)+'"><span class="metric-top">'+e(n)+'<span class="metric-icon">'+uiIcon(icon)+'</span></span><strong>'+e(displayCount(v))+'</strong><span class="metric-foot">'+e(detail)+'</span></a>').join('')+'</div><p class="muted">기록 수에는 차단·탈퇴·휴지통 등 보존된 행이 포함됩니다. 각 항목은 최대 1,000건까지만 집계합니다.</p>'+
  '<div class="dashboard-grid">'+trendChart('최근 활동 추이',trend.rows,activitySeries,trendNote)+storageGauge(q)+'</div><details class="chart-data"><summary>일별 집계 데이터 보기 (종류별 최근 최대 '+DASHBOARD_LIMIT+'건)</summary>'+chartTable+'</details>'+statusPanel+
- '<div class="dashboard-settings"><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p class="muted">Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'미연결')+'</p></div><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name,icon])=>'<a class="card" href="'+e(path)+'">'+uiIcon(icon)+e(name)+'</a>').join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
+ '<div class="dashboard-settings"><h2>운영 설정</h2><div class="status-list">'+flags.map(([name,on])=>'<span>'+e(name)+' <strong class="'+(on?'state-on':'state-off')+'">'+(on?'사용':'중지')+'</strong></span>').join('')+'</div><p class="muted">Turnstile: '+(challengeMode(c.env)==='ready'?'키 설정됨':'미연결 또는 불완전')+' · 이메일: '+(mailReady(await effectiveMail(c))?'발송 설정됨':'미연결')+'</p></div><h2>빠른 관리</h2><div class="admin-shortcuts">'+shortcuts.map(([path,name,icon])=>'<a class="card" href="'+e(path)+'">'+uiIcon(icon)+e(name)+'</a>').join('')+'</div><h2>최근 운영 기록</h2>'+table(['작업','대상','처리자','일자'],logs.map(x=>[e(x.action),e(x.target),e(x.display_name),fmtDate(x.created_at)]))+link('/admin/audit','전체 운영 기록','btn secondary'),200,true);
 });
 // Bounded content management. Disable a record to retain it without public exposure.
 const contentRoot='/admin/site-content';
@@ -1554,7 +1555,7 @@ app.get('/admin/settings',async c=>{
  settingsSection('site-member','회원가입',grid(checkOption('신규 회원가입 허용','registration',s.registration)+select('신규 회원 기본 등급','default_member_level',levels.slice(1,10),s.default_member_level||'2'))+link('/admin/registration-policy','가입 안내·동의 정책','btn secondary'))+
  settingsSection('site-points','포인트',grid(checkOption('포인트 기능 사용','points_enabled',s.points_enabled||'0')+input('가입 포인트 (0~10000)','signup_points',s.signup_points||'0','number','min="0" max="10000"'))+link('/admin/point-expiry','포인트 유효기간 설정','btn secondary'))+
  settingsSection('site-messages','쪽지·알림','<div class="check-grid">'+checkOption('회원 간 쪽지 발송 허용','messages_enabled',s.messages_enabled)+checkOption('댓글·답글 알림 생성','notifications_enabled',s.notifications_enabled)+'</div>');
- return page(c,'기본 환경 설정',settingsNav(sections)+form('/admin/settings',token(c),body+'<div class="settings-actions">'+button('설정 저장')+'</div>')+settingsSection('site-auth','가입·인증 연결 상태','<p>Turnstile: '+e(challengeMode(c.env)==='ready'?'키 설정됨':challengeMode(c.env)==='off'?'미연결':'설정 불완전')+' · 이메일: '+(mailReady(c.env)?'발송 설정됨':'발송 미연결')+'</p><p class="muted">실제 인증 서비스는 외부 설정과 연결 검증이 필요합니다.</p><div class="inline">'+link('/admin/mail','메일 연동','btn secondary')+link('/admin/social','소셜 로그인','btn secondary')+link('/admin/password-reset','비밀번호 찾기','btn secondary')+'</div>'),200,true);
+ return page(c,'기본 환경 설정',settingsNav(sections)+form('/admin/settings',token(c),body+'<div class="settings-actions">'+button('설정 저장')+'</div>')+settingsSection('site-auth','가입·인증 연결 상태','<p>Turnstile: '+e(challengeMode(c.env)==='ready'?'키 설정됨':challengeMode(c.env)==='off'?'미연결':'설정 불완전')+' · 이메일: '+(mailReady(await effectiveMail(c))?'발송 설정됨':'발송 미연결')+'</p>'+grid(input('Turnstile Site Key','turnstile_site_display',c.env.TURNSTILE_SITE_KEY||'','text','readonly autocomplete="off"')+input('Turnstile Secret Key (전체 값)','turnstile_secret_display',c.env.TURNSTILE_SECRET_KEY||'','text','readonly autocomplete="off" spellcheck="false"'))+'<p class="muted">Turnstile 키는 Cloudflare 환경 변수에서 변경합니다. 실제 인증 서비스는 외부 설정과 연결 검증이 필요합니다.</p><div class="inline">'+link('/admin/mail','메일 연동','btn secondary')+link('/admin/social','소셜 로그인','btn secondary')+link('/admin/password-reset','비밀번호 찾기','btn secondary')+'</div>'),200,true);
 });
 app.post('/admin/settings',async c=>{const name=cut(field(c,'site_name'),80);if(!name)return error(c,'사이트 이름을 입력하세요.');await c.env.DB.batch([stmt(c,'UPDATE settings SET value=? WHERE key=?',name,'site_name'),stmt(c,'UPDATE settings SET value=? WHERE key=?',cut(field(c,'site_description'),500),'site_description'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'registration')==='1'?'1':'0','registration'),stmt(c,'UPDATE settings SET value=? WHERE key=?',String(intRange(field(c,'default_member_level'),1,9,intRange((await settings(c)).default_member_level,1,9,2))),'default_member_level'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'points_enabled')===''?(await settings(c)).points_enabled:field(c,'points_enabled')==='1'?'1':'0','points_enabled'),stmt(c,'UPDATE settings SET value=? WHERE key=?',String(signedPoints(field(c,'signup_points'),0,10000,signedPoints((await settings(c)).signup_points,0,10000,0))),'signup_points'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'messages_enabled')===''?(await settings(c)).messages_enabled:field(c,'messages_enabled')==='1'?'1':'0','messages_enabled'),stmt(c,'UPDATE settings SET value=? WHERE key=?',field(c,'notifications_enabled')===''?(await settings(c)).notifications_enabled:field(c,'notifications_enabled')==='1'?'1':'0','notifications_enabled'),stmt(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,'settings.update','site')]);return redir(c,'/admin/settings');});
 app.get('/admin/groups',async c=>{const groups=await all<Group>(c,'SELECT * FROM board_groups ORDER BY sort_order,id LIMIT 100');return page(c,'게시판 그룹',table(['번호','그룹명','순서','관리'],groups.map(g=>[String(g.id),e(g.name),String(g.sort_order),link('/admin/groups/'+g.id,'수정')+' · '+link('/admin/group-access/'+g.id,'접근 설정')]))+'<h2>그룹 추가</h2>'+form('/admin/groups',token(c),input('그룹명','name','','text','required maxlength="80"')+input('순서','sort_order','0','number','min="0" max="9999"')+button('추가')),200,true);});

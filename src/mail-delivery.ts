@@ -1,5 +1,5 @@
 import {digest,randomToken} from './security.ts';
-import {deliverReservedMail,mailLimits,mailbox,mailMode,type MailConfig} from './mail.ts';
+import {deliverReservedMail,mailLimits,mailbox,mailReady,type MailConfig} from './mail.ts';
 import {planText} from './mail-announcements.ts';
 export const ANNOUNCEMENT_BATCH=5;
 export const unsubscribePath='/mail/unsubscribe';
@@ -17,7 +17,7 @@ export const deliveryFinalizeSql="UPDATE mail_announcement_deliveries SET state=
 export const unsubscribeSql="DELETE FROM mail_subscriptions WHERE user_id=(SELECT d.user_id FROM mail_announcement_deliveries d JOIN mail_consent_generations g ON g.user_id=d.user_id AND g.generation=d.consent_generation WHERE d.token_hash=?)";
 export const unsubscribeToken=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 export function announcementOrigin(config:MailConfig){
- if(config.MAIL_ANNOUNCEMENTS_ENABLED!=='1'||!['resend','binding'].includes(mailMode(config)))return null;
+ if(config.MAIL_ANNOUNCEMENTS_ENABLED!=='1'||!mailReady(config))return null;
  try{const raw=config.MAIL_PUBLIC_ORIGIN??'',u=new URL(raw);return u.protocol==='https:'&&u.origin===raw&&u.hostname.includes('.')?raw:null}catch{return null}
 }
 export type DeliveryStats={attempts:number;accepted:number;uncertain:number;invalid:number};

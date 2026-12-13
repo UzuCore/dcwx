@@ -1,4 +1,4 @@
-import {mailLimits,mailMode,type MailConfig} from './mail.ts';
+import {mailLimits,mailReady,type MailConfig} from './mail.ts';
 export const MAIL_PLAN_CAP=100;
 export type PlanStatus='draft'|'reviewed'|'cancelled';
 export type MailPlan={id:number;subject:string;body:string;status:PlanStatus;revision:number;created_by:number;last_actor_id:number;created_at:number;updated_at:number;reviewed_by:number|null;reviewed_at:number|null;reviewed_count:number|null};
@@ -28,5 +28,5 @@ export function planBudget(config:MailConfig,usage:{day_attempts:number;month_at
  const limits=mailLimits(config);
  if(!limits)return {configured:false,daily:0,monthly:0,todayPotential:0,monthPotential:0};
  const daily=Math.max(0,limits.daily-usage.day_attempts),monthly=Math.max(0,limits.monthly-usage.month_attempts);
- return {configured:['resend','binding'].includes(mailMode(config)),daily,monthly,todayPotential:Math.min(audience,daily,monthly),monthPotential:Math.min(audience,monthly)};
+ return {configured:mailReady(config),daily,monthly,todayPotential:Math.min(audience,daily,monthly),monthPotential:Math.min(audience,monthly)};
 }

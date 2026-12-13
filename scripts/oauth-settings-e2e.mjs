@@ -41,7 +41,7 @@ for(const p of Object.keys(providers)){
  const r=await req(admin,'/admin/social/'+p,'POST',form(p,'new'));
  check(p+' save',r.status===303&&r.location==='/admin/social');
  page=await req(admin,'/admin/social');
- check(p+' stored secret never displayed',page.status===200&&section(page.body,p).includes(providers[p].id)&&!page.body.includes(providers[p].secret)&&/^[a-f0-9]{64}$/.test(revision(page.body,p)));
+ check(p+' full secret displayed only in admin settings',page.status===200&&section(page.body,p).includes(providers[p].id)&&section(page.body,p).includes(providers[p].secret)&&page.cache?.includes('no-store')&&/^[a-f0-9]{64}$/.test(revision(page.body,p)));
 }
 check('stale configuration rejected',(await req(admin,'/admin/social/google','POST',form('google','new'))).status===409);
 const login=await req(guest,'/login');

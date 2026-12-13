@@ -27,7 +27,7 @@ export function mailMode(config:MailConfig):MailMode{
  if(choice===undefined||choice==='binding')return config.EMAIL&&typeof config.EMAIL.send==='function'?'binding':'invalid';
  return 'invalid';
 }
-export const mailReady=(config:MailConfig)=>['binding','resend'].includes(mailMode(config));
+export const mailReady=(config:MailConfig)=>['binding','resend'].includes(mailMode(config))&&!(config.MAIL_PROVIDER==='resend'&&/@resend\.dev$/i.test(config.EMAIL_FROM||''));
 const day="unixepoch('now','start of day')",month="unixepoch('now','start of month')";
 export const mailUsageSql="SELECT CASE WHEN day_start="+day+" THEN day_attempts ELSE 0 END AS day_attempts,CASE WHEN month_start="+month+" THEN month_attempts ELSE 0 END AS month_attempts FROM mail_usage WHERE id=1";
 export const reserveMailBudgetSql="UPDATE mail_usage SET day_start="+day+",month_start="+month+",day_attempts=CASE WHEN day_start="+day+" THEN day_attempts+1 ELSE 1 END,month_attempts=CASE WHEN month_start="+month+" THEN month_attempts+1 ELSE 1 END WHERE id=1 AND day_start<="+day+" AND month_start<="+month+" AND (day_start<>"+day+" OR day_attempts<?) AND (month_start<>"+month+" OR month_attempts<?)";
@@ -65,7 +65,7 @@ export async function deliverReservedMail(config:MailConfig,message:{to:string;s
 // One reservation per account attempt, even if the provider rejects or times out.
 export async function sendAccountMail(config:MailConfig,db:D1Database,kind:MailKind,userId:number,email:string,code:string,fetcher:typeof fetch=fetch){
  const mode=mailMode(config),limits=mailLimits(config);
- if((mode!=='binding'&&mode!=='resend')||!limits||!mailbox(email)||!Number.isSafeInteger(userId)||userId<1||!Object.hasOwn(messages,kind)||!/^[a-f0-9]{64}$/.test(code))return false;
+ if(!mailReady(config)||!limits||!mailbox(email)||!Number.isSafeInteger(userId)||userId<1||!Object.hasOwn(messages,kind)||!/^[a-f0-9]{64}$/.test(code))return false;
  const hash=await digest(code);
  const reserved=await db.prepare(reserveMailSql(kind)).bind(limits.daily,limits.monthly,userId,email,hash).first();
  if(!reserved)return false;

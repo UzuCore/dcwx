@@ -24,7 +24,7 @@ const credentials:Record<OAuthProvider,OAuthCredentials>={
  naver:{enabled:true,clientId:'fixture-naver-client',secret:'fixture-naver-secret',origin},
  kakao:{enabled:true,clientId:'b'.repeat(32),secret:'fixture-kakao-secret',origin}
 };
-test('administrator OAuth configuration is encrypted, provider-bound, write-only and fail-closed',async()=>{
+test('administrator OAuth configuration is encrypted, provider-bound, visible to admin and fail-closed',async()=>{
  const rows=[];
  for(const p of ['google','naver','kakao'] as const){
   const c=credentials[p],enc=await encryptOAuthConfig(keyEnv,p,c);
@@ -41,8 +41,8 @@ test('administrator OAuth configuration is encrypted, provider-bound, write-only
  assert.deepEqual(entries.map(x=>x.mode),['ready','ready','ready']);
  for(const x of entries){
   const html=oauthAdminCard(x,origin,'test-csrf',true);
-  assert.ok(!html.includes(x.config!.secret)&&!html.includes(x.stored!));
-  assert.ok(html.includes('name="client_secret" type="password" value=""'));
+  assert.ok(html.includes(x.config!.secret)&&!html.includes(x.stored!));
+  assert.ok(html.includes('name="client_secret" type="text" value="'+x.config!.secret+'"'));
   assert.ok(html.includes(origin+'/auth/'+x.provider+'/callback'));
  }
  assert.deepEqual((await oauthEntries({},origin,rows)).map(x=>x.mode),['invalid','invalid','invalid']);

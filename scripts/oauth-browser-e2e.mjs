@@ -50,7 +50,7 @@ try{
   const request=posts.filter(x=>x.path===formPath).at(-1);
   check(p+' native save Origin is same-origin ('+(request?.origin||'absent')+')',request?.origin===base);
   check(p+' native save returns settings',await ev("location.pathname==='/admin/social'&&!!document.querySelector('form[action=\""+formPath+"\"]')"));
-  check(p+' secret not echoed',await ev("document.querySelector('form[action=\""+formPath+"\"]').elements.client_secret.value===''"));
+  check(p+' full secret visible in administrator form',await ev("document.querySelector('form[action=\""+formPath+"\"]').elements.client_secret.value==="+JSON.stringify(secret)));
  }
  // An administrator must explicitly link the current local account, not
  // silently obtain a privileged session based on an email address.
