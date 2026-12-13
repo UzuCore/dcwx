@@ -99,6 +99,7 @@ export function sealCompleteArchive(db,review,full,postIds,commentIds,files,imag
 export function verifyCompleteArchive(db){
  if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_complete_receipts'").get())return;
  const hasClaims=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_content_claims'").get();
+ const hasPrivacy=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_service_post_privacy'").get();
  const batches=db.prepare('SELECT * FROM legacy_import_batches WHERE complete_archive=1').all();
  check(batches.length===db.prepare('SELECT count(*) n FROM legacy_complete_receipts').get().n,'complete_receipt_count');
  for(const b of batches){
@@ -121,7 +122,8 @@ export function verifyCompleteArchive(db){
    const x=r.kind==='post'?p.get(r.target_id):c.get(r.target_id),meta=JSON.parse(r.metadata_json);
    check(x&&(released||x.deleted===0)&&x.author_id===authors.get(r.source_author)&&x.created_at===meta.created_at&&Number(!!meta.secret)===r.original_secret,'complete_record_target');
    if(r.kind==='post'){
-    check(r.post_id===x.id&&x.secret===Number(secret.has(x.id))&&(released||x.updated_at===meta.updated_at),'complete_post_target');
+    const editedPrivacy=released&&hasPrivacy?db.prepare('SELECT secret FROM legacy_service_post_privacy WHERE post_id=?').get(x.id):null;
+    check(r.post_id===x.id&&x.secret===(editedPrivacy?.secret??Number(secret.has(x.id)))&&(released||x.updated_at===meta.updated_at),'complete_post_target');
     const edited=released&&db.prepare('SELECT body_changed FROM legacy_service_post_edits WHERE post_id=?').get(x.id);
     if(r.render_mode==='safe-text')check((edited?.body_changed===1||x.body===completeText(r.source_body,meta.source_format))&&(edited||x.title===bounded(meta.title,150,'[Original title preserved]')),'complete_post_body');
    }else{

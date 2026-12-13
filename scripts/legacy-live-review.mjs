@@ -36,6 +36,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0057_gallery_thumbnails.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0058_legacy_live_post_moves.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0059_legacy_live_post_returns.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0060_post_privacy_edit.sql',import.meta.url),'utf8'));
  const oldPublic=new Map(posts.map(p=>[p.id,db.prepare(archivePublicPresentationSql).all(1,p.slug,p.id)]));
  db.prepare('INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,?)').run('dcwx-org-selected',1);
  checkCurrentSchema(db);verifyDatabase(db);

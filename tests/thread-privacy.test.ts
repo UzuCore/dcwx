@@ -57,18 +57,35 @@ test('nested post and comment chains accept ten levels and reject deeper or mism
   assert.throws(()=>reply.get(comment),/comment_parent/);
  }finally{db.close()}
 });
-test('independent ordinary post privacy can change but other private contributions and reply chains stay protected',()=>{
+test('independent ordinary post privacy can change without exposing old private contributions or modifying reply chains',()=>{
  const db=fixture();
  try{
   const toggle=db.prepare('UPDATE posts SET secret=? WHERE id=?');
-  toggle.run(1,1);toggle.run(0,1);toggle.run(1,1);
+  toggle.run(1,1);toggle.run(0,1);
+  db.exec("INSERT INTO comments(post_id,author_id,body,secret) VALUES(1,2,'Previously private discussion',0),(1,1,'Owner comment',0),(1,3,'Explicit private comment',1)");
+  toggle.run(1,1);
   db.exec("INSERT INTO comments(post_id,author_id,body) VALUES(1,4,'Private contribution')");
-  assert.throws(()=>toggle.run(0,1),/post_secret_immutable/);
+  toggle.run(0,1);
+  assert.equal(db.prepare('SELECT secret FROM posts WHERE id=1').get()!.secret,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM comments WHERE post_id=1 AND secret=1').get()!.n,4);
+  assert.deepEqual(db.prepare(latestCommentsSql).all(99999,0,0),[]);
+  const visible=(uid:number,admin=0)=>db.prepare('WITH actor AS (SELECT ? uid,? admin) SELECT c.body FROM comments c JOIN posts p ON p.id=c.post_id CROSS JOIN actor WHERE c.post_id=1 AND c.deleted=0 AND '+commentVisible()).all(uid,admin).map(x=>x.body);
+  assert.deepEqual(visible(0),[]);assert.deepEqual(visible(2),['Previously private discussion']);assert.equal(visible(1).length,4);
+  assert.throws(()=>db.exec("UPDATE comments SET secret=0 WHERE post_id=1"),/comment_secret_immutable/);
+  db.exec("INSERT INTO comments(post_id,author_id,body) VALUES(1,2,'New public comment')");
+  assert.equal(db.prepare(latestCommentsSql).all(99999,0,0).length,1);
+  assert.throws(()=>db.exec("UPDATE comments SET secret=1 WHERE post_id=1 AND secret=0"),/comment_secret_immutable/);
   db.exec('UPDATE boards SET reply_enabled=1 WHERE id=2');
   const child=Number(db.prepare("INSERT INTO posts(board_id,author_id,title,body,parent_post_id) VALUES(2,2,'Reply','body',2) RETURNING id").get()!.id);
   assert.throws(()=>toggle.run(1,child),/post_secret_immutable/);
   assert.throws(()=>toggle.run(1,2),/post_secret_immutable/);
+  toggle.run(1,1);
   db.exec('UPDATE boards SET secret_mode=2 WHERE id=2');
   assert.throws(()=>toggle.run(0,1),/post_secret_immutable/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM comments WHERE post_id=1 AND secret=0').get()!.n,1,'failed change must roll back comment privacy');
+  db.exec('UPDATE boards SET secret_mode=0 WHERE id=2');
+  toggle.run(0,1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM comments WHERE post_id=1 AND secret=0').get()!.n,0);
+  assert.throws(()=>toggle.run(1,1),/post_secret_immutable/);
  }finally{db.close()}
 });

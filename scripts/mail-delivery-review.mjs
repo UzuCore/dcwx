@@ -27,6 +27,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0057_gallery_thumbnails.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0058_legacy_live_post_moves.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0059_legacy_live_post_returns.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0060_post_privacy_edit.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprints(),before);
  check('all '+tables.length+' existing tables unchanged by migration',true);
  // Changes below are to the in-memory copy only.
