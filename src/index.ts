@@ -14,6 +14,7 @@ import {downloadReadSql,readStoredFile,type DownloadRow} from './file-read';
 import {DRAFT_TTL,draftId,draftRevision,draftPayload,draftListSql,draftLoadSql,draftInsertSql,draftUpdateSql,draftDeleteSql,draftPruneSql,draftTools} from './drafts';
 import {rssBoardSql,rssPostsSql,renderRss,shareTools,type FeedPost} from './community-feed';
 import {legacyFileEditSql} from './legacy-archive';
+import {attachmentRows,attachmentTable} from './attachment-view';
 import {tryRecoverLegacyMember} from './legacy-member-recovery';
 import { MAX_IMAGE_BYTES, readRaster, rasterMime, postImagesSql, type PostImageRow, mediaPath } from './images';
 import { accessGate, accessPrice, purchaseAccess, type AccessKind } from './access-points';
@@ -351,7 +352,8 @@ async function publishedArchiveDetail(c:C){
   all<ArchiveMediaRow>(c,archivePublicPresentationSql,archiveLevel(c),c.req.param('slug'),p.id)
  ]);
  const files=archiveFilesOnly(media);
- const fileList=files.length?'<h2>첨부파일</h2><ul>'+files.map(f=>'<li>'+(f.available?link(url+'/archive/'+f.id,f.name):e(f.name)+' · 원본 미확보')+(f.bytes?' · '+e(f.bytes.toLocaleString('ko-KR'))+' B':'')+'</li>').join('')+'</ul>':'';
+ const rows=attachmentRows([],files,url,token(c),{download:!!p.download_allowed,manage:false,manageOriginal:false});
+ const fileList=rows.length?'<section class="attachment-panel"><h2>첨부파일</h2>'+attachmentTable(rows)+'</section>':'';
  const commentPage=comments.slice(0,30);if(before)commentPage.reverse();
  const list=commentPage.map(r=>'<div id="comment-'+r.id+'" class="comment'+(r.parent_id?' reply':'')+'">'+(r.parent_id?'<p class="muted">답글 · 댓글 #'+e(r.parent_id)+'</p>':'')+'<strong>'+e(r.display_name)+'</strong> <span class="muted">'+fmtDate(r.created_at)+'</span><div class="comment-body">'+e(r.body)+'</div></div>').join('');
  const nav='<div class="pagination">'+(commentPage.length&&(before?comments.length>30:!!after)?link(url+'?comments_before='+commentPage[0].id+'#comments','이전 댓글'):'')+(commentPage.length&&(before||comments.length>30)?link(url+'?comments_after='+commentPage[commentPage.length-1].id+'#comments','다음 댓글'):'')+'</div>';
@@ -617,8 +619,6 @@ app.get('/board/:slug/post/:id',async c=>{
  const interaction=interactions[0]??null,archiveSource=sources[0]??null;
  const replies=replyOn?replyMarkup(b.slug,p,roots[0]??null,children,!!viewer(c)&&allow(c,b.write_level)&&(!p.parent_post_id||!!replyRoom[0])):'';
  const originalFiles=archiveFilesOnly(archiveMedia);
- const canEditOriginal=p.legacy_live&&canManage(c,p)&&allow(c,b.write_level);
- const archiveFiles=originalFiles.length?'<h2>기존 첨부파일</h2><ul>'+originalFiles.map(f=>'<li>'+(f.hidden?e(f.name)+' · 삭제됨':f.available?link(b.enabled===0&&isAdmin(c)?'/admin/legacy-archive/'+p.id+'/'+f.id:url+'/archive/'+f.id,f.name):e(f.name)+' · 원본 미확보')+(f.bytes?' · '+e(f.bytes.toLocaleString('ko-KR'))+' B':'')+(f.description?'<p class="muted">'+e(f.description)+'</p>':'')+(canEditOriginal?(f.hidden?form(url+'/archive/'+f.id+'/restore',token(c),button('복원')):'<details><summary>설명 수정</summary>'+form(url+'/archive/'+f.id+'/description',token(c),input('설명','description',f.description||'','text','maxlength="200"')+button('저장'))+'</details>'+form(url+'/archive/'+f.id+'/delete',token(c),button('삭제'))):'')+'</li>').join('')+'</ul>':'';
  const archiveImages=archiveMedia.filter(f=>f.kind==='image'&&f.available&&rasterMime(f.image_mime));
  const imageScope:ImageScope|undefined=p.legacy_original?{postId:p.id,ids:new Set([...archiveImages.flatMap(f=>f.inline_id?[f.inline_id]:[]),...(allow(c,b.download_level)&&p.download_unlocked?files.filter(f=>rasterMime(f.image_mime)).map(f=>f.id):[])]),archiveIds:new Set(archiveImages.map(f=>f.id)),legacy:true}:p.body_html&&p.body_html.includes('<img ')&&allow(c,b.download_level)&&p.download_unlocked?{postId:p.id,ids:new Set(files.filter(f=>rasterMime(f.image_mime)).map(f=>f.id))}:undefined;
  const comments=commentRows.slice(0,30);if(before)comments.reverse();
@@ -630,7 +630,7 @@ app.get('/board/:slug/post/:id',async c=>{
  const list=comments.map(x=>'<div id="comment-'+x.id+'" class="comment'+(x.parent_id?' reply':'')+'">'+(x.parent_id?'<p class="muted">답글 · 댓글 #'+e(x.parent_id)+'</p>':'')+(x.secret?'<span class="notice">비밀댓글</span> ':'')+'<strong>'+authorLink(x)+'</strong> <span class="muted">'+fmtDate(x.created_at)+(x.edited_at?' · 수정됨':'')+'</span><div class="comment-body">'+e(x.body)+'</div><div class="inline">'+(canManage(c,x)&&allow(c,b.comment_level)?link(url+'/comment/'+x.id+'/edit','댓글 수정','btn secondary')+form(url+'/comment/'+x.id+'/delete',token(c),button('댓글 삭제')):'')+'</div>'+(!viewer(c)&&x.author_id===GUEST_AUTHOR?'<div class="inline">'+link(url+'/comment/'+x.id+'/guest/edit','비회원 댓글 수정','btn secondary')+link(url+'/comment/'+x.id+'/guest/delete','비회원 댓글 삭제','btn secondary')+'</div>':'')+reportLinks(url+'/comment/'+x.id,x.author_id,viewer(c)?.id??0,isAdmin(c))+(canComment?'<details><summary>답글 작성</summary>'+form(url+'/comment',token(c),'<input type="hidden" name="parent_id" value="'+x.id+'">'+area('답글','body','','required maxlength="3000"')+privateCommentOption(x.secret)+button('답글 등록'))+'</details>':'')+'</div>').join('');
  if(showViews&&c.req.method==='GET'){const event=viewEvent(p.id,now(),getCookie(c,'cb_post_view')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''));if(event){cookie(c,'cb_post_view',event,300);c.executionCtx.waitUntil(recordView(c.env.DB,p.id,b.id).catch(()=>console.warn('CloudBoard view aggregation failed')));}}
  const tools=actions+(p.author_id===GUEST_AUTHOR&&!viewer(c)?'<div class="inline">'+link(url+'/guest/edit','비회원 수정','btn secondary')+link(url+'/guest/delete','비회원 삭제','btn secondary')+'</div>':'')+(!p.secret&&b.list_level===0&&b.read_level===0&&p.read_cost===0?shareTools(url):'')+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c));
- const attachments=p.legacy_original?archiveFiles+(!p.download_unlocked?purchaseForm(c,url,'download',p.download_cost):'')+(p.legacy_live?fileSection(c,b,p,url,files):''):fileSection(c,b,p,url,files);
+ const attachments=fileSection(c,b,p,url,files,originalFiles);
  const composer=canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+privateCommentOption(0)+button('등록')):guestComment?form(url+'/comment',token(c),area('비회원 댓글 작성','body','','required maxlength="3000"')+guestCredentials()+challengeMarkup(c.env,'guest-comment')+button('등록')):'';
  return page(c,p.title,'<article class="post-article"><div class="post-meta"><strong>'+authorLink(p)+'</strong><span class="post-date">'+fmtDate(p.created_at)+'</span>'+(showViews?'<span>조회 '+e(p.view_count)+'</span>':'')+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+extraMarkup(p)+'<div class="post-body'+(p.body_html||archiveSource&&archiveSource.source_format!=='text'?' rich-body':'')+'">'+(archiveSource?await renderArchivePresentation(p,archiveMedia,archiveSource):renderBody(p,imageScope))+'</div>'+linkMarkup(p,url)+(attachments?'<section class="attachment-panel">'+attachments+'</section>':'')+interactionSection(c,b,p,url,interaction)+(tools?'<div class="post-actions">'+tools+'</div>':'')+replies+'</article><section class="post-discussion"><h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+composer+'</section><div class="post-bottom">'+link('/board/'+b.slug,'목록','btn secondary')+'</div>');
 });
@@ -844,12 +844,15 @@ app.post('/account/scraps/cleanup',async c=>{
  return redir(c,'/account/scraps');
 });
 
-function fileSection(c:C,b:Board,p:Post,url:string,files:Pick<Attachment,'id'|'name'|'bytes'|'description'|'download_count'>[]){
- const manage=canManage(c,p)&&allow(c,b.write_level);
- if(!files.length&&!manage)return '';
- const list=files.map(f=>[(allow(c,b.download_level)&&p.download_unlocked?link(url+'/attachments/'+f.id,f.name):e(f.name))+(f.description?'<p class="muted">'+e(f.description)+'</p>':''),e(f.bytes.toLocaleString('ko-KR')+' B')+(f.download_count>0?' · 전달 '+e(f.download_count):''),manage?'<details><summary>설명 수정</summary>'+form(url+'/attachments/'+f.id+'/description',token(c),input('설명','description',f.description,'text','maxlength="200"')+button('저장'))+'</details>'+form(url+'/attachments/'+f.id+'/delete',token(c),button('삭제')):'']);
+function fileSection(c:C,b:Board,p:Post,url:string,files:AttachmentListRow[],originals:ArchiveMediaRow[]=[]){
+ const writable=!p.legacy_original||!!p.legacy_live;
+ const manage=writable&&canManage(c,p)&&allow(c,b.write_level);
+ const download=allow(c,b.download_level)&&!!p.download_unlocked;
+ const list=attachmentRows(writable?files:[],originals,url,token(c),{download,manage,manageOriginal:manage&&!!p.legacy_live,heldAdmin:b.enabled===0&&isAdmin(c),postId:p.id});
+ const purchase=allow(c,b.download_level)&&!p.download_unlocked&&(!!p.legacy_original||list.length>0)?purchaseForm(c,url,'download',p.download_cost):'';
+ if(!list.length&&!manage&&!purchase)return '';
  const upload=manage&&allow(c,b.upload_level)&&files.length<b.upload_count?'<form data-upload'+(b.skin==='gallery'&&b.gallery_preview===1&&!p.secret&&b.list_level===0&&b.read_level===0&&b.download_level===0?' data-gallery="1"':'')+' method="post" action="'+e(url+'/attachments')+'">'+csrfField(token(c))+'<label>첨부파일 (최대 '+e((b.upload_bytes/1000000).toFixed(2))+' MB)<input type="file" required></label>'+button('업로드')+'<p role="status" class="muted"></p></form><script src="/raster-variant.js" defer></script><script src="/upload.js?v=2" defer></script>':'';
- return '<h2>첨부파일</h2>'+(files.length&&allow(c,b.download_level)&&!p.download_unlocked?purchaseForm(c,url,'download',p.download_cost):'')+table(['파일명','용량','관리'],list)+upload;
+ return '<h2>첨부파일</h2>'+purchase+(list.length?attachmentTable(list):'')+upload;
 }
 const uploadError=(c:C,message:string,status:400|403|404|409|429|503)=>c.json({ok:false,message},status);
 app.post('/board/:slug/post/:id/attachments',async c=>{

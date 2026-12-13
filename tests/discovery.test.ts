@@ -7,6 +7,28 @@ import {searchQuery} from '../src/search.ts';
 import {loadHomeContent} from '../src/home-page-data.ts';
 import {published,publishedMenu} from '../src/site-content.ts';
 import {layout,table} from '../src/views.ts';
+import {attachmentRows,attachmentTable} from '../src/attachment-view.ts';
+
+test('imported and newly uploaded attachments share one table without exposing hidden files or editor images',()=>{
+ const url='/board/free/post/1',old={id:7,kind:'file' as const,ordinal:1,status:'verified_local',name:'original<&>.zip',bytes:35000000,available:1,alt:null,image_mime:null,inline_id:null,description:'old <description>'};
+ const normal={id:7,name:'new.txt',bytes:123,image_mime:null,description:'new description',download_count:2};
+ const originals=[old,{...old,id:8,name:'hidden.zip',hidden:1},{...old,id:9,name:'missing.zip',available:0,bytes:null},{...old,id:10,kind:'image' as const,name:'inline.png'}];
+ const guest={download:true,manage:false,manageOriginal:false};
+ const rows=attachmentRows([normal],originals,url,'fixture',guest),html=attachmentTable(rows);
+ assert.equal(rows.length,3);
+ assert.equal((html.match(/<table>/g)||[]).length,1);
+ assert.ok(html.includes(url+'/archive/7')&&html.includes(url+'/attachments/7'));
+ assert.ok(html.includes('original&lt;&amp;&gt;.zip')&&html.includes('old &lt;description&gt;')&&html.includes('35,000,000 B'));
+ assert.ok(html.includes('missing.zip')&&html.includes('원본 미확보'));
+ assert.ok(!html.includes('hidden.zip')&&!html.includes('inline.png')&&!html.includes('/archive/9')&&!html.includes('<th>관리</th>'));
+ const owner=attachmentTable(attachmentRows([normal],originals,url,'fixture',{download:true,manage:true,manageOriginal:true}));
+ assert.ok(owner.includes(url+'/archive/8/restore')&&owner.includes(url+'/archive/7/description')&&owner.includes(url+'/attachments/7/description'));
+ assert.ok(owner.includes(url+'/archive/7/delete')&&owner.includes(url+'/attachments/7/delete')&&!owner.includes('href="'+url+'/archive/8"'));
+ const locked=attachmentTable(attachmentRows([normal],originals,url,'fixture',{...guest,download:false}));
+ assert.ok(!locked.includes('href=')&&locked.includes('new.txt'));
+ const held=attachmentTable(attachmentRows([],originals,url,'fixture',{...guest,heldAdmin:true,postId:1}));
+ assert.ok(held.includes('/admin/legacy-archive/1/7')&&!held.includes('/attachments/'));
+});
 
 test('public layout scopes navigation, board breadcrumbs and compact tables to community pages',()=>{
  const board={slug:'free',name:'Free <board>'},viewer={id:2,username:'reader',display_name:'Reader',role:'member' as const,level:2,active:1};

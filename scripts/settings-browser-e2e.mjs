@@ -80,6 +80,26 @@ try{
  await nav('/board/'+slug+'/write');
  assert.ok(await ev("(()=>{const f=[...document.querySelectorAll('main form')].find(x=>x.querySelector('input[name=title]'));f.querySelector('input[name=secret][value=\"1\"]').click();f.querySelector('input[type=checkbox][name=pinned]').click();const d=new FormData(f);return d.get('secret')==='1'&&d.getAll('pinned').join(',')==='0,1'})()"));
  assert.equal(await ev("document.documentElement.dataset.ui"),'public');
+ // Native public choices stay unboxed in both palettes and both states,
+ // while labels remain clickable and the hidden checkbox value survives.
+ let nativeChecks=0;
+ for(const mode of ['light','dark']){
+  if(await ev("document.documentElement.dataset.mode")!==mode)await ev("document.getElementById('cb-appearance').click()");
+  for(const size of [320,390,1366]){
+   await width(size);await wait('innerWidth==='+size);
+   const result=await ev("(()=>{const f=[...document.querySelectorAll('main form')].find(x=>x.querySelector('input[name=title]')),r=f.querySelectorAll('input[type=radio][name=secret]'),c=f.querySelector('input[type=checkbox][name=pinned]');const plain=el=>{const s=getComputedStyle(el),i=el.querySelector('input:not([type=hidden])');return s.borderTopWidth==='0px'&&s.backgroundColor==='rgba(0, 0, 0, 0)'&&i.getBoundingClientRect().width>=16};r[0].closest('label').querySelector('span').click();if(c.checked)c.closest('label').querySelector('span').click();const before=new FormData(f);const off=before.get('secret')==='0'&&before.getAll('pinned').join(',')==='0'&&[...r,c].every(i=>plain(i.closest('label')));r[1].closest('label').querySelector('span').click();c.closest('label').querySelector('span').click();const after=new FormData(f);return off&&after.get('secret')==='1'&&after.getAll('pinned').join(',')==='0,1'&&[...r,c].every(i=>plain(i.closest('label')))&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()");
+   assert.ok(result,mode+' '+size+' native public choices');nativeChecks++;
+  }
+ }
+ await ev("document.querySelector('input[name=secret][value=\"1\"]').focus()");
+ await call('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
+ await call('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
+ assert.ok(await ev("(()=>{const i=document.querySelector('input[name=secret][value=\"0\"]');return i.checked&&i===document.activeElement&&getComputedStyle(i).outlineWidth==='2px'})()"));
+ await capture('public-native-choices');
+ await nav('/admin/settings');
+ assert.ok(await ev("(()=>{const s=getComputedStyle(document.querySelector('.check-option'));return s.borderTopWidth==='1px'&&s.backgroundColor!=='rgba(0, 0, 0, 0)'})()"));
+ console.log('PASS '+nativeChecks+' native public choice layouts, keyboard focus, unchanged admin choice boxes');
+ await nav('/board/'+slug+'/write');
  assert.ok(!await ev("!!document.querySelector('.admin-nav-group')"));
  assert.equal(errors.length,0,JSON.stringify(errors));
  console.log('PASS settings checkbox roundtrip, board creation radio/checkbox roundtrip, board search and write form, '+tested+' responsive layouts (dark/light)');

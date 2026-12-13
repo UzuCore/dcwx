@@ -24,6 +24,9 @@ import {latestCommentsSql} from '../src/activity-extras.ts';
 import {prepareRemoteReplay} from '../scripts/legacy-remote-plan.mjs';
 import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
 import {legacyRecoveryKey,recoverLegacyMember} from '../src/legacy-member-recovery.ts';
+import {attachmentRows,attachmentTable} from '../src/attachment-view.ts';
+import {liveArchivePresentationSql,liveArchiveMediaSql,legacyFileEditSql} from '../src/legacy-archive.ts';
+import {attachmentListSql} from '../src/storage.ts';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
 const schema=readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort().map(f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8')).join('\n');
@@ -273,6 +276,25 @@ test('complete offline archive maps every original post and comment, preserves s
  target.prepare("INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,1)").run(source);
  const live=target.prepare('SELECT enabled,write_level,comments_enabled,upload_count FROM boards WHERE id=?').get(board.id);
  assert.equal(live.enabled,1);assert.equal(live.comments_enabled,1);assert.equal(live.upload_count,10);
+ // Real released legacy fixture: the private original post stays private.
+ // Its ordinary and imported attachments use one visible table and retain
+ // independent storage identities (including an imported file > 20 MB).
+ const mixed=target.prepare("INSERT INTO attachments(post_id,uploader_id,object_key,name,bytes) VALUES(?,1,'files/mixed-fixture','mixed-new.txt',8) RETURNING id").get(secret.id).id;
+ target.prepare("UPDATE attachments SET state='active' WHERE id=?").run(mixed);
+ const postUrl='/board/patch/post/'+secret.id;
+ const listing=()=>attachmentTable(attachmentRows(target.prepare(attachmentListSql).all(secret.id),target.prepare(liveArchivePresentationSql).all(1,1,10,'patch',secret.id),postUrl,'fixture',{download:true,manage:true,manageOriginal:true}));
+ const both=listing();
+ assert.equal((both.match(/<table>/g)||[]).length,1);
+ assert.ok(both.includes(postUrl+'/archive/'+actualFile.id)&&both.includes(postUrl+'/attachments/'+mixed));
+ assert.equal(target.prepare(liveArchivePresentationSql).all(0,0,0,'patch',secret.id).length,0);
+ assert.equal(target.prepare(liveArchiveMediaSql).get(0,0,0,'patch',secret.id,actualFile.id),undefined);
+ target.prepare(legacyFileEditSql).get(1,'',1,actualFile.id,secret.id,0,1);
+ assert.ok(listing().includes(postUrl+'/archive/'+actualFile.id+'/restore'));
+ assert.equal(target.prepare(liveArchiveMediaSql).get(1,1,10,'patch',secret.id,actualFile.id),undefined);
+ target.prepare(legacyFileEditSql).get(1,'',0,actualFile.id,secret.id,0,1);
+ assert.ok(target.prepare(liveArchiveMediaSql).get(1,1,10,'patch',secret.id,actualFile.id));
+ target.prepare("UPDATE attachments SET state='deleting' WHERE id=?").run(mixed);
+ target.prepare("DELETE FROM attachments WHERE id=?").run(mixed);
  const writer=target.prepare("INSERT INTO users(username,email,display_name,password_hash,role,level) VALUES('release_fixture','release-fixture@invalid.test','Release Fixture','!fixture','member',9) RETURNING id").get().id;
  const written=target.prepare("INSERT INTO posts(board_id,author_id,title,body) VALUES(?,?,'Live fixture','Live body') RETURNING id").get(board.id,writer).id;
  target.prepare("UPDATE posts SET title='Edited fixture' WHERE id=?").run(written);
