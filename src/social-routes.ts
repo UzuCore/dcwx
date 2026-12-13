@@ -12,6 +12,7 @@ import {adminGoogleEmailHash,adminIdentityHash,socialAdminSql,adminLinkStatusSql
 import {createSocialMember,socialSignupPolicy,requiresSignupForm,issueSocialSignupTicket,readSocialSignupTicket} from './social-signup.ts';
 import {registrationFields,signupChoice} from './registration-policy.ts';
 import {tryRecoverLegacyMember} from './legacy-member-recovery.ts';
+import {tryGooglePhoto} from './google-photo.ts';
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>;challenge:(c:C,action:'login')=>Promise<boolean>};
 const account='/account/social',admin='/admin/social',TTL=604800;
 const adminLink=admin+'/google/link';
@@ -197,6 +198,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
     const token=randomToken(),created=await createSocialMember(c.env.DB,x,ticket.identity,ticket.clientHash,policy,c.get('fields'),await digest(token),now()+TTL);
     if(!created)return failed(c,path,'existing');
     await tryRecoverLegacyMember(c.env,created.id,{provider:p,subjectHash:ticket.identity.subjectHash});
+    if(p==='google')await tryGooglePhoto(c.env.DB,created.id,ticket.identity);
     deleteCookie(c,signupCookie,{path:signupPath(p),secure:safeCookie(c).secure,sameSite:'Lax'});memberCookie(c,token);return done(c,'/');
    }catch{return failed(c,path,'signup')}
   });
@@ -222,6 +224,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
      if(!equal(await adminGoogleEmailHash(identity.email),pending.admin_email_hash))return failed(c,target,'email');
      const r=await c.env.DB.batch([stmt(c,guardedAdminLinkSql,identity.subjectHash,client,pending.admin_email_hash,v,u.password_hash,u.email,u.email_verified_at,sh,...guardArgs(x)),audit(c,v,'social.admin.link')]);
      if(!r[0].results.length)return failed(c,target);
+     await tryGooglePhoto(c.env.DB,v,identity);
      return done(c,adminLink);
     }
     const pending=await one<{mode:'link'|'login';user_id:number|null;session_hash:string|null;identity_hash:string|null}>(c,consumeSocialSql,f.stateHash,f.browserHash,client,v,v,sh);
@@ -241,6 +244,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
      const r=await c.env.DB.batch([stmt(c,guardedLinkSql,identity.subjectHash,client,v,identity.email,member.password_hash,member.email_verified_at,sh,...guardArgs(x)),audit(c,v,'social.link')]);
      if(!r[0].results.length)return failed(c,target);
      await tryRecoverLegacyMember(c.env,v,{provider:p,subjectHash:identity.subjectHash});
+     if(p==='google')await tryGooglePhoto(c.env.DB,v,identity);
      return done(c,account);
     }
     const token=randomToken(),tokenHash=await digest(token),args=[tokenHash,now()+TTL,identity.subjectHash,client];
@@ -260,9 +264,11 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
      const registered=await createSocialMember(c.env.DB,x,identity,client,policy,policy.policy?{signup_policy:String(policy.policy.id)}:{},tokenHash,now()+TTL);
      if(!registered)return failed(c,target,'signup');
      await tryRecoverLegacyMember(c.env,registered.id,{provider:p,subjectHash:identity.subjectHash});
+     if(p==='google')await tryGooglePhoto(c.env.DB,registered.id,identity);
      memberCookie(c,token);return done(c,'/');
     }
     if(created)await tryRecoverLegacyMember(c.env,created.user_id,{provider:p,subjectHash:identity.subjectHash});
+    if(p==='google'&&(created||adminCreated))await tryGooglePhoto(c.env.DB,(created||adminCreated)!.user_id,identity);
     setCookie(c,'cb_session',token,{...safeCookie(c),maxAge:adminCreated?43200:TTL});setCookie(c,'cb_csrf',randomToken(),safeCookie(c));
     return done(c,adminCreated?'/admin':'/');
    }catch{return failed(c,target,'database');}

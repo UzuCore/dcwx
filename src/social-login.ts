@@ -1,5 +1,6 @@
 import {digest,equal,randomToken} from './security.ts';
 import {mailbox} from './mail.ts';
+import {googlePicture} from './google-photo.ts';
 export type SocialConfig={GOOGLE_OAUTH_ENABLED?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_OAUTH_ORIGIN?:string;OAUTH_CONFIG_KEY?:string};
 export const SOCIAL_TTL=300,SOCIAL_MAX_LINKS=5000;
 const CALLBACK='/auth/google/callback';
@@ -37,7 +38,7 @@ export async function beginGoogle(c:SocialConfig,origin:string,csrf:string){
  if(socialMode(c,origin)!=='ready')throw Error('unavailable');
  const state=randomToken(),secrets=await flowSecrets(state,csrf);
  const url=new URL(AUTH);
- url.search=new URLSearchParams({client_id:c.GOOGLE_CLIENT_ID!,redirect_uri:origin+CALLBACK,response_type:'code',scope:'openid email',state,nonce:secrets.nonce,code_challenge:secrets.challenge,code_challenge_method:'S256',access_type:'online',prompt:'select_account'}).toString();
+ url.search=new URLSearchParams({client_id:c.GOOGLE_CLIENT_ID!,redirect_uri:origin+CALLBACK,response_type:'code',scope:'openid email profile',state,nonce:secrets.nonce,code_challenge:secrets.challenge,code_challenge_method:'S256',access_type:'online',prompt:'select_account'}).toString();
  return {...secrets,url:url.href,clientHash:await socialClientHash(c)};
 }
 export async function boundedJson(response:Response,max:number){
@@ -51,7 +52,7 @@ export async function boundedJson(response:Response,max:number){
   if(!object(value))throw Error('provider_response');return value;
  }finally{reader.releaseLock();}
 }
-export type GoogleIdentity={subjectHash:string;email:string};
+export type GoogleIdentity={subjectHash:string;email:string;picture?:string};
 export async function verifyGoogleToken(raw:string,client:string,nonce:string,keys:unknown,ts:number):Promise<GoogleIdentity|null>{
  try{
   if(typeof raw!=='string'||raw.length>12288||!hex64(nonce)||!Number.isSafeInteger(ts))return null;
@@ -72,7 +73,8 @@ export async function verifyGoogleToken(raw:string,client:string,nonce:string,ke
   if(iss!=='https://accounts.google.com'&&iss!=='accounts.google.com')return null;
   if(aud!==client||(azp!==undefined&&azp!==client)||typeof claims.nonce!=='string'||!equal(claims.nonce,nonce)||typeof sub!=='string'||!/^[A-Za-z0-9_-]{1,255}$/.test(sub)||email_verified!==true||!mailbox(email))return null;
   if(typeof iat!=='number'||typeof exp!=='number'||!Number.isSafeInteger(iat)||!Number.isSafeInteger(exp)||iat>ts+60||iat<ts-600||exp<=ts||exp<=iat||exp-iat>7200||(nbf!==undefined&&(typeof nbf!=='number'||!Number.isSafeInteger(nbf)||nbf>ts+60)))return null;
-  return {subjectHash:await digest('google-sub:'+sub),email:email.toLowerCase()};
+  const picture=googlePicture(claims.picture);
+  return {subjectHash:await digest('google-sub:'+sub),email:email.toLowerCase(),...(picture?{picture}:{})};
  }catch{return null;}
 }
 export type OAuthFailure='provider_client'|'provider_code'|'provider_redirect'|'provider_response'|'provider_keys'|'provider_identity'|'provider_network';

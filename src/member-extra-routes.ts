@@ -6,7 +6,7 @@ import {approvedTerm,termAdminSql,searchDay,SEARCH_DAILY_CAP,type PopularTerm} f
 import {registrationPolicyInput,type RegistrationPolicy} from './registration-policy.ts';
 import {mailReady} from './mail.ts';
 import {effectiveMail} from './mail-config.ts';
-import {decodePhoto,photoPutSql,photoReadSql,photoMarkup,PHOTO_COUNT,PHOTO_BYTES} from './profile-photo.ts';
+import {decodePhoto,decodeStoredPhoto,photoPutSql,photoReadSql,historicalIconSql,photoMarkup,PHOTO_COUNT,PHOTO_BYTES} from './profile-photo.ts';
 
 type Services={page:(c:C,title:string,body:string,status?:200,admin?:boolean)=>Promise<Response>;error:(c:C,msg:string,status?:400|403|404|409|429|500)=>Promise<Response>;rate:(c:C,key:string,max:number,seconds?:number)=>Promise<boolean>};
 const now=()=>Math.floor(Date.now()/1000);
@@ -26,7 +26,7 @@ export function mountMemberExtraRoutes(app:Hono<{Bindings:Bindings;Variables:Var
   if(!uid(c))return error(c,'로그인이 필요합니다.',403);
   const p=await one(c,'SELECT user_id FROM profile_photos WHERE user_id=?',uid(c));
   const upload='<form method="post" action="/account/photo" data-profile-photo><input type="hidden" name="csrf" value="'+e(token(c))+'"><label>이미지 선택<input type="file" accept="image/png,image/jpeg,image/webp"></label><input type="hidden" name="photo" value=""><img class="profile-photo" width="96" height="96" alt="새 사진 미리보기" hidden><p role="status" aria-live="polite"></p><button type="submit" disabled>사진 저장</button></form><script src="/raster-variant.js" defer></script><script src="/profile-photo.js?v=2" defer></script>';
-  return page(c,'프로필 사진',(p?photoMarkup(uid(c)): '<p class="muted">등록한 사진이 없습니다.</p>')+upload+(p?form('/account/photo/delete',token(c),button('사진 삭제')):'')+'<p class="muted">원본은 서버로 전송하지 않습니다. 브라우저에서 중앙을 잘라 128 × 128 WebP로 변환합니다. 공개 프로필을 활성화하면 사진도 공개되며 비공개·차단·탈퇴 상태에서는 다른 이용자가 볼 수 없습니다.</p>'+link('/account','회원정보','btn secondary'));
+  return page(c,'프로필 사진',(p?photoMarkup(uid(c)): '<p class="muted">등록한 사진이 없습니다.</p>')+upload+(p?form('/account/photo/delete',token(c),button('사진 삭제')):'')+'<p class="muted">구글 로그인 시 저장된 사진이 없으면 구글 프로필을 자동 등록합니다. 사진을 삭제하면 자동 등록하지 않습니다. 직접 선택한 사진의 원본은 서버로 전송하지 않습니다. 브라우저에서 중앙을 잘라 128 × 128 WebP로 변환합니다. 공개 프로필을 활성화하면 사진도 공개되며 비공개·차단·탈퇴 상태에서는 다른 이용자가 볼 수 없습니다.</p>'+link('/account','회원정보','btn secondary'));
  });
  app.post('/account/photo',async c=>{
   if(!uid(c))return error(c,'로그인이 필요합니다.',403);
@@ -39,16 +39,17 @@ export function mountMemberExtraRoutes(app:Hono<{Bindings:Bindings;Variables:Var
  app.post('/account/photo/delete',async c=>{
   if(!uid(c))return error(c,'로그인이 필요합니다.',403);
   if(!await rate(c,'profile-photo-delete:'+uid(c),10,3600))return error(c,'요청이 너무 많습니다.',429);
-  await stmt(c,'DELETE FROM profile_photos WHERE user_id=? AND EXISTS(SELECT 1 FROM users u WHERE u.id=profile_photos.user_id AND u.active=1)',uid(c)).run();
+  await c.env.DB.batch([stmt(c,'UPDATE users SET profile_photo_auto_disabled=1 WHERE id=? AND active=1',uid(c)),stmt(c,'DELETE FROM profile_photos WHERE user_id=? AND EXISTS(SELECT 1 FROM users u WHERE u.id=profile_photos.user_id AND u.active=1)',uid(c))]);
   return redirect(c,'/account/photo');
  });
- app.get('/profile-photo/:id',async c=>{
-  const row=await one<{data_base64:string;bytes:number}>(c,photoReadSql,idOf(c.req.param('id')),uid(c));
+ const servePhoto=(c:C,row:{data_base64:string;bytes:number;mime:string}|null)=>{
   if(!row)return c.text('Not found',404);
-  const data=decodePhoto(row.data_base64);
+  const data=decodeStoredPhoto(row.data_base64,row.mime);
   if(!data||data.byteLength!==row.bytes)return c.text('Not found',404);
-  return new Response(data.buffer,{headers:{'Content-Type':'image/webp','Content-Length':String(data.byteLength),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'}});
- });
+  return new Response(c.req.method==='HEAD'?null:data.buffer,{headers:{'Content-Type':row.mime,'Content-Length':String(data.byteLength),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox"}});
+ };
+ app.get('/profile-photo/:id',async c=>servePhoto(c,await one<{data_base64:string;bytes:number;mime:string}>(c,photoReadSql,idOf(c.req.param('id')),uid(c))));
+ app.get('/legacy-author-photo/:id',async c=>servePhoto(c,await one<{data_base64:string;bytes:number;mime:string}>(c,historicalIconSql,idOf(c.req.param('id')))));
  app.get('/admin/registration-policy',async c=>{
   const [rows,current,emailPolicy]=await Promise.all([all<RegistrationPolicy>(c,'SELECT id,notice,agreement_required,profile_choice,created_at FROM registration_policies ORDER BY id DESC LIMIT 100'),one<{value:string}>(c,"SELECT value FROM settings WHERE key='registration_policy_id'"),one<{value:string}>(c,"SELECT value FROM settings WHERE key='signup_email_required'")]);
   const p=rows.find(r=>String(r.id)===current?.value);

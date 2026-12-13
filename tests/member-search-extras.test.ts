@@ -4,7 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {approvedTerm,popularSql,termAdminSql,recordSearchSql,previousSearch,popularMarkup,prunePopular} from '../src/popular-search.ts';
 import {registrationPolicyInput,registrationPolicy,registrationFields,signupChoice,signupSql} from '../src/registration-policy.ts';
-import {decodePhoto,photoPutSql,photoReadSql} from '../src/profile-photo.ts';
+import {decodePhoto,photoPutSql,photoReadSql,historicalIconSql} from '../src/profile-photo.ts';
+import {googlePicture,fetchGooglePhoto,tryGooglePhoto} from '../src/google-photo.ts';
 import {profilePhoto} from './fixtures/profile-photo.mjs';
 
 function fixture(){
@@ -98,6 +99,51 @@ test('profile photos honor owner/public/active access, replace without quota gro
  assert.equal(read.get(2,2),undefined);assert.equal(read.get(2,0),undefined);assert.equal(put.get(profilePhoto,data.length,2),undefined);
  db.exec('DELETE FROM profile_photos WHERE user_id=2');assert.equal(db.prepare('SELECT photo_count FROM profile_photo_quota').get()!.photo_count,0);
  db.close();
+});
+test('Google photo fetch is fixed-host, bounded, and respects existing photo, deletion and identity',async()=>{
+ const {db,binding}=fixture();
+ const subject='a'.repeat(64),picture='https://lh3.googleusercontent.com/a/fixture=s96-c',identity={subjectHash:subject,picture};
+ db.exec("UPDATE users SET email_verified_at=unixepoch() WHERE id=2");
+ db.prepare('INSERT INTO social_accounts(user_id,subject_hash,client_hash) VALUES(2,?,?)').run(subject,'b'.repeat(64));
+ const data=Buffer.from(profilePhoto,'base64');let calls=0;
+ const mock=(async(url,init)=>{calls++;assert.equal(url,picture);assert.equal(init?.redirect,'manual');assert.equal(init?.method,'GET');assert.ok(!new Headers(init?.headers).has('Authorization'));return new Response(data,{headers:{'Content-Type':'image/webp'}})}) as typeof fetch;
+ try{
+  for(const bad of ['http://lh3.googleusercontent.com/a/x','https://lh3.googleusercontent.com.evil.invalid/a/x','https://lh3.googleusercontent.com@evil.invalid/a/x','https://lh3.googleusercontent.com/a/x?token=x','https://127.0.0.1/a/x'])assert.equal(googlePicture(bad),undefined);
+  assert.equal(await fetchGooglePhoto(picture,(async()=>new Response(null,{status:302,headers:{Location:'https://evil.invalid/'}})) as typeof fetch),null);
+  assert.equal(await fetchGooglePhoto(picture,(async()=>new Response(new Uint8Array(32769),{headers:{'Content-Type':'image/png'}})) as typeof fetch),null);
+  assert.equal(await fetchGooglePhoto(picture,(async()=>new Response('<svg/>',{headers:{'Content-Type':'image/svg+xml'}})) as typeof fetch),null);
+  assert.equal(await tryGooglePhoto(binding,3,identity,mock),false);assert.equal(calls,0);
+  assert.equal(await tryGooglePhoto(binding,2,identity,mock),true);assert.equal(calls,1);
+  assert.equal(db.prepare(photoReadSql).get(2,2)?.data_base64,profilePhoto);
+  assert.equal(db.prepare(photoReadSql).get(2,3),undefined);
+  db.exec('UPDATE users SET profile_public=1 WHERE id=2');
+  assert.equal(db.prepare('SELECT kind FROM public_author_photos WHERE user_id=2').get()?.kind,1);
+  assert.equal(await tryGooglePhoto(binding,2,identity,mock),false);assert.equal(calls,1);
+  db.exec('UPDATE users SET profile_photo_auto_disabled=1 WHERE id=2;DELETE FROM profile_photos WHERE user_id=2');
+  assert.equal(await tryGooglePhoto(binding,2,identity,mock),false);assert.equal(calls,1);
+  assert.equal(db.prepare('SELECT photo_count FROM profile_photo_quota').get()?.photo_count,0);
+ }finally{db.close()}
+});
+test('released historical public icons disappear after claim and full image restores only to verified owner',()=>{
+ const {db}=fixture(),source='fixture-source',key='a'.repeat(64);
+ try{
+  // Seed only the historical release metadata in this synthetic fixture.
+  // Original release prerequisites are covered by the legacy import reviews.
+  db.exec("PRAGMA foreign_keys=OFF;DROP TRIGGER legacy_live_release_guard;INSERT INTO users(id,username,email,display_name,password_hash,role,level,active,profile_public,receive_messages,receive_notifications) VALUES(4,'legacy_0123456789abcdef0','archive-fixture@invalid.test','Archived','!legacy-archive-locked','member',1,0,0,0,0);UPDATE users SET email_verified_at=unixepoch() WHERE id=2");
+  db.prepare("INSERT INTO legacy_import_batches(source,digest,group_id,actor_id,board_count,post_count,comment_count,archived_members) VALUES(?,?,1,1,1,1,0,1)").run(source,key);
+  db.prepare("INSERT INTO legacy_archived_members(source,source_id,source_no,user_id,profile_json,state) VALUES(?,?,1,4,?,'identity_verification_required')").run(source,'old',JSON.stringify({source_id:'old',source_no:1,state:'identity_verification_required'}));
+  db.prepare('INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,1)').run(source);
+  db.prepare("INSERT INTO legacy_member_recovery_keys(source,source_id,email_key,state) VALUES(?,'old',?,'ready')").run(source,key);
+  db.prepare('INSERT INTO legacy_profile_photos(user_id,data_base64,bytes,icon_base64,icon_bytes) VALUES(4,?,110,?,110)').run(profilePhoto,profilePhoto);
+  assert.equal(db.prepare('SELECT kind FROM public_author_photos WHERE user_id=4').get()?.kind,2);
+  assert.equal(db.prepare(historicalIconSql).get(4)?.data_base64,profilePhoto);
+  assert.equal(db.prepare(photoReadSql).get(4,4),undefined);
+  db.prepare("INSERT INTO legacy_content_claims(source,source_id,user_id,actor_id) VALUES(?,'old',2,1)").run(source);
+  assert.equal(db.prepare(historicalIconSql).get(4),undefined);
+  assert.equal(db.prepare(photoReadSql).get(2,2)?.data_base64,profilePhoto);
+  assert.equal(db.prepare(photoReadSql).get(2,0),undefined);
+  assert.equal(db.prepare('SELECT photo_count FROM profile_photo_quota').get()?.photo_count,1);
+ }finally{db.close()}
 });
 test('migration preserves populated legacy members and registration default',()=>{
  const db=new DatabaseSync(':memory:'),files=readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort();

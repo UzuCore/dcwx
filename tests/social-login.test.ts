@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {digest,hashPassword,sameOrigin} from '../src/security.ts';
 import {Hono} from 'hono';
+import {profilePhoto} from './fixtures/profile-photo.mjs';
 import {getCookie} from 'hono/cookie';
 import {encryptOAuthConfig,decryptOAuthConfig,oauthEntries,oauthSettingKey,saveOAuthConfigSql,credentialShape,type OAuthCredentials,type OAuthProvider} from '../src/oauth-config.ts';
 import {beginProvider,exchangeProvider,providerIdentity,providerClientHash} from '../src/oauth-providers.ts';
@@ -201,11 +202,12 @@ test('Google administrator link and subsequent login execute real routes with si
     assert.equal(body.get('code'),'synthetic-code');assert.equal(body.get('client_secret'),credentials.google.secret);
     return new Response(JSON.stringify({id_token:await signed(tokenClaims)}));
    }
+   if(String(url)==='https://lh3.googleusercontent.com/a/fixture=s96-c')return new Response(Buffer.from(profilePhoto,'base64'),{headers:{'Content-Type':'image/webp'}});
    assert.equal(String(url),'https://www.googleapis.com/oauth2/v3/certs');
    return new Response(JSON.stringify(keys));
   }) as typeof fetch;
   const callback=async(url:URL,mail:string,token?:string,sub='synthetic-google-subject')=>{
-   tokenClaims={...claims(url.searchParams.get('nonce')!),email:mail,sub};
+   tokenClaims={...claims(url.searchParams.get('nonce')!),email:mail,sub,...(sub==='synthetic-new-member'||sub==='policy-sub'?{picture:'https://lh3.googleusercontent.com/a/fixture=s96-c'}:{})};
    return request('/auth/google/callback?'+new URLSearchParams({state:url.searchParams.get('state')!,code:'synthetic-code'}),undefined,token);
   };
   assert.equal((await request(link)).status,403);
@@ -245,6 +247,7 @@ test('Google administrator link and subsequent login execute real routes with si
   const newUser=db.prepare('SELECT id,role,level,active,email_verified_at,password_hash,profile_public FROM users WHERE email=?').get(userEmail)!;
   assert.equal(newUser.role,'member');assert.equal(newUser.level,2);assert.equal(newUser.active,1);assert.ok(newUser.email_verified_at);
   assert.match(String(newUser.password_hash),/^!social-only:[a-f0-9]{64}$/);assert.equal(newUser.profile_public,0);
+  assert.equal(db.prepare('SELECT data_base64 FROM profile_photos WHERE user_id=?').get(newUser.id)?.data_base64,profilePhoto);
   assert.equal(db.prepare('SELECT user_id FROM social_accounts WHERE subject_hash=?').get(await digest('google-sub:'+newSub))!.user_id,newUser.id);
   const memberToken=r.headers.getSetCookie().find(v=>v.startsWith('cb_session='))!.split(';')[0].slice('cb_session='.length);
   assert.equal(db.prepare('SELECT user_id FROM sessions WHERE token_hash=?').get(await digest(memberToken))!.user_id,newUser.id);
@@ -271,14 +274,14 @@ test('Google administrator link and subsequent login execute real routes with si
   assert.equal(count(db,'users'),6);
  }finally{globalThis.fetch=originalFetch;db.close()}
 });
-test('Google configuration is opt-in and exact-origin bound; authorization requests use only OIDC email and PKCE',async()=>{
+test('Google configuration is opt-in and exact-origin bound; authorization requests use OIDC email, profile and PKCE',async()=>{
  assert.equal(socialMode({},origin),'off');
  assert.equal(socialMode(config,origin),'ready');
  for(const c of [{...config,GOOGLE_CLIENT_ID:'bad'},{...config,GOOGLE_CLIENT_SECRET:''},{...config,GOOGLE_OAUTH_ORIGIN:origin+'/'},{...config,GOOGLE_OAUTH_ORIGIN:'http://example.invalid'}])assert.equal(socialMode(c,c.GOOGLE_OAUTH_ORIGIN||origin),'invalid');
  assert.equal(socialMode(config,'https://other.invalid'),'invalid');
  const f=await beginGoogle(config,origin,browser),url=new URL(f.url),q=url.searchParams;
  assert.equal(url.origin,'https://accounts.google.com');assert.equal(url.pathname,'/o/oauth2/v2/auth');
- assert.equal(q.get('redirect_uri'),origin+'/auth/google/callback');assert.equal(q.get('response_type'),'code');assert.equal(q.get('scope'),'openid email');assert.equal(q.get('access_type'),'online');assert.equal(q.get('code_challenge_method'),'S256');
+ assert.equal(q.get('redirect_uri'),origin+'/auth/google/callback');assert.equal(q.get('response_type'),'code');assert.equal(q.get('scope'),'openid email profile');assert.equal(q.get('access_type'),'online');assert.equal(q.get('code_challenge_method'),'S256');
  assert.equal(q.get('code_challenge'),f.challenge);assert.equal(q.get('nonce'),f.nonce);assert.ok(!url.href.includes(config.GOOGLE_CLIENT_SECRET)&&!url.href.includes(f.verifier)&&!url.href.includes(browser));
  const same=await flowSecrets(q.get('state')!,browser);assert.equal(same.stateHash,f.stateHash);assert.equal(same.verifier,f.verifier);assert.equal(same.nonce,f.nonce);assert.equal(f.clientHash,await socialClientHash(config));
  const wrong=await flowSecrets(q.get('state')!,state);assert.notEqual(wrong.verifier,f.verifier);assert.notEqual(wrong.browserHash,f.browserHash);

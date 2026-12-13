@@ -48,7 +48,7 @@ import {registrationPolicy,registrationFields,signupChoice,signupSql,verifiedSig
 import {signupBrowserHash,signupEmailState,issueSignupEmail,verifySignupEmail} from './signup-email';
 import {mailbox} from './mail';
 import {approvedTerm,popularSql,recordSearchSql,searchDay,previousSearch,popularMarkup,type PopularTerm} from './popular-search';
-import {photoMarkup} from './profile-photo';
+import {photoMarkup,avatarMarkup,authorPhotoKindSql} from './profile-photo';
 import {groupGate,publicGroup,sameGroupPolicy} from './group-access';
 import {decodeThumbnail,thumbnailReadSql,thumbnailPutSql,galleryPreviewSql,thumbnailPath,publicGalleryEnabled,THUMBNAIL_COUNT,THUMBNAIL_BYTES} from './thumbnails';
 import {expiryDays,balanceSql,balanceMarkup,type PointBalance} from './point-expiry';
@@ -70,8 +70,8 @@ export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;se
 export type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
 type Group={id:number;name:string;sort_order:number};
-type Post=PostExtras & GuestFields & {legacy_original?:number;legacy_live?:number;id:number;board_id:number;author_id:number;title:string;body:string;body_html:string|null;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;view_count:number;parent_post_id:number|null;trashed_at:number|null;read_unlocked:number;download_unlocked:number;read_cost:number;download_cost:number};
-type Comment=GuestFields & {legacy_original?:number;legacy_live?:number;id:number;author_id:number;body:string;secret:number;created_at:number;display_name:string;profile_public:number;parent_id:number|null;edited_at:number};
+type Post=PostExtras & GuestFields & {legacy_original?:number;legacy_live?:number;id:number;board_id:number;author_id:number;title:string;body:string;body_html:string|null;category:string;pinned:number;deleted:number;created_at:number;updated_at:number;display_name:string;comment_count?:number;secret:number;good_count:number;bad_count:number;profile_public:number;photo_kind?:number;view_count:number;parent_post_id:number|null;trashed_at:number|null;read_unlocked:number;download_unlocked:number;read_cost:number;download_cost:number};
+type Comment=GuestFields & {legacy_original?:number;legacy_live?:number;id:number;author_id:number;body:string;secret:number;created_at:number;display_name:string;profile_public:number;photo_kind?:number;parent_id:number|null;edited_at:number};
 const app=new Hono<{Bindings:Bindings;Variables:Vars}>();
 const now=()=>Math.floor(Date.now()/1000);
 const SESSION_TTL=60*60*24*7;
@@ -139,13 +139,13 @@ async function startSession(c:C,uid:number,passwordHash:string,admin=false){
 }
 async function findBoard(c:C,slug:string){return one<Board>(c,boardSql,slug,isAdmin(c)?1:0,isAdmin(c)?1:0,viewer(c)?.id??0);}
 async function findPost(c:C,b:Board,id:number,allowLocked=false){
- return one<Post>(c,"WITH actor AS (SELECT ? AS uid,? AS admin) SELECT p.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_original,EXISTS(SELECT 1 FROM legacy_complete_records lr JOIN legacy_live_releases live ON live.source=lr.source WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_live,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,b.read_cost,b.download_cost,CASE WHEN "+accessGate('read')+" THEN 1 ELSE 0 END AS read_unlocked,CASE WHEN "+accessGate('download')+" THEN 1 ELSE 0 END AS download_unlocked FROM posts p JOIN users u ON u.id=p.author_id JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE p.id=? AND p.board_id=? AND p.deleted=0 AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (p.secret=0 OR p.author_id=actor.uid))) AND "+groupGate()+(allowLocked?'':' AND '+accessGate('read')),viewer(c)?.id??0,isAdmin(c)?1:0,id,b.id,level(c),level(c));
+ return one<Post>(c,"WITH actor AS (SELECT ? AS uid,? AS admin) SELECT p.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_original,EXISTS(SELECT 1 FROM legacy_complete_records lr JOIN legacy_live_releases live ON live.source=lr.source WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_live,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,"+authorPhotoKindSql+",b.read_cost,b.download_cost,CASE WHEN "+accessGate('read')+" THEN 1 ELSE 0 END AS read_unlocked,CASE WHEN "+accessGate('download')+" THEN 1 ELSE 0 END AS download_unlocked FROM posts p JOIN users u ON u.id=p.author_id JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE p.id=? AND p.board_id=? AND p.deleted=0 AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (p.secret=0 OR p.author_id=actor.uid))) AND "+groupGate()+(allowLocked?'':' AND '+accessGate('read')),viewer(c)?.id??0,isAdmin(c)?1:0,id,b.id,level(c),level(c));
 }
 function purchaseForm(c:C,url:string,kind:AccessKind,price:number){
  const label=kind==='read'?'게시글 열람':'첨부파일 이용';
  return '<p class="notice">'+e(label)+' 포인트 '+e(price)+' P · 회원별 게시글당 한 번만 차감됩니다.</p>'+(viewer(c)?form(url+'/access/'+kind,token(c),'<input type="hidden" name="price" value="'+price+'">'+button(label+' 승인 ('+price+' P)')):link('/login','로그인 후 이용','btn secondary'));
 }
-function authorLink(x:{author_id:number;display_name:string;profile_public:number}){return x.author_id===GUEST_AUTHOR?guestAuthorLabel(x.display_name):x.profile_public?link('/member/'+x.author_id,x.display_name):e(x.display_name);}
+function authorLink(x:{author_id:number;display_name:string;profile_public:number;photo_kind?:number}){if(x.author_id===GUEST_AUTHOR)return guestAuthorLabel(x.display_name);const name=x.profile_public?link('/member/'+x.author_id,x.display_name):e(x.display_name),icon=avatarMarkup(x.author_id,x.photo_kind??0);return icon?'<span class="author-with-avatar">'+icon+name+'</span>':name;}
 const canManage=(c:C,p:{author_id:number;legacy_original?:number;legacy_live?:number})=>(!p.legacy_original||!!p.legacy_live)&&!!viewer(c)&&(isAdmin(c)||viewer(c)!.id===p.author_id);
 
 app.use('*',async(c,next)=>{
@@ -167,7 +167,7 @@ app.use('*',async(c,next)=>{
  if(!/^[a-f0-9]{64}$/.test(csrf)){csrf=randomToken();cookie(c,'cb_csrf',csrf,SESSION_TTL);}
  c.set('csrf',csrf);
  let v:Viewer|null=null;const session=getCookie(c,'cb_session');
- if(session&&/^[a-f0-9]{64}$/.test(session)){v=await one<Viewer>(c,'SELECT u.id,u.username,u.display_name,u.role,u.level,u.active FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1',await digest(session),now());}
+ if(session&&/^[a-f0-9]{64}$/.test(session)){v=await one<Viewer>(c,'SELECT u.id,u.username,u.display_name,u.role,u.level,u.active,EXISTS(SELECT 1 FROM profile_photos f WHERE f.user_id=u.id) AS has_photo FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1',await digest(session),now());}
  c.set('viewer',v);
  if(c.req.method==='POST'){
   if(!sameOrigin(c.req.header('Origin'),c.req.url))return error(c,'잘못된 요청 출처입니다.',403);
@@ -420,7 +420,7 @@ app.get('/board/:slug',async c=>{
  const {where,args}=boardListScope(b.id,isAdmin(c),viewer(c)?.id??0);
  if(cat){where.push('p.category=?');args.push(cat);}
  if(q){const val='%'+escapeLike(q)+'%',match=boardSearchClause(mode as 'all'|'title'|'body',bodyAllowed);where.push(match.sql);args.push(...Array(match.patterns).fill(val));}
- const query='SELECT p.id,p.title,p.category,p.pinned,p.created_at,p.author_id,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,p.comment_count,p.secret,p.good_count,p.bad_count,p.view_count FROM '+(order==='latest'?'posts p':'candidates k JOIN posts p ON p.id=k.id')+' JOIN users u ON u.id=p.author_id WHERE '+where.join(' AND ');
+ const query='SELECT p.id,p.title,p.category,p.pinned,p.created_at,p.author_id,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,'+authorPhotoKindSql+',p.comment_count,p.secret,p.good_count,p.bad_count,p.view_count FROM '+(order==='latest'?'posts p':'candidates k JOIN posts p ON p.id=k.id')+' JOIN users u ON u.id=p.author_id WHERE '+where.join(' AND ');
  const take=b.page_size+1;
  let posts:Post[];
  if(order!=='latest'){
@@ -653,7 +653,7 @@ app.get('/board/:slug/post/:id',async c=>{
  const url='/board/'+b.slug+'/post/'+p.id;
  const showViews=(await settings(c)).post_views_enabled==='1'&&!p.secret&&b.list_level===0&&b.read_level===0&&(!b.read_cost||(await settings(c)).points_enabled!=='1');
  const after=idOf(c.req.query('comments_after')),before=after?0:idOf(c.req.query('comments_before'));
- const commentQuery='WITH actor AS (SELECT ? AS uid,? AS admin) SELECT c.id,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases live WHERE live.source=lr.source)) AS legacy_original,c.author_id,c.body,c.secret,c.created_at,c.parent_id,c.edited_at,CASE WHEN c.author_id=-1 THEN c.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public FROM comments c JOIN users u ON u.id=c.author_id JOIN posts p ON p.id=c.post_id CROSS JOIN actor WHERE c.post_id=? AND c.deleted=0 AND '+commentVisible()+' '+(after?' AND c.id>?':before?' AND c.id<?':'')+' ORDER BY c.id '+(before?'DESC':'ASC')+' LIMIT 31';
+ const commentQuery='WITH actor AS (SELECT ? AS uid,? AS admin) SELECT c.id,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind=\'comment\' AND lr.post_id=c.post_id AND lr.target_id=c.id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases live WHERE live.source=lr.source)) AS legacy_original,c.author_id,c.body,c.secret,c.created_at,c.parent_id,c.edited_at,CASE WHEN c.author_id=-1 THEN c.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,'+authorPhotoKindSql+' FROM comments c JOIN users u ON u.id=c.author_id JOIN posts p ON p.id=c.post_id CROSS JOIN actor WHERE c.post_id=? AND c.deleted=0 AND '+commentVisible()+' '+(after?' AND c.id>?':before?' AND c.id<?':'')+' ORDER BY c.id '+(before?'DESC':'ASC')+' LIMIT 31';
  const heldAdmin=b.enabled===0&&isAdmin(c),uid=viewer(c)?.id??0;
  const [commentRows,files,interactions,archiveMedia,sources]=await readBundle<[Comment,AttachmentListRow,{reaction:number|null;saved:number},ArchiveMediaRow,LegacySourceBody]>(c,[
   stmt(c,commentQuery,uid,isAdmin(c)?1:0,p.id,...(after||before?[after||before]:[])),
