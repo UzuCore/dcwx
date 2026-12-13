@@ -7,7 +7,7 @@ import {staffMenu,staffMenuGate,staffMenuListSql} from '../src/group-access-rout
 import {loadPageFrame} from '../src/page-data.ts';
 import {homeConfig,homeQueries} from '../src/discovery.ts';
 import {searchQuery} from '../src/search.ts';
-import {latestCommentsSql,memberPostsSql} from '../src/activity-extras.ts';
+import {latestCommentsSql,latestPostsSql,memberPostsSql} from '../src/activity-extras.ts';
 import {publishedMenu,published} from '../src/site-content.ts';
 import {boardStaffGate} from '../src/community-services.ts';
 import {thumbnailReadSql,thumbnailPutSql} from '../src/thumbnails.ts';
@@ -37,6 +37,7 @@ test('group navigation, direct board, search and public discovery are gated; all
  assert.equal(search(0).length,0);assert.equal(search(3).length,0);assert.equal(search(2).length,1);assert.equal(search(1,true).length,1);
  for(const q of homeQueries(homeConfig({}),10))assert.ok(db.prepare(q.sql).all(...q.args).every(x=>x.id!==10));
  assert.ok(db.prepare(latestCommentsSql).all(100,10,10).every(x=>x.post_id!==10));
+ assert.deepEqual(db.prepare(latestPostsSql).all(100,10,10).map(x=>x.id),[11]);
  assert.ok(db.prepare(memberPostsSql).all(2,100,10,10).every(x=>x.id!==10));
  assert.ok(!(await publishedMenu(binding,10,1800000000)).some(m=>m.href==='/board/qa-private'));
  assert.ok(!(await published(binding,'banner',10,1800000000,4)).some(m=>m.href==='/board/qa-private'));

@@ -46,6 +46,24 @@ test('public layout scopes navigation, board breadcrumbs and compact tables to c
  assert.ok(!table(['제목'],[['Title']]).includes('community-table'));
 });
 
+test('public main navigation omits home, polls and online while preserving logo, boards and admin access',()=>{
+ const boards=[{slug:'notice',name:'공지사항'},{slug:'free',name:'자유게시판'}],member={id:2,username:'reader',display_name:'Reader',role:'member' as const,level:2,active:1},admin={...member,role:'admin' as const};
+ for(const viewer of [null,member,admin]){
+  for(const path of ['/','/board/free','/polls','/online','/login','/latest','/latest-comments']){
+   const html=layout('Fixture','',viewer,'csrf','Fixture',boards,false,path,false,[{id:1,title:'Custom',href:'/content/custom'}]);
+   const nav=html.match(/<div class="public-nav">([\s\S]*?)<\/div><\/nav>/)?.[1];
+   assert.ok(nav);
+   const links=Array.from(nav.matchAll(/href="([^"]+)"/g),m=>m[1]);
+   assert.deepEqual(links,['/board/notice','/board/free','/content/custom','/latest','/search',...(viewer?.role==='admin'?['/admin']:[])]);
+   assert.match(nav,/<span>공지<\/span>/);assert.match(nav,/<span>자게<\/span>/);assert.match(nav,/<span>최근글<\/span>/);
+   if(path.startsWith('/latest'))assert.match(nav,/href="\/latest" class="active" aria-current="page"/);
+   assert.ok(html.includes('<a href="/" class="brand">'));
+  }
+ }
+ const console=layout('Admin','',admin,'csrf','Fixture',[],true,'/admin');
+ assert.ok(console.includes('href="/admin/polls"')&&console.includes('class="nav-pill"'));
+});
+
 function fixture(){
  const db=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));

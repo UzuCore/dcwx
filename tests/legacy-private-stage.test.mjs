@@ -20,7 +20,7 @@ import {navSql,groupsSql} from '../src/page-data.ts';
 import {restoreLegacyPresentation,legacySourceLocation} from '../src/legacy-presentation.ts';
 import {searchQuery} from '../src/search.ts';
 import {homeConfig,homeQueries} from '../src/discovery.ts';
-import {latestCommentsSql} from '../src/activity-extras.ts';
+import {latestCommentsSql,latestPostsSql} from '../src/activity-extras.ts';
 import {prepareRemoteReplay} from '../scripts/legacy-remote-plan.mjs';
 import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
 import {legacyRecoveryKey,recoverLegacyMember} from '../src/legacy-member-recovery.ts';
@@ -260,6 +260,8 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.ok(feed().some(x=>x.id===pub.id));assert.ok(!feed().some(x=>x.id===secret.id));
  assert.ok(target.prepare(latestCommentsSql).all(501,0,0).some(x=>x.post_id===pub.id));
  assert.ok(!target.prepare(latestCommentsSql).all(501,0,0).some(x=>x.post_id===secret.id));
+ assert.ok(target.prepare(latestPostsSql).all(501,0,0).some(x=>x.id===pub.id));
+ assert.ok(!target.prepare(latestPostsSql).all(501,0,0).some(x=>x.id===secret.id));
  const inventory=target.prepare(archiveInventorySql).all(1);
  assert.equal(inventory.length,1);assert.equal(inventory[0].posts,2);assert.equal(inventory[0].comments,4);assert.equal(inventory[0].held_threads,1);assert.equal(inventory[0].files,1);assert.equal(inventory[0].images,1);assert.equal(inventory[0].missing,1);assert.equal(inventory[0].unresolved,1);assert.equal(target.prepare(archiveInventorySql).all(2).length,0);
  assert.equal(target.prepare(archivePublicPresentationSql).all(1,'patch',secret.id).length,0);

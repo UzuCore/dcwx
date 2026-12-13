@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {grantInput,staffBoardListSql,staffPostListSql,staffPinSql,inquiryAnswerSql,inquiryDetail,pollInput,pollVoteSql,pollCounts,authorPolicy,defaultAuthorPolicy,type Poll} from '../src/community-services.ts';
-import {recordViewSql,recordDownloadSql,viewEvent,latestCommentsSql,memberPostsSql,memberCsv} from '../src/activity-extras.ts';
+import {recordViewSql,recordDownloadSql,viewEvent,latestCommentsSql,latestPostsSql,latestActivityPage,memberPostsSql,memberCsv,type ActivityItem} from '../src/activity-extras.ts';
 import {issuePasswordReset,completePasswordReset,prunePasswordResets} from '../src/password-reset.ts';
 import {digest,verifyPassword} from '../src/security.ts';
 import {searchQuery} from '../src/search.ts';
@@ -88,6 +88,13 @@ test('view and delivery counters are default off, public-only, capped and indepe
 test('latest activity excludes secret and inaccessible boards, CSV is spreadsheet-safe',()=>{
  const {sql}=fixture();sql.exec("INSERT INTO comments(post_id,author_id,body) VALUES(1,3,'comment'),(2,2,'private comment'),(3,3,'other comment');UPDATE boards SET read_level=4 WHERE id=3");
  assert.deepEqual(sql.prepare(latestCommentsSql).all(999,2,2).map(r=>r.post_id),[1]);assert.deepEqual(sql.prepare(memberPostsSql).all(2,999,2,2).map(r=>r.id),[1]);
+ const posts=sql.prepare(latestPostsSql),rows=posts.all(999,2,2) as unknown as ActivityItem[];assert.deepEqual(rows.map(r=>r.id),[1]);
+ assert.match(latestActivityPage(rows,false),/href="\/latest" class="active" aria-current="page">최근글/);
+ assert.match(latestActivityPage(rows,true),/href="\/latest-comments" class="active" aria-current="page">최근댓글/);
+ assert.match(latestActivityPage(rows,false),/href="\/board\/free\/post\/1"/);
+ assert.ok(!latestActivityPage(rows,false).includes('#comment-'));
+ assert.match(latestActivityPage([],true),/표시할 댓글이 없습니다/);
+ sql.exec("UPDATE boards SET read_cost=1 WHERE id=2;UPDATE settings SET value='1' WHERE key='points_enabled'");assert.deepEqual(posts.all(999,2,2),[]);
  const csv=memberCsv([{id:1,username:'fixture',display_name:' =1+1',role:'member',level:2,active:1,created_at:1}]);
  assert.ok(csv.includes("' =1+1"));assert.ok(!csv.includes('email')&&!csv.includes('password'));sql.close();
 });

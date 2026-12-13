@@ -12,8 +12,15 @@ const h=await get('/health');check('pages dynamic engine',h.status===200&&JSON.p
 const home=await get('/');check('home uses dynamic rendering',home.status===200&&home.body.includes('자유게시판')&&home.headers.get('cache-control')?.includes('no-store'));
 check('home discovery panels',home.body.includes('class="home-feed"')&&home.body.includes('최신 게시글')&&home.body.includes('인기 게시글'));
 check('guest home configuration denied',(await get('/admin/home')).status===403);
-check('latest comments page',(await get('/latest-comments')).status===200);
+const recent=await get('/latest'),comments=await get('/latest-comments');
+check('recent posts default tab',recent.status===200&&recent.body.includes('href="/latest" class="active" aria-current="page">최근글')&&recent.body.includes('href="/latest-comments">최근댓글'));
+check('recent comments tab and old URL',comments.status===200&&comments.body.includes('href="/latest-comments" class="active" aria-current="page">최근댓글')&&comments.body.includes('href="/latest">최근글'));
 check('poll page',(await get('/polls')).status===200);
+const online=await get('/online');check('online activity page remains available',online.status===200);
+for(const [name,html] of [['home',home.body],['online',online.body]]){
+ const nav=html.match(/<div class="public-nav">([\s\S]*?)<\/div><\/nav>/)?.[1]??'';
+ check(name+' public navigation omits home, polls and online',!!nav&&!/href="(?:\/|\/polls|\/online|\/latest-comments)"/.test(nav)&&nav.includes('href="/latest"')&&nav.includes('href="/search"')&&html.includes('<a href="/" class="brand">'));
+}
 for(const path of ['/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/admin/popular-search','/admin/registration-policy','/admin/profile-photos','/admin/point-expiry','/admin/thumbnails','/admin/group-access','/admin/staff-menus','/admin/staff-items','/admin/staff-board-display','/admin/mail','/admin/mail-announcements','/admin/social','/staff/console','/staff/items','/staff/board-display','/account/photo','/account/mail-preferences','/account/social','/auth/google','/auth/google/callback','/staff','/staff/inquiries','/account/inquiries','/password-reset'])check('guest or unconfigured feature denied '+path,(await get(path)).status===403);
 check('community layout is independent of admin console',home.body.includes('data-ui="public" data-mode="light"')&&home.body.includes('class="public-nav"')&&!home.body.includes('class="nav-pill"')&&home.body.includes('id="cb-appearance"')&&home.body.includes('/appearance.js?v=3')&&!home.body.includes('/admin.css'));
 check('public crowd layer is decorative and local',home.body.includes('class="public-crowd" aria-hidden="true"')&&home.body.includes('data-crowd-side="left"')&&home.body.includes('data-crowd-side="right"')&&home.body.includes('/crowd.js?v=9'));

@@ -52,7 +52,7 @@ import {photoMarkup} from './profile-photo';
 import {groupGate,publicGroup,sameGroupPolicy} from './group-access';
 import {decodeThumbnail,thumbnailReadSql,thumbnailPutSql,galleryPreviewSql,thumbnailPath,publicGalleryEnabled,THUMBNAIL_COUNT,THUMBNAIL_BYTES} from './thumbnails';
 import {expiryDays,balanceSql,balanceMarkup,type PointBalance} from './point-expiry';
-import {recordView,recordDownloadSql,viewEvent,latestCommentsSql,memberPostsSql,activityTable,type ActivityItem,memberCsv,type ExportMember,VIEW_CAP} from './activity-extras';
+import {recordView,recordDownloadSql,viewEvent,latestCommentsSql,latestPostsSql,latestActivityPage,memberPostsSql,activityTable,type ActivityItem,memberCsv,type ExportMember,VIEW_CAP} from './activity-extras';
 import {reportQueue,reportSummary,openReasonSql} from './report-insights';
 import {REPORT_REASONS} from './moderation';
 import {issuePasswordReset,completePasswordReset} from './password-reset';
@@ -119,7 +119,7 @@ async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|
   const event=visitEvent(c.req.method,c.req.path,status,now(),getCookie(c,'cb_visit_bucket')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''),!!viewer(c));
   if(event){cookie(c,'cb_visit_bucket',String(event.bucket),172800);c.executionCtx.waitUntil(recordVisit(c.env.DB,event,c.req.header('User-Agent')||'').catch(()=>console.warn('CloudBoard visit aggregation failed')));}
  }
- return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1',menus,s.visit_stats_enabled==='1'),status);
+ return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1',menus),status);
 }
 const error=(c:C,msg:string,status:400|403|404|409|429|500=400)=>page(c,'안내','<p class="error">'+e(msg)+'</p>'+link('/','홈으로','btn secondary'),status);
 const audit=(c:C,action:string,target:string)=>run(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,action,target);
@@ -861,10 +861,12 @@ app.post('/account',async c=>{
  await run(c,'UPDATE users SET display_name=?,bio=?,profile_public=? WHERE id=? AND active=1',name,bio,field(c,'profile_public')==='1'?1:0,v.id);
  return redir(c,'/account');
 });
-app.get('/latest-comments',async c=>{
- const rows=await all<ActivityItem>(c,latestCommentsSql,Number.MAX_SAFE_INTEGER,level(c),level(c));
- return page(c,'최신 댓글','<p class="muted">최근 댓글 500개 후보 중 현재 무료로 열람 가능한 공개 글의 최신 20개를 표시합니다. 댓글 본문과 비밀글은 표시하지 않습니다.</p>'+activityTable(rows.slice(0,20)));
-});
+const latestActivity=async(c:C,comments:boolean)=>{
+ const rows=await all<ActivityItem>(c,comments?latestCommentsSql:latestPostsSql,Number.MAX_SAFE_INTEGER,level(c),level(c));
+ return page(c,'최근글',latestActivityPage(rows,comments));
+};
+app.get('/latest',c=>latestActivity(c,false));
+app.get('/latest-comments',c=>latestActivity(c,true));
 app.get('/member/:id',async c=>{
  const u=await one<{display_name:string;bio:string;has_photo:number}>(c,'SELECT u.display_name,u.bio,EXISTS(SELECT 1 FROM profile_photos p WHERE p.user_id=u.id) AS has_photo FROM users u WHERE u.id=? AND u.active=1 AND u.profile_public=1',idOf(c.req.param('id')));
  if(!u)return error(c,'공개 프로필이 없습니다.',404);
