@@ -377,6 +377,8 @@ app.get('/bbs/board.php',async c=>{
  if(!target)return error(c,'이전 주소를 찾을 수 없습니다.',404);
  return c.redirect('/board/'+target.slug+(target.id?'/post/'+target.id:''),302);
 });
+const commentCount=(count:number|undefined)=>count?' <span class="comment-count" aria-label="댓글 '+e(count)+'개">+'+e(count)+'</span>':'';
+const recommendationCount=(count:number)=>'<span class="recommend-count'+(count>0?' positive':'')+'">'+e(count)+'</span>';
 async function publishedArchiveList(c:C){
  const b=await one<PublishedArchiveBoard>(c,archiveBoardReadSql,archiveLevel(c),c.req.param('slug'));
  if(!b)return error(c,'게시판에 접근할 수 없습니다.',403);
@@ -384,9 +386,9 @@ async function publishedArchiveList(c:C){
  const mode=c.req.query('mode')||'all',sort=c.req.query('sort')||'latest';
  if(!['all','title','body','author'].includes(mode)||!['latest','comments'].includes(sort))return error(c,'검색 및 정렬 조건을 확인하세요.');
  const pattern='%'+escapeLike(q)+'%';
- const rows=await all<{id:number;title:string;pinned:number;created_at:number;comment_count:number;display_name:string}>(c,archivePostListQuery(mode as ArchiveListMode,sort as 'latest'|'comments'),archiveLevel(c),b.id,q,pattern,...(mode==='all'?[pattern]:[]),size+1,(n-1)*size);
+ const rows=await all<{id:number;title:string;pinned:number;created_at:number;comment_count:number;good_count:number;display_name:string}>(c,archivePostListQuery(mode as ArchiveListMode,sort as 'latest'|'comments'),archiveLevel(c),b.id,q,pattern,...(mode==='all'?[pattern]:[]),size+1,(n-1)*size);
  const url='/board/'+b.slug,qlink=(p:number)=>url+'?'+new URLSearchParams({page:String(p),q,mode,sort});
- const list=table(['번호','제목','작성자','날짜'],rows.slice(0,size).map(r=>[r.pinned?'공지':String(r.id),link(url+'/post/'+r.id,r.title)+(r.comment_count?' <span class="muted">['+e(r.comment_count)+']</span>':''),e(r.display_name),fmtDate(r.created_at)]),'board',rows.slice(0,size).map(r=>!!r.pinned));
+ const list=table(['추천','제목','작성자','날짜'],rows.slice(0,size).map(r=>[recommendationCount(r.good_count),(r.pinned?'<span class="notice">공지</span> ':'')+link(url+'/post/'+r.id,r.title)+commentCount(r.comment_count),e(r.display_name),fmtDate(r.created_at)]),'board',rows.slice(0,size).map(r=>!!r.pinned));
  const sorting='<div class="board-list-bar"><nav class="board-sort" aria-label="게시글 정렬">'+[['latest','최신순'],['comments','댓글순']].map(([value,label])=>'<a href="'+e(url+'?'+new URLSearchParams({q,mode,sort:value}))+'"'+(sort===value?' class="active" aria-current="page"':'')+'>'+e(label)+'</a>').join('')+'</nav></div>';
  return page(c,b.name,'<p class="notice">이전 자료 · 읽기 전용</p>'+sorting+list+'<div class="pagination">'+(n>1?link(qlink(n-1),'이전'):'')+(rows.length>size?link(qlink(n+1),'다음'):'')+'</div><section class="board-search-panel" aria-label="게시판 검색"><form method="get" action="'+e(url)+'" class="board-search-form"><input type="hidden" name="sort" value="'+e(sort)+'"><div class="form-grid">'+input('검색어','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자']],mode)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form></section>');
 }
@@ -447,12 +449,12 @@ app.get('/board/:slug',async c=>{
  const url='/board/'+b.slug;
  const firstLink=url+'?'+new URLSearchParams({q,category:cat,sort:order,mode});
  const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,sort:order,mode,...(order==='latest'?{cursor:direction+'.'+x.pinned+'.'+(live?x.created_at+'.':'')+x.id}:{})});
- const title=(x:Post)=>(x.secret?'<span class="notice">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+(x.comment_count?' <span class="comment-count">['+x.comment_count+']</span>':'')+(showViews&&!x.secret?' <span class="muted">조회 '+e(x.view_count)+'</span>':'');
+ const title=(x:Post)=>(x.secret?'<span class="notice">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+commentCount(x.comment_count)+(showViews&&!x.secret?' <span class="muted">조회 '+e(x.view_count)+'</span>':'');
  const galleryIds=bodyAllowed&&publicGalleryEnabled(b,(await settings(c)).points_enabled==='1')&&!!await one(c,'SELECT 1 FROM board_groups g WHERE g.id=? AND g.members_only=0',b.group_id)?rows.filter(x=>!x.secret).map(x=>x.id):[];
  const galleryImages=galleryIds.length?await all<{id:number;post_id:number;thumbnail:number}>(c,galleryPreviewSql,JSON.stringify(galleryIds)):[];
  const galleryByPost=new Map(galleryImages.map(img=>[img.post_id,img]));
  const preview=(x:Post)=>{const img=galleryByPost.get(x.id),href=url+'/post/'+x.id;return '<a class="gallery-cover" href="'+e(href)+'" aria-label="'+e(x.title)+'">'+(img?'<img class="gallery-preview" width="384" height="384" loading="lazy" decoding="async" src="'+e(img.thumbnail?thumbnailPath(x.id,img.id):mediaPath(x.id,img.id))+'" alt="">':'<span class="gallery-placeholder" aria-hidden="true">'+(x.secret?'비밀글':'이미지 없음')+'</span>')+'</a>';};
- const list=b.skin==='gallery'?(rows.length?'<div class="cards gallery-list">'+rows.map(x=>'<article class="card gallery-item">'+preview(x)+'<div class="gallery-card-info">'+(x.pinned?'<span class="notice">공지</span> ':'')+'<strong>'+title(x)+'</strong><span class="gallery-meta muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div></article>').join('')+'</div>':'<p class="empty">게시글이 없습니다.</p>'):table(['번호','제목','작성자','날짜'],rows.map(x=>[x.pinned?'<span class="notice">공지</span>':String(x.id),(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]),'board',rows.map(x=>!!x.pinned));
+ const list=b.skin==='gallery'?(rows.length?'<div class="cards gallery-list">'+rows.map(x=>'<article class="card gallery-item">'+preview(x)+'<div class="gallery-card-info">'+(x.pinned?'<span class="notice">공지</span> ':'')+'<strong>'+title(x)+'</strong><span class="gallery-meta muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div></article>').join('')+'</div>':'<p class="empty">게시글이 없습니다.</p>'):table(['추천','제목','작성자','날짜'],rows.map(x=>[recommendationCount(x.good_count),(x.pinned?'<span class="notice">공지</span> ':'')+(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]),'board',rows.map(x=>!!x.pinned));
  const categories=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
  const search='<form method="get" action="'+e(url)+'" class="board-search-form"><input type="hidden" name="category" value="'+e(cat)+'"><input type="hidden" name="sort" value="'+e(order)+'"><div class="form-grid">'+input('검색','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form>';
  const canWrite=(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c))||(!viewer(c)&&guestAllowed(b,'write',(await settings(c)).points_enabled==='1')&&await one(c,'SELECT 1 FROM board_groups WHERE id=? AND members_only=0',b.group_id));
@@ -468,10 +470,10 @@ function editor(b:Board,csrf:string,p?:Post,admin=false,rich=false,images?:Edito
  const visibility=(!guest&&!p?(b.secret_mode===1?radioOptions('공개 범위','secret',[[0,'전체 공개'],[1,'작성자·관리자만 보기']],0):b.secret_mode===2?'<p class="muted">이 게시판은 비밀글 전용입니다.</p>':''):(p&&privacyEditable?'<input type="hidden" name="privacy_previous" value="'+p.secret+'">'+radioOptions('공개 범위','secret',[[0,'일반글 (전체 공개)'],[1,b.secret_mode===0?'비밀글 유지':'비밀글 (작성자·관리자만 보기)']],p.secret)+(p.secret?'<p class="muted">일반글로 변경하면 게시글은 공개되고 기존 댓글은 비밀댓글로 유지됩니다. 첨부파일은 게시판의 다운로드 권한을 따릅니다.</p>':''):p?.secret?'<p class="muted">비밀글 · 공개 범위 유지</p>':''));
  const notice=(admin?checkOption('공지사항으로 등록','pinned',p?.pinned||0):'');
  const extras=extraForm(p??b,p);
- const options=(category?'<div class="compose-category">'+category+'</div>':'')+(visibility?'<div class="compose-visibility">'+visibility+'</div>':'')+(notice?'<fieldset class="choice-field compose-notice"><legend>공지 설정</legend>'+notice+'</fieldset>':'');
- const metadata=(options?'<section class="compose-options" aria-label="게시글 옵션">'+options+'</section>':'')+(extras?'<div class="compose-extras form-grid">'+extras+'</div>':'');
- const content='<section class="compose-content" aria-label="게시글 내용">'+input('제목','title',p?.title||'','text','required maxlength="150" placeholder="제목을 입력하세요"')+editorField(p??(b.write_template?{body:b.write_template}:undefined),rich,images)+'</section>';
- return form(action,csrf,metadata+content+filesPanel+(guest?'<section class="compose-guest" aria-label="비회원 정보">'+guestCredentials(p?.guest_name||'',!p)+guestExtra+'</section>':'')+'<div class="compose-actions">'+link('/board/'+b.slug+(p?'/post/'+p.id:''),'취소','btn secondary')+button('저장')+'</div>');
+ const options=category+visibility+notice+extras;
+ const metadata=options?'<section class="compose-options" aria-label="게시글 옵션"><h2 class="compose-section-title">게시글 옵션</h2>'+options+'</section>':'';
+ const content='<section class="compose-content" aria-label="게시글 내용">'+input('','title',p?.title||'','text','required maxlength="150" aria-label="제목" placeholder="제목을 입력하세요"')+editorField(p??(b.write_template?{body:b.write_template}:undefined),rich,images,false)+'</section>';
+ return form(action,csrf,metadata+content+filesPanel+(guest?'<section class="compose-guest" aria-label="비회원 정보"><h2 class="compose-section-title">비회원 정보</h2>'+guestCredentials(p?.guest_name||'',!p)+guestExtra+'</section>':'')+'<div class="compose-actions">'+link('/board/'+b.slug+(p?'/post/'+p.id:''),'취소','btn secondary')+button('저장')+'</div>');
 }
 app.get('/board/:slug/write',async c=>{
  const b=await findBoard(c,c.req.param('slug')),v=viewer(c);if(!b)return error(c,'글쓰기 권한이 없습니다.',403);

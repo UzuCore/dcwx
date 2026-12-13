@@ -67,9 +67,9 @@ x=await req(member,post);check('HTML escaped',x.status===200&&x.body.includes('&
 x=await req(guest,'/board/qa-board?q=100%25');check('literal search',x.status===200&&x.body.includes('QA &lt;script&gt; 100% test')&&!x.body.includes('<span class="notice">공지</span>'));
 check('comment create',(await req(member,post+'/comment','POST',{body:'QA reply'})).status===303);
 check('comment listed',(await req(member,post)).body.includes('QA reply'));
-x=await req(member,'/board/qa-board');check('materialized comment count',x.body.includes('[1]'));
+x=await req(member,'/board/qa-board');check('materialized comment count',/class="comment-count"[^>]*>\+1<\/span>/.test(x.body));
 x=await req(member,post);const cid=x.body.match(/\/comment\/(\d+)\/delete"/)?.[1];check('comment delete',(await req(member,post+'/comment/'+cid+'/delete','POST')).status===303);
-x=await req(member,'/board/qa-board');check('comment count decremented',!x.body.includes('[1]'));
+x=await req(member,'/board/qa-board');check('comment count decremented',!/class="comment-count"[^>]*>\+1<\/span>/.test(x.body));
 check('upload without CSRF blocked',(await upload(member,post,'1234567890','qa.txt',10,false)).status===403);
 check('upload invalid byte length',(await upload(member,post,'1234567890','qa.txt',9)).status===400);
 const first=await upload(member,post,'0123456789','한글 QA.txt');check('R2 streaming upload',first.status===201&&first.ok&&!!first.id);
@@ -111,6 +111,8 @@ check('disabled negative reaction forbidden',(await req(other,post+'/reaction','
 const reactions=await Promise.all([req(other,post+'/reaction','POST',{kind:'1'}),req(other,post+'/reaction','POST',{kind:'1'})]);
 check('concurrent unique recommendation',reactions.filter(r=>r.status===303).length===1&&reactions.filter(r=>r.status===409).length===1);
 check('recommendation count reflected',(await req(guest,post)).body.includes('추천 1'));
+const recommendedList=(await req(guest,'/board/qa-board')).body;
+check('recommendation count replaces post number',recommendedList.includes('scope="col">추천</th>')&&!recommendedList.includes('scope="col">번호</th>')&&recommendedList.includes('<span class="recommend-count positive">1</span>'));
 check('scrap add',(await req(other,post+'/scrap','POST',{action:'add'})).status===303);
 check('scrap duplicate idempotent',(await req(other,post+'/scrap','POST',{action:'add'})).status===303);
 check('scrap listed once',(await req(other,'/account/scraps')).body.split('QA edited').length===2);

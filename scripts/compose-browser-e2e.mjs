@@ -40,6 +40,8 @@ try{
  await nav('/board/free/write');
  await wait("window.tinymce?.get('cb-post-body')?.initialized&&!!window.cbComposeFiles");
  const ed="tinymce.get('cb-post-body')";
+ check('minimal title and body controls retain accessible names without visible labels',await ev("(()=>{const t=document.querySelector('input[name=title]'),b=document.getElementById('cb-post-body'),text=l=>[...l.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim();return t.getAttribute('aria-label')==='제목'&&b.getAttribute('aria-label')==='내용'&&!!t.placeholder&&!text(t.closest('label'))&&!text(b.closest('label'))})()"));
+ check('compose section headings are unboxed',await ev("(()=>{const o=document.querySelector('.compose-options'),d=document.querySelector('[data-draft-tools]');return o.querySelector('h2.compose-section-title')?.textContent==='게시글 옵션'&&d.previousElementSibling?.textContent==='임시글'&&getComputedStyle(o).backgroundColor==='rgba(0, 0, 0, 0)'&&getComputedStyle(o).borderTopWidth==='0px'})()"));
  check('member editor shows file panel and image toolbar',await ev("!!document.querySelector('[data-compose-file]')&&"+ed+".options.get('toolbar').includes('cbimage')&&!!"+ed+".getContainer().querySelector('button[aria-label=\"본문 이미지 업로드\"],button[title=\"본문 이미지 업로드\"]')"));
  for(const width of [320,390,768,1366,1920]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});

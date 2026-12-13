@@ -31,7 +31,7 @@ const postGate=readGate('actor.lvl')+" AND NOT EXISTS(SELECT 1 FROM legacy_compl
 export const publishedArchivePostGate=(postAlias:string,boardAlias:string,levelSql:string)=>"("+boardAlias+".enabled=0 AND "+postAlias+".secret=0 AND EXISTS(SELECT 1 FROM boards b "+publicationJoin+" WHERE b.id="+postAlias+".board_id AND "+readGate(levelSql)+" AND EXISTS(SELECT 1 FROM legacy_complete_records pr WHERE pr.source=bx.source AND pr.kind='post' AND pr.target_id="+postAlias+".id AND pr.post_id="+postAlias+".id AND pr.original_secret=0) AND NOT EXISTS(SELECT 1 FROM legacy_complete_records sr WHERE sr.source=bx.source AND sr.post_id="+postAlias+".id AND sr.original_secret=1)))";
 const actor="WITH actor AS (SELECT ? AS lvl) ";
 export const archiveBoardReadSql=actor+"SELECT b.id,b.slug,b.name,b.skin,b.page_size,"+policy('bo_download_level')+" AS download_level,"+policy('bo_download_point')+" AS download_cost FROM boards b "+publicationJoin+" CROSS JOIN actor WHERE b.slug=? AND "+readGate('actor.lvl');
-const archiveListPrefix=actor+"SELECT p.id,p.title,p.pinned,p.created_at,p.comment_count,u.display_name FROM boards b "+publicationJoin+publishedPostJoin+"CROSS JOIN actor WHERE b.id=? AND "+postGate;
+const archiveListPrefix=actor+"SELECT p.id,p.title,p.pinned,p.created_at,p.comment_count,p.good_count,u.display_name FROM boards b "+publicationJoin+publishedPostJoin+"CROSS JOIN actor WHERE b.id=? AND "+postGate;
 const archiveNoticeOrder="p.pinned DESC,CASE WHEN p.pinned=1 THEN COALESCE((SELECT CAST(j.key AS INTEGER) FROM json_each(bp.notice_json) j WHERE j.value=pr.external_id),2147483647) ELSE 0 END,";
 // Gnuboard's thread number is negative for newer posts; preserve its original
 // ordering and reply path rather than the lexicographically assigned import ID.

@@ -16,6 +16,9 @@ test('editor version pinned, optional local mode and legacy textarea fallback',(
  assert.ok(plain.includes('&lt;script&gt;old text&lt;/script&gt;'));assert.ok(plain.includes('value="text"'));assert.ok(!plain.includes('tinymce.min.js'));
  const rich=editorField({body:'hello',body_html:'<p><strong>hello</strong></p>'},true);
  assert.ok(rich.includes('value="html"'));assert.ok(rich.includes('&lt;strong&gt;hello&lt;/strong&gt;'));assert.ok(rich.includes('/vendor/tinymce-8.11.1/tinymce.min.js'));
+ const hiddenLabel=editorField({body:'hello'},true,undefined,false);
+ assert.ok(hiddenLabel.includes('<label><textarea name="body" id="cb-post-body" aria-label="내용"'));
+ assert.ok(!hiddenLabel.includes('<label>내용'));assert.ok(plain.includes('<label>내용'));
 });
 test('formats, links and table spans survive server allowlist',()=>{
  const input='<h2>제목</h2><p><b>굵게</b> <i>기울임</i><u>밑줄</u><s>취소</s> <a href="https://example.invalid/a?x=1&amp;y=2" target="_blank">링크</a></p><ul><li>항목</li></ul><table><tbody><tr><td colspan="2" style="color:red">셀</td></tr></tbody></table>';
