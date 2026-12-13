@@ -1,6 +1,9 @@
 /style.css
   Cache-Control: public, max-age=300, must-revalidate
   X-Content-Type-Options: nosniff
+/dcwx-brand.svg
+  Cache-Control: public, max-age=300, must-revalidate
+  X-Content-Type-Options: nosniff
 /admin.css
   Cache-Control: public, max-age=300, must-revalidate
   X-Content-Type-Options: nosniff

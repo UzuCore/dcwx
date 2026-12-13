@@ -9,6 +9,16 @@ import {published,publishedMenu} from '../src/site-content.ts';
 import {layout,table} from '../src/views.ts';
 import {attachmentRows,attachmentTable} from '../src/attachment-view.ts';
 
+test('selected DCWX logo preserves the site-name setting and admin layout',()=>{
+ const home=layout('Home','',null,'token','DCWX',[]);
+ assert.ok(home.includes('<a href="/" class="brand"><img class="dcwx-brand" src="/dcwx-brand.svg?v=1"'));
+ assert.ok(home.includes('alt="DCWX"'));
+ const other=layout('Home','',null,'token','Other & Name',[]);
+ assert.ok(!other.includes('class="dcwx-brand"')&&other.includes('Other &amp; Name'));
+ const admin=layout('Admin','',null,'token','DCWX',[],true,'/admin');
+ assert.ok(!admin.includes('class="dcwx-brand"')&&admin.includes('class="brand-mark"'));
+});
+
 test('imported and newly uploaded attachments share one table without exposing hidden files or editor images',()=>{
  const url='/board/free/post/1',old={id:7,kind:'file' as const,ordinal:1,status:'verified_local',name:'original<&>.zip',bytes:35000000,available:1,alt:null,image_mime:null,inline_id:null,description:'old <description>'};
  const normal={id:7,name:'new.txt',bytes:123,image_mime:null,description:'new description',download_count:2};

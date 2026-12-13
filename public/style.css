@@ -773,3 +773,10 @@ html[data-ui="public"] footer{border-top:2px solid var(--cb-outline);font-weight
  html[data-ui="public"] .public-nav a{font-size:12px;padding-inline:7px}
  html[data-ui="public"] .community-table tbody tr{gap:5px}
 }
+/* The chosen DCWX mark has its own proportions; constrain it to the header
+   grid, not the viewport, so the account controls remain fully reachable. */
+html[data-ui="public"] .brand:has(.dcwx-brand){width:min(204px,100%);padding:9px 8px 9px 0;min-width:0}
+html[data-ui="public"] .dcwx-brand{display:block;width:100%;height:auto;max-width:100%;min-width:0;aspect-ratio:544/179}
+@media(max-width:640px){
+ html[data-ui="public"] .brand:has(.dcwx-brand){width:min(176px,100%);padding-block:9px;padding-inline-end:5px}
+}
