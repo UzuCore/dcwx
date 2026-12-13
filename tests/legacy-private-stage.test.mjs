@@ -17,6 +17,7 @@ import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
 import {runBundleR2} from '../scripts/legacy-bundle-r2.mjs';
 import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListSql,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchiveBody,archiveAdminSourceSql,archivePostListQuery,renderArchivePresentation} from '../src/legacy-archive.ts';
 import {navSql,groupsSql} from '../src/page-data.ts';
+import {detailQueries} from '../src/post-read.ts';
 import {restoreLegacyPresentation,legacySourceLocation} from '../src/legacy-presentation.ts';
 import {searchQuery} from '../src/search.ts';
 import {homeConfig,homeQueries} from '../src/discovery.ts';
@@ -25,7 +26,7 @@ import {prepareRemoteReplay} from '../scripts/legacy-remote-plan.mjs';
 import {loadEmptySlotProof} from '../scripts/legacy-review-files.mjs';
 import {legacyRecoveryKey,recoverLegacyMember} from '../src/legacy-member-recovery.ts';
 import {attachmentRows,attachmentTable} from '../src/attachment-view.ts';
-import {liveArchivePresentationSql,liveArchiveMediaSql,legacyFileEditSql} from '../src/legacy-archive.ts';
+import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,legacyFileEditSql} from '../src/legacy-archive.ts';
 import {attachmentListSql} from '../src/storage.ts';
 
 const hash=v=>createHash('sha256').update(v).digest('hex'),bytes=v=>Buffer.from(JSON.stringify(v)+'\n');
@@ -268,6 +269,11 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.equal(target.prepare(archivePublicMediaSql).get(10,'patch',secret.id,available.id),undefined);
  assert.equal(target.prepare(archivePublicImageSql).get(10,secret.id,1),undefined);
  assert.throws(()=>target.prepare("UPDATE boards SET enabled=1 WHERE id=?").run(board.id),/legacy_review_private_hold/);
+ const guarded=(q)=>q?target.prepare(q.sql).all(...q.args):[];
+ const heldDetail=detailQueries('patch',secret.id,1,true,10),heldGuest=detailQueries('patch',secret.id,0,false,0);
+ assert.deepEqual(guarded(heldDetail.heldMedia),target.prepare(archiveMediaListSql).all(1,secret.id));
+ assert.deepEqual(guarded(heldDetail.heldSource),target.prepare(archiveAdminSourceSql).all(1,secret.id));
+ assert.deepEqual(guarded(heldDetail.media),[]);assert.deepEqual(guarded(heldGuest.media),[]);assert.deepEqual(guarded(heldGuest.comments),[]);
  // Explicit release of a fully published batch, not a blanket unlock of private
  // imports. Keep the old publication/revocation tests on the original fixture.
  {
@@ -287,6 +293,12 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.equal((both.match(/<table>/g)||[]).length,1);
  assert.ok(both.includes(postUrl+'/archive/'+actualFile.id)&&both.includes(postUrl+'/attachments/'+mixed));
  assert.equal(target.prepare(liveArchivePresentationSql).all(0,0,0,'patch',secret.id).length,0);
+ const liveDetail=detailQueries('patch',secret.id,1,true,10),liveGuest=detailQueries('patch',secret.id,0,false,0),livePublic=detailQueries('patch',pub.id,0,false,0);
+ assert.deepEqual(guarded(liveDetail.media),target.prepare(liveArchivePresentationSql).all(1,1,10,'patch',secret.id));
+ assert.deepEqual(guarded(liveDetail.source),target.prepare(liveArchiveSourceSql).all(1,1,10,'patch',secret.id));
+ assert.deepEqual(guarded(liveDetail.heldMedia),[]);assert.deepEqual(guarded(liveGuest.media),[]);assert.deepEqual(guarded(liveGuest.source),[]);
+ assert.deepEqual(guarded(livePublic.media),target.prepare(liveArchivePresentationSql).all(0,0,0,'patch',pub.id));
+ assert.deepEqual(guarded(livePublic.source),target.prepare(liveArchiveSourceSql).all(0,0,0,'patch',pub.id));
  assert.equal(target.prepare(liveArchiveMediaSql).get(0,0,0,'patch',secret.id,actualFile.id),undefined);
  target.prepare(legacyFileEditSql).get(1,'',1,actualFile.id,secret.id,0,1);
  assert.ok(listing().includes(postUrl+'/archive/'+actualFile.id+'/restore'));

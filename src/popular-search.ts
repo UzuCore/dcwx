@@ -10,6 +10,14 @@ export const popularSql="SELECT t.id,t.term,t.enabled,COALESCE(SUM(h.hits),0) AS
 export const termAdminSql="SELECT t.id,t.term,t.enabled,COALESCE(SUM(h.hits),0) AS hits FROM search_terms t LEFT JOIN search_term_hits h ON h.term_id=t.id AND h.day BETWEEN ? AND ? GROUP BY t.id ORDER BY t.id LIMIT 100";
 export const recordSearchSql="INSERT INTO search_term_hits(term_id,day,slot,hits) SELECT t.id,?,?,1 FROM search_terms t WHERE t.term=? AND t.enabled=1 AND t.id<>? AND EXISTS(SELECT 1 FROM settings WHERE key='popular_search_enabled' AND value='1') AND EXISTS(SELECT 1 FROM search_daily_quota WHERE id=1 AND (day<? OR (day=? AND hits<"+SEARCH_DAILY_CAP+"))) ON CONFLICT(term_id,slot) DO UPDATE SET hits=CASE WHEN excluded.day>day THEN 1 ELSE hits+1 END,day=excluded.day WHERE excluded.day>=day RETURNING term_id";
 export const searchDay=(ts:number)=>Math.floor(ts/86400);
+// Existing approved-term write and the display read share one transport.
+// D1 batches are ordered and atomic; the displayed counts include this hit.
+// The caller keeps the previous best-effort failure handling.
+export async function recordAndReadPopular(db:D1Database,term:string,previous:number,ts:number,readDay=searchDay(ts)){
+ const d=searchDay(ts);
+ const result=await db.batch([db.prepare(recordSearchSql).bind(d,d%30,term,previous,d,d),db.prepare(popularSql).bind(readDay-6,readDay)]);
+ return {hit:(result[0].results[0] as {term_id:number}|undefined)??null,rows:result[1].results as PopularTerm[]};
+}
 export function previousSearch(raw:string,ts:number){
  const m=/^([1-9]\d{0,15})\.(\d{1,12})$/.exec(raw);
  return m&&Number.isSafeInteger(Number(m[1]))&&Number(m[2])===Math.floor(ts/300)?Number(m[1]):0;

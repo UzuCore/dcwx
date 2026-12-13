@@ -14,8 +14,23 @@ export const recordView=(db:D1Database,post:number,board:number)=>db.prepare(rec
 export const recordDownloadSql="UPDATE attachments SET download_count=download_count+1 WHERE id=? AND post_id=? AND state='active' AND download_count<2147483647 AND EXISTS(SELECT 1 FROM posts p JOIN boards b ON b.id=p.board_id WHERE p.id=attachments.post_id AND p.deleted=0 AND p.secret=0 AND b.enabled=1 AND b.list_level=0 AND b.read_level=0 AND b.download_level=0 AND "+publicGroup()+" AND ((b.read_cost=0 AND b.download_cost=0) OR (SELECT value FROM settings WHERE key='points_enabled')<>'1')) AND EXISTS(SELECT 1 FROM settings WHERE key='download_counts_enabled' AND value='1') AND EXISTS(SELECT 1 FROM download_count_quota WHERE id=1 AND (day<unixepoch()/86400 OR (day=unixepoch()/86400 AND hits<1000)))";
 const publicGate=publicGroup()+" AND p.deleted=0 AND p.secret=0 AND b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (b.read_cost=0 OR (SELECT value FROM settings WHERE key='points_enabled')<>'1')";
 const publicActivityGate="p.deleted=0 AND p.secret=0 AND (("+publicGate.replace('b.list_level<=?','b.list_level<=actor.list_lvl').replace('b.read_level<=?','b.read_level<=actor.read_lvl')+") OR "+publishedArchivePostGate('p','b','max(1,min(actor.list_lvl,actor.read_lvl))')+")";
-export const latestCommentsSql="WITH recent AS MATERIALIZED (SELECT id FROM comments INDEXED BY comments_public_recent_idx WHERE deleted=0 AND secret=0 AND id<? ORDER BY id DESC LIMIT 500), actor AS (SELECT CAST(? AS INTEGER) list_lvl,CAST(? AS INTEGER) read_lvl) SELECT x.id,p.id AS post_id,p.title,b.slug,b.name AS board_name,x.created_at FROM recent r CROSS JOIN comments x ON x.id=r.id CROSS JOIN posts p ON p.id=x.post_id CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE x.deleted=0 AND x.secret=0 AND "+publicActivityGate+" ORDER BY x.id DESC LIMIT 21";
-export const latestPostsSql="WITH recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_moderation_idx WHERE deleted=0 AND id<? ORDER BY id DESC LIMIT 500), actor AS (SELECT CAST(? AS INTEGER) list_lvl,CAST(? AS INTEGER) read_lvl) SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at FROM recent r CROSS JOIN posts p ON p.id=r.id CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE "+publicActivityGate+" ORDER BY p.id DESC LIMIT 21";
+// Derive the same 500-candidate window's lower boundary using the existing
+// covering index, then seek in descending ID order. This avoids reading and
+// sorting every eligible body/author row when 21 recent results suffice.
+// The materialized-ID version remains available for equivalence benchmarks.
+export function latestActivitySql(comments:boolean,seek=false){
+ const table=comments?'comments':'posts',alias=comments?'x':'p',index=comments?'comments_public_recent_idx':'posts_moderation_idx';
+ const candidate="SELECT id FROM "+table+" INDEXED BY "+index+" WHERE deleted=0"+(comments?" AND secret=0":"");
+ const actor=", actor AS (SELECT CAST(? AS INTEGER) list_lvl,CAST(? AS INTEGER) read_lvl) ";
+ const projection=comments?"x.id,p.id AS post_id,p.title,b.slug,b.name AS board_name,x.created_at":"p.id,p.title,b.slug,b.name AS board_name,p.created_at";
+ const from=(comments?" CROSS JOIN posts p ON p.id=x.post_id":"")+" CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor";
+ const gate=(comments?"x.deleted=0 AND x.secret=0 AND ":"")+publicActivityGate;
+ const suffix=" ORDER BY "+alias+".id DESC LIMIT 21";
+ if(!seek)return "WITH recent AS MATERIALIZED ("+candidate+" AND id<? ORDER BY id DESC LIMIT 500)"+actor+"SELECT "+projection+" FROM recent r CROSS JOIN "+table+" "+alias+" ON "+alias+".id=r.id"+from+" WHERE "+gate+suffix;
+ return "WITH input AS (SELECT CAST(? AS INTEGER) hi), boundary AS MATERIALIZED (SELECT hi,COALESCE(("+candidate+" AND id<input.hi ORDER BY id DESC LIMIT 1 OFFSET 499),-9223372036854775808) lo FROM input)"+actor+"SELECT "+projection+" FROM "+table+" "+alias+" INDEXED BY "+index+from+" WHERE "+alias+".id<(SELECT hi FROM boundary) AND "+alias+".id>=(SELECT lo FROM boundary) AND "+gate+suffix;
+}
+export const latestCommentsSql=latestActivitySql(true,true);
+export const latestPostsSql=latestActivitySql(false,true);
 export const memberPostsSql="WITH recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_author_idx WHERE author_id=? AND id<? ORDER BY id DESC LIMIT 500) SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at FROM recent r CROSS JOIN posts p ON p.id=r.id CROSS JOIN boards b ON b.id=p.board_id WHERE "+publicGate+" ORDER BY p.id DESC LIMIT 21";
 export type ActivityItem={id:number;post_id?:number;title:string;slug:string;board_name:string;created_at:number};
 export function activityTable(rows:ActivityItem[]){

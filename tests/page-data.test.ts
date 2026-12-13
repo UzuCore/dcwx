@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {loadPageFrame,loadSearchFrame,sessionLookupSql} from '../src/page-data.ts';
-import {postReadSql} from '../src/post-read.ts';
-import {latestPostsSql,latestCommentsSql} from '../src/activity-extras.ts';
+import {postReadSql,detailQueries,detailCommentSql,detailInteractionSql} from '../src/post-read.ts';
+import {latestPostsSql,latestCommentsSql,latestActivitySql} from '../src/activity-extras.ts';
 import {profilePhoto} from './fixtures/profile-photo.mjs';
-import {boardListScope,boardListFields,initialBoardListQuery} from '../src/board-list.ts';
+import {boardListScope,boardListFields,initialBoardListQuery,boardPageSnapshotQuery,parseBoardCursor} from '../src/board-list.ts';
 import {groupGate} from '../src/group-access.ts';
 import {searchQuery,searchStart} from '../src/search.ts';
 import {galleryPageQuery,publicGalleryEnabled} from '../src/thumbnails.ts';
+import {attachmentListSql} from '../src/storage.ts';
+import {boardCandidatesSql,boardSearchClause,rankedOrderSql,DISCOVERY_WINDOW,type BoardOrder} from '../src/discovery.ts';
+import {escapeLike,intRange} from '../src/security.ts';
 test('page frame batches current settings, level-filtered navigation, groups and exact board',async()=>{
  const sql=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -93,6 +96,19 @@ test('activity and post detail share one frame transport with unchanged access g
   sql.exec('UPDATE posts SET deleted=1 WHERE id=1');assert.equal(await detail(2,false,2,1),undefined);
  }finally{sql.close()}
 });
+test('recent indexed boundary returns exactly the prior 500-candidate window on sparse IDs and restricted rows',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  db.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','owner@invalid.test','Owner','fixture','admin',10);INSERT INTO boards(id,slug,group_id,name,list_level,read_level) VALUES(3,'restricted',1,'Restricted',3,3);WITH RECURSIVE n(i) AS(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<900) INSERT INTO posts(id,board_id,author_id,title,body,secret) SELECT i*3,CASE WHEN i%5=0 THEN 2 ELSE 3 END,1,'Fixture','body',i%13=0 FROM n;WITH RECURSIVE n(i) AS(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<900) INSERT INTO comments(id,post_id,author_id,body,secret) SELECT i*5,i*3,1,'Fixture',i%17=0 FROM n;UPDATE posts SET deleted=1 WHERE id%21=0;UPDATE comments SET deleted=1 WHERE id%55=0");
+  for(const c of [false,true])for(const before of [1,300,1500,2500,3500,Number.MAX_SAFE_INTEGER])for(const level of [0,3,10]){
+   const a=db.prepare(latestActivitySql(c,false)).all(before,level,level),b=db.prepare(latestActivitySql(c,true)).all(before,level,level);
+   assert.deepEqual(a,b);
+  }
+  db.exec("UPDATE boards SET read_cost=5 WHERE id=2;UPDATE settings SET value='1' WHERE key='points_enabled'");
+  for(const c of [false,true])assert.deepEqual(db.prepare(latestActivitySql(c,false)).all(Number.MAX_SAFE_INTEGER,0,0),db.prepare(latestActivitySql(c,true)).all(Number.MAX_SAFE_INTEGER,0,0));
+ }finally{db.close()}
+});
 test('media session lookup drops photo join but preserves live authentication',()=>{
  const sql=new DatabaseSync(':memory:');
  try{
@@ -106,6 +122,73 @@ test('media session lookup drops photo join but preserves live authentication',(
   for(const statement of [full,media]){assert.equal(statement.get('invalid',100),undefined);assert.equal(statement.get('token',200),undefined);}
   sql.exec('UPDATE users SET active=0 WHERE id=1');assert.equal(full.get('token',100),undefined);assert.equal(media.get('token',100),undefined);
  }finally{sql.close()}
+});
+test('detail child rows use exact read policy and match comment, file, interaction and cursor results',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  db.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','owner@invalid.test','Owner','fixture','admin',10),(2,'member','member@invalid.test','Member','fixture','member',2),(3,'reader','reader@invalid.test','Reader','fixture','member',2); INSERT INTO posts(id,board_id,author_id,title,body,secret) VALUES(1,2,2,'Public','body',0),(2,2,2,'Private','body',1); WITH RECURSIVE n(i) AS(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<75) INSERT INTO comments(id,post_id,author_id,body,secret) SELECT i,1,CASE WHEN i%2=0 THEN 2 ELSE 3 END,'Comment '||i,i%5=0 FROM n; INSERT INTO comments(id,post_id,author_id,body,secret) VALUES(100,2,2,'secret comment',1); INSERT INTO attachments(id,post_id,uploader_id,object_key,name,bytes) VALUES(1,1,2,'files/fixture','public.txt',100),(2,2,2,'files/private','private.txt',100); UPDATE attachments SET state='active'");
+  const execute=(q:{sql:string;args:(string|number)[]}|null)=>q?db.prepare(q.sql).all(...q.args):[];
+  const compare=(slug:string,id:number,uid:number,admin:boolean,lvl:number,after=0,before=0)=>{
+   const q=detailQueries(slug,id,uid,admin,lvl,after,before),post=execute(q.post)[0],readable=!!post&&post.read_unlocked===1;
+   assert.deepEqual(execute(q.comments),readable?db.prepare(detailCommentSql(after,before)).all(uid,admin?1:0,id,...(after||before?[after||before]:[])):[]);
+   assert.deepEqual(execute(q.files),readable?db.prepare(attachmentListSql).all(id):[]);
+   assert.deepEqual(execute(q.interactions),readable&&uid?db.prepare(detailInteractionSql).all(id,uid,id,uid):[]);
+   for(const key of ['media','source','heldMedia','heldSource'] as const)assert.deepEqual(execute(q[key]),[]);
+   return execute(q.comments);
+  };
+  for(const [uid,admin,lvl] of [[0,false,0],[1,true,10],[2,false,2],[3,false,2]] as const)for(const id of [1,2,99])for(const [after,before] of [[0,0],[25,0],[0,70]])compare('free',id,uid,admin,lvl,after,before);
+  assert.equal(compare('free',1,0,false,0).length,31);
+  assert.ok(compare('free',1,0,false,0).every(x=>x.secret===0));
+  assert.ok(compare('free',2,3,false,2).length===0);assert.equal(compare('free',2,2,false,2).length,1);
+  assert.deepEqual(compare('notice',1,1,true,10),[]);
+  db.exec("UPDATE settings SET value='1' WHERE key='points_enabled';UPDATE boards SET read_cost=5 WHERE id=2");
+  assert.deepEqual(compare('free',1,3,false,2),[]);assert.ok(compare('free',1,2,false,2).length);
+  db.exec("UPDATE boards SET read_cost=0,read_level=3 WHERE id=2");assert.deepEqual(compare('free',1,2,false,2),[]);
+  db.exec("UPDATE boards SET read_level=0 WHERE id=2;UPDATE board_groups SET members_only=1 WHERE id=1");assert.deepEqual(compare('free',1,2,false,2),[]);
+  db.exec("INSERT INTO group_members(group_id,user_id) VALUES(1,2)");assert.ok(compare('free',1,2,false,2).length);
+  db.exec("UPDATE users SET active=0 WHERE id=2");assert.deepEqual(compare('free',1,2,false,2),[]);
+  db.exec("UPDATE posts SET deleted=1 WHERE id=1");assert.deepEqual(compare('free',1,1,true,10),[]);
+ }finally{db.close()}
+});
+test('filtered and deep board snapshots preserve ranked candidates, permission gates and both cursor segments',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  db.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','owner@invalid.test','Owner','fixture','admin',10),(2,'member','member@invalid.test','Member','fixture','member',2); WITH RECURSIVE n(i) AS(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<700) INSERT INTO posts(id,board_id,author_id,title,body,category,pinned,secret,created_at) SELECT i,2,CASE WHEN i%2=0 OR i%23=0 THEN 1 ELSE 2 END,'Title '||i,CASE WHEN i%3=0 THEN 'Needle % body' ELSE 'other' END,CASE WHEN i%2=0 THEN 'A' ELSE 'B' END,i%23=0,i%17=0,1000-i FROM n; UPDATE posts SET deleted=1 WHERE id%11=0;UPDATE posts SET good_count=id%13,comment_count=id%7,view_count=id%19;UPDATE boards SET page_size=10 WHERE id=2");
+  const compare=(admin:boolean,uid:number,lvl:number,live:boolean,options:{order:BoardOrder;mode:'all'|'title'|'body';q:string;category:string;page:unknown;cursor:string})=>{
+   const q=boardPageSnapshotQuery('free',lvl,admin,uid,options)!;
+   const actual=db.prepare(q.sql).all(...q.args).map(({sort_created,gallery_enabled,gallery_preview_json,...row})=>({...row,...(gallery_enabled?{gallery_preview_json}:{})}));
+   const b=db.prepare('SELECT * FROM boards WHERE id=2').get() as any;
+   const s=db.prepare("SELECT value FROM settings WHERE key='points_enabled'").get()?.value==='1',bodyAllowed=lvl>=b.read_level&&(admin||b.read_cost===0||!s);
+   const group=db.prepare("SELECT members_only FROM board_groups WHERE id=1").get()?.members_only===1;
+   if(lvl<b.list_level||(!admin&&(!b.enabled||(group&&!db.prepare('SELECT 1 FROM group_members WHERE group_id=1 AND user_id=?').get(uid))))||options.order!=='latest'&&(!bodyAllowed||(options.order==='views'&&(b.list_level!==0||b.read_level!==0||db.prepare("SELECT value FROM settings WHERE key='post_views_enabled'").get()?.value!=='1')))){assert.deepEqual(actual,[]);return}
+   const scope=boardListScope(2,admin,uid);
+   if(options.category){scope.where.push('p.category=?');scope.args.push(options.category)}
+   if(options.q){const m=boardSearchClause(options.mode,bodyAllowed),pat='%'+escapeLike(options.q)+'%';scope.where.push(m.sql);scope.args.push(...Array(m.patterns).fill(pat))}
+   const base='SELECT '+boardListFields+' FROM '+(options.order==='latest'?'posts p':'candidates k JOIN posts p ON p.id=k.id')+' JOIN users u ON u.id=p.author_id WHERE '+scope.where.join(' AND '),take=b.page_size+1,cursor=parseBoardCursor(options.cursor,live),p=intRange(options.page,1,options.order==='latest'?(cursor?1000000:500):Math.ceil(DISCOVERY_WINDOW/b.page_size),1);
+   const fetchPage=(sql:string,order:string,args:(string|number)[],limit:number,offset?:number)=>{const query=sql+' ORDER BY '+order+' LIMIT ?'+(offset===undefined?'':' OFFSET ?');return db.prepare(bodyAllowed&&publicGalleryEnabled(b,s)?galleryPageQuery(query,order):query).all(...args,limit,...(offset===undefined?[]:[offset])).map(x=>({...x}))};
+   let expected;
+   if(options.order!=='latest')expected=fetchPage(boardCandidatesSql+base,'p.pinned DESC,'+rankedOrderSql(options.order),[2,...scope.args],take,(p-1)*b.page_size);
+   else if(cursor){const dir=cursor.previous?'ASC':'DESC',comp=cursor.previous?'>':'<',sort=(live?'p.created_at '+dir+',':'')+'p.id '+dir;const seek=(pinned:number,id:number|null,count:number)=>fetchPage(base+' AND p.pinned=?'+(id===null?'':live?' AND (p.created_at,p.id)'+comp+'(?,?)':' AND p.id'+comp+'?'),sort,[...scope.args,pinned,...(id===null?[]:live?[cursor.createdAt,id]:[id])],count);expected=seek(cursor.pinned,cursor.id,take);const other=cursor.previous?(cursor.pinned===0?1:null):(cursor.pinned===1?0:null);if(other!==null&&expected.length<take)expected.push(...seek(other,null,take-expected.length))}
+   else expected=fetchPage(base,'p.pinned DESC,'+(live?'p.created_at DESC,':'')+'p.id DESC',scope.args,take,(p-1)*b.page_size);
+   assert.deepEqual(actual,expected);
+  };
+  const basic={order:'latest',mode:'all',q:'',category:'',page:1,cursor:''} as const;
+  const exercise=(live:boolean)=>{
+   for(const [admin,uid,lvl] of [[false,0,0],[false,2,2],[true,1,10]] as const){
+    for(const order of ['latest','popular','comments','views'] as const)for(const page of [1,3,20,500,1001])compare(admin,uid,lvl,live,{...basic,order,page,category:'A'});
+    for(const mode of ['all','title','body'] as const)compare(admin,uid,lvl,live,{...basic,mode,q:'Needle %',page:3});
+    for(const cursor of (live?['n.1.950.50','p.0.995.5','n.0.800.200','p.1.500.500']:['n.1.50','p.0.695','n.0.500','p.1.500']))compare(admin,uid,lvl,live,{...basic,cursor});
+   }
+  };
+  exercise(false);
+  db.exec("UPDATE settings SET value='1' WHERE key='post_views_enabled';UPDATE boards SET skin='gallery',gallery_preview=1,download_level=0 WHERE id=2");
+  exercise(false);
+  db.exec("UPDATE settings SET value='1' WHERE key='points_enabled';UPDATE boards SET read_cost=5 WHERE id=2");exercise(false);
+  db.exec("UPDATE boards SET read_cost=0 WHERE id=2;UPDATE board_groups SET members_only=1 WHERE id=1;INSERT INTO group_members VALUES(1,2)");exercise(false);
+  db.exec("UPDATE board_groups SET members_only=0 WHERE id=1;PRAGMA foreign_keys=OFF;DROP TRIGGER legacy_live_release_guard;DROP TRIGGER legacy_live_release_activate;DROP TRIGGER legacy_service_board_policy_guard;INSERT INTO legacy_service_board_policies(source,source_board,board_id,visibility,policy_json,notice_json) VALUES('fixture','free',2,'public','{}','[]');INSERT INTO legacy_live_releases(source,actor_id) VALUES('fixture',1)");exercise(true);
+ }finally{db.close()}
 });
 test('initial board page shares the frame transport and matches old list, gallery and permission gates',async()=>{
  const sql=new DatabaseSync(':memory:');

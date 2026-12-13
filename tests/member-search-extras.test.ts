@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
-import {approvedTerm,popularSql,termAdminSql,recordSearchSql,previousSearch,popularMarkup,prunePopular} from '../src/popular-search.ts';
+import {approvedTerm,popularSql,termAdminSql,recordSearchSql,previousSearch,popularMarkup,prunePopular,recordAndReadPopular} from '../src/popular-search.ts';
 import {registrationPolicyInput,registrationPolicy,registrationFields,signupChoice,signupSql} from '../src/registration-policy.ts';
 import {decodePhoto,photoPutSql,photoReadSql,historicalIconSql} from '../src/profile-photo.ts';
 import {googlePicture,fetchGooglePhoto,tryGooglePhoto} from '../src/google-photo.ts';
@@ -50,6 +50,18 @@ test('popular search uses 30 fixed slots per approved term even without cron, an
  await prunePopular(binding,220*86400);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM search_term_hits').get()!.n,9);
  db.close();
+});
+test('approved popular hit and refreshed rank share one atomic transport without changing dedup or disabled policy',async()=>{
+ const {db}=fixture(),ts=20000*86400;
+ try{
+  db.exec("INSERT INTO search_terms(term) VALUES('camping'),('gear');UPDATE settings SET value='1' WHERE key='popular_search_enabled'");
+  let calls=0;
+  const fake={prepare(query:string){return {bind(...args:any[]){return {query,args}}}},async batch(stmts:any[]){calls++;db.exec('BEGIN');try{const out=stmts.map(s=>({results:db.prepare(s.query).all(...s.args)}));db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}} as unknown as D1Database;
+  let r=await recordAndReadPopular(fake,'camping',0,ts);assert.equal(calls,1);assert.equal(r.hit?.term_id,1);assert.deepEqual(r.rows.map(x=>x.hits),[1]);
+  r=await recordAndReadPopular(fake,'camping',1,ts);assert.equal(calls,2);assert.equal(r.hit,null);assert.deepEqual(r.rows.map(x=>x.hits),[1]);
+  r=await recordAndReadPopular(fake,'unknown',0,ts);assert.equal(r.hit,null);assert.deepEqual(r.rows.map(x=>x.id),[1]);
+  db.exec("UPDATE settings SET value='0' WHERE key='popular_search_enabled'");r=await recordAndReadPopular(fake,'gear',0,ts);assert.equal(r.hit,null);assert.equal(db.prepare('SELECT COUNT(*) n FROM search_term_hits').get()?.n,1);
+ }finally{db.close()}
 });
 test('signup policy records immutable versioned agreement and explicit public profile choice; stale policies and disabled registration fail closed',async()=>{
  const {db,binding}=fixture(),ts=1800000000;
