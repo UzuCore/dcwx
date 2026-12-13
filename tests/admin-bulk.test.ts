@@ -100,12 +100,17 @@ test('bulk move binds destination and moves all selected posts atomically with f
  const {sql,db}=fixture();try{
   sql.exec("INSERT INTO boards(id,slug,group_id,name,list_level,read_level,download_level,secret_mode,upload_count,upload_bytes) SELECT 99,'move-target',group_id,'Target',list_level,read_level,download_level,1,upload_count,upload_bytes FROM boards WHERE id=2");
   const review=await previewBulk(db,[1,2,3],'move',ts());assert.ok(review);
-  assert.ok((await bulkDestinations(db,[1,2,3])).some(b=>b.id===99));
+  assert.equal(review.candidateCount,3);
+  const candidates=await bulkDestinations(db,[1,2,3],review.candidateCount);
+  assert.ok(candidates.some(b=>b.id===99));
+  assert.deepEqual(await bulkDestinations(db,[1,2,3],50),candidates);
   const session=key(91),request=key(80),issued=ts(),mac=await signBulkReview(session,1,'move',review.snapshot,issued,request,99);
   assert.ok(mac);assert.equal(await validBulkReview(session,1,'move',review.snapshot,issued,request,mac,ts(),99),true);
   assert.equal(await validBulkReview(session,1,'move',review.snapshot,issued,request,mac,ts(),98),false);
   sql.exec("UPDATE boards SET upload_count=0 WHERE id=99");
-  assert.ok(!(await bulkDestinations(db,[1,2,3])).some(b=>b.id===99));
+  const blocked=await bulkDestinations(db,[1,2,3]);
+  assert.ok(!blocked.some(b=>b.id===99));
+  assert.deepEqual(await bulkDestinations(db,[1,2,3],50),blocked);
   await assert.rejects(executeBulk(db,1,'move',review.snapshot,issued,request,99),/post_move_files/);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM posts WHERE board_id=2').get()!.n,3);
   assert.equal(sql.prepare('SELECT job_count FROM post_bulk_quota').get()!.job_count,0);

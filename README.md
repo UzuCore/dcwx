@@ -2,12 +2,17 @@
 
 Cloudflare Workers와 D1을 기반으로 새로 개발하는 한국형 게시판 엔진입니다. 그누보드식 게시판 그룹, 게시판별 권한 및 관리자 기능을 지향합니다. FreeIDX의 소스를 사용하지 않습니다.
 
-## Pages 메인 사이트 운영 (개발판 v0.35.0-dev.132)
+## Pages 메인 사이트 운영 (개발판 v0.35.0-dev.133)
 
 - 메인 접속 주소: https://dcwxx.pages.dev (사용자가 생성한 프로젝트의 고정 접속 주소; 현재 프로젝트 이름 `dcwx`, 이전 `dcwx-a15.pages.dev` 프로젝트는 삭제 완료). Cloudflare Pages Advanced Mode에서 `src/pages.ts`가 기존 Hono 엔진의 HTTP 요청을 직접 처리합니다. 별도 HTTP Worker 프록시를 호출하지 않습니다. D1·R2는 기존 자원을 연결하며 스키마·계정·파일의 이전이나 복제는 필요하지 않습니다.
 - `pnpm dev:pages`로 로컬 Pages 에디터 개발 서버(http://127.0.0.1:8787)를 실행합니다. `pnpm db:local` 선행. `pnpm build:pages`는 라이선스 제한이 있는 에디터 자산을 제외한 로컬 빌드입니다. `pnpm deploy:pages`는 실제 개발 사이트 직접 업로드이므로 권한과 기존 `wrangler.preview.jsonc`의 바인딩을 확인한 경우에만 실행합니다. 배포 시 고정 호스트와 정확히 일치하는 기존 프로젝트를 조회하여 프로젝트 이름 변경에도 대응하며, 불일치하면 배포하지 않습니다. CI는 배포하지 않고 격리 로컬 DB의 Pages HTTP 및 예약 작업을 검증합니다.
 - 생성된 빌드만 별도 Pages 설정 디렉터리로 복사해 배포합니다. `.wrangler/pages-*`에는 D1/R2 설정과 생성된 번들만 보존하고 비밀값은 포함하지 않습니다. `_routes.json`으로 정적 CSS/JS를 엣지에서 직접 제공하고 엔진 요청을 Functions에서 실행합니다. 소스·설정 파일은 배포하지 않습니다. 미리보기 호스트의 동적 요청은 정식 Pages 주소 외 차단하며, 검색 엔진 노출 및 가입 기본 중지를 유지합니다. 도메인 변경으로 기존 로그인 쿠키는 재사용되지 않아 새 주소에서 로그인해야 합니다.
 - 기존 Worker는 `src/cron.ts`의 30분 간격 자동 정리 전용으로 유지합니다. `node scripts/prepare-cron.mjs --live`로 생성한 `wrangler.cron.preview.jsonc`를 명시적으로 지정하여 배포하며, `workers_dev:false`, `preview_urls:false`로 HTTP 접속을 차단합니다. 기존 전체 Worker 설정과 소스는 향후 복귀를 위해 보존합니다. 개인용 관리자 전용 TinyMCE, 이메일/Turnstile 실제 연결 미완료, 운영 보안 검증 조건은 기존과 같습니다.
+
+## v0.35.0-dev.133 — 일괄 이동 조회 최적화 및 브라우저 회귀 복구
+
+- 대규모 이동 미리보기에서는 선택 게시글의 첨부 수·최대 용량·예약 상태·이관 제약을 한 번 계산하여 대상 게시판 간 재사용합니다. 소규모 조회는 기존 경로를 사용하며 확인 서명과 DB 트리거, 데이터 및 디자인은 유지합니다. `node --experimental-strip-types scripts/bench-bulk-destinations.mjs`로 dev.132와 비교할 수 있습니다.
+- 브라우저 회귀 테스트에 일반 화면 최대 폭 1180px, 640px 이하 8px 여백, 중앙 정렬을 반영합니다. 새 격리 로컬 E2E DB에 마이그레이션·초기 관리자와 `tests/fixtures/pagination.sql`, `tests/fixtures/editor-browser.sql` 적용 후 `node scripts/pages-run.mjs dev --e2e`, `node scripts/editor-browser-e2e.mjs --gallery-fixture`로 실행할 수 있습니다. 운영 DB에는 fixture를 적용하지 않습니다.
 
 ## v0.35.0-dev.132 — 일괄 관리 CI 검증 복구
 

@@ -1407,7 +1407,7 @@ app.post('/admin/posts/bulk/preview',async c=>{
  const back=await bulkBack(c,review.rows.map(r=>r.board_id),returnBoard,action);
  let destination:{id:number;name:string}|undefined;
  if(action==='move'){
-  const destinations=await bulkDestinations(c.env.DB,ids),target=idOf(field(c,'target_id'));
+  const destinations=await bulkDestinations(c.env.DB,ids,review.candidateCount),target=idOf(field(c,'target_id'));
   if(!target)return page(c,'선택 게시글 이동',bulkDestinationForm(review.rows,destinations,token(c),back,returnBoard),200,true);
   destination=destinations.find(b=>b.id===target);
   if(!destination)return error(c,'선택한 게시글을 해당 게시판으로 이동할 수 없습니다. 게시판 권한과 첨부파일 조건을 확인하세요.',409);

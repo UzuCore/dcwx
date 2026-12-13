@@ -14,8 +14,8 @@ const proc=spawn(chrome,['--headless=new','--remote-debugging-port=0','--user-da
 let ws;
 try{
  const deadline=Date.now()+18000;
- while(!existsSync(resolve(profile,'DevToolsActivePort'))){if(Date.now()>deadline||proc.exitCode!==null)throw Error('Isolated browser startup failed');await delay(100);}
- const port=Number(readFileSync(resolve(profile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0]);
+ let port=0;
+ while(!port){if(Date.now()>deadline||proc.exitCode!==null)throw Error('Isolated browser startup failed');try{port=Number(readFileSync(resolve(profile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0])||0;}catch(error){if(!['ENOENT','EBUSY','EPERM'].includes(error.code))throw error;}if(!port)await delay(100);}
  const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
  const target=targets.find(t=>t.type==='page');assert.ok(target);
  ws=new WebSocket(target.webSocketDebuggerUrl);
@@ -85,7 +85,12 @@ try{
    assert.ok(m.left>=0&&m.right<=m.client+1&&m.tableOverflow,path+' @ '+width+' out of bounds');
    if(width>=1024&&m.side){assert.ok(m.sideRight<=m.left+1);assert.ok(m.main>=width-330-width*.04,path+' desktop content too narrow');}
    if(width<=1000&&m.side){assert.ok(m.sideBottom<=m.top+1,path+' sidebar not stacked');assert.ok(m.main>=m.client-2*Math.max(12,width*.016)-3,path+' mobile content too narrow');}
-   if(!m.side)assert.ok(m.main>=m.client-2*Math.max(12,width*.016)-3,path+' public content too narrow');
+   if(!m.side){
+    const gutter=width<=640?8:Math.min(32,Math.max(12,width*.016));
+    const expected=Math.min(1180,m.client-2*gutter);
+    assert.ok(Math.abs(m.main-expected)<=2,path+' @ '+width+' public width '+m.main+' expected '+expected);
+    assert.ok(Math.abs(m.left-(m.client-m.right))<=2,path+' @ '+width+' public content not centered');
+   }
    console.log('PASS responsive '+width+'px '+path+' main='+m.main+' scroll='+m.scroll);
    if(width===1366&&['/admin','/board/free','/admin/boards/2'].includes(path))await captureUi(path.replaceAll('/','-').slice(1));
    if(width===390&&path==='/board/free'){
