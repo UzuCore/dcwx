@@ -2,11 +2,27 @@ import {inspectRaster} from './images.ts';
 import {escapeHtml as e} from './security.ts';
 export const PHOTO_BYTES=32768,PHOTO_SIDE=128,PHOTO_COUNT=512;
 export const decodePhoto=(value:string)=>decodeStaticWebp(value,PHOTO_SIDE,PHOTO_SIDE,PHOTO_BYTES);
-export function decodeStaticWebp(value:string,width:number,height:number,maxBytes:number,alternateSquareSides:readonly number[]=[]){
+// Use the native typed-array codec when present. Keep identical canonical
+// encoding and size checks, including on runtimes with only atob/btoa.
+function decodeCanonicalBase64(value:string,maxBytes:number):Uint8Array<ArrayBuffer>|null{
  if(value.length<32||value.length>4*Math.ceil(maxBytes/3)||value.length%4!==0||!/^([A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))return null;
+ const padding=value.endsWith('==')?2:value.endsWith('=')?1:0;
+ const bytes=value.length/4*3-padding;
+ if(bytes>maxBytes)return null;
+ // A strict alphabet and length leave only the final unused bits to check.
+ // Reject non-canonical aliases before decoding, without a full re-encode.
+ if(padding){const last='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(value[value.length-padding-1]);if(last<0||(last&(padding===2?15:3)))return null;}
  try{
-  const data=Uint8Array.from(atob(value),c=>c.charCodeAt(0));
-  if(data.length>maxBytes||btoa(String.fromCharCode(...data))!==value)return null;
+  const ctor=Uint8Array as typeof Uint8Array & {fromBase64?:(s:string)=>Uint8Array<ArrayBuffer>};
+  if(ctor.fromBase64){const data=ctor.fromBase64(value);return data.length===bytes?data:null;}
+  const binary=atob(value);if(binary.length!==bytes)return null;
+  const data=new Uint8Array(bytes);for(let i=0;i<bytes;i++)data[i]=binary.charCodeAt(i);
+  return data;
+ }catch{return null;}
+}
+export function decodeStaticWebp(value:string,width:number,height:number,maxBytes:number,alternateSquareSides:readonly number[]=[]){
+ const data=decodeCanonicalBase64(value,maxBytes);if(!data)return null;
+ try{
   const info=inspectRaster(data);
   if(!info||info.mime!=='image/webp'||!((info.width===width&&info.height===height)||(info.width===info.height&&alternateSquareSides.includes(info.width))))return null;
   // Only static WebP image chunks, no EXIF/XMP/ICC or other ancillary payloads.
@@ -26,9 +42,10 @@ export const authorPhotoKindSql="COALESCE((SELECT kind FROM public_author_photos
 export const historicalIconSql="SELECT p.icon_base64 AS data_base64,p.icon_bytes AS bytes,'image/webp' AS mime FROM legacy_profile_photos p JOIN public_author_photos f ON f.user_id=p.user_id AND f.kind=2 WHERE p.user_id=?";
 export function avatarMarkup(id:number,kind:number,size=20){return kind===1||kind===2?'<img class="author-avatar" width="'+size+'" height="'+size+'" src="'+(kind===2?'/legacy-author-photo/':'/profile-photo/')+e(id)+'" alt="" decoding="async"'+(size===20?' loading="lazy"':'')+'>':'';}
 export function decodeStoredPhoto(value:string,mime:string){
- if(mime==='image/webp'){const exact=decodePhoto(value);if(exact)return exact;}
- if(value.length<32||value.length>43692||value.length%4!==0||!/^([A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))return null;
- try{const data=Uint8Array.from(atob(value),c=>c.charCodeAt(0));if(data.length>PHOTO_BYTES||btoa(String.fromCharCode(...data))!==value)return null;const info=inspectRaster(data);return info&&info.mime===mime&&info.width<=256&&info.height<=256?data:null;}catch{return null;}
+ // The legacy read path intentionally permits validated static raster images
+ // up to 256px. A valid strict 128px WebP is a subset, so decode only once.
+ const data=decodeCanonicalBase64(value,PHOTO_BYTES);if(!data)return null;
+ try{const info=inspectRaster(data);return info&&info.mime===mime&&info.width<=256&&info.height<=256?data:null;}catch{return null;}
 }
 // Private HTML carries the signed-in member's validated small photo, so
 // navigating to another page needs no second image request or async decode.

@@ -9,6 +9,9 @@ export const navSql='WITH actor AS (SELECT ? AS lvl,? AS admin,? AS uid) SELECT 
 export const groupsSql='WITH actor AS (SELECT ? AS admin,? AS uid,? AS lvl) SELECT g.id,g.name,g.sort_order FROM board_groups g CROSS JOIN actor WHERE '+groupGate('g.id','actor.uid','actor.admin=1')+' OR EXISTS(SELECT 1 FROM boards navb WHERE navb.group_id=g.id AND '+publishedArchiveNav('navb','max(1,actor.lvl)')+') ORDER BY g.sort_order,g.id LIMIT 100';
 export const boardSql='SELECT b.*,EXISTS(SELECT 1 FROM legacy_service_board_policies bp JOIN legacy_live_releases lr ON lr.source=bp.source WHERE bp.board_id=b.id) AS legacy_live FROM boards b WHERE slug=? AND (enabled=1 OR ?=1) AND '+groupGate('b.group_id','?','?=1');
 export const asSettings=(rows:Setting[])=>Object.fromEntries(rows.map(x=>[x.key,x.value]));
+export function sessionLookupSql(includeAvatar:boolean){
+ return 'SELECT u.id,u.username,u.display_name,u.role,u.level,u.active'+(includeAvatar?',f.user_id IS NOT NULL AS has_photo,f.data_base64 AS avatar_data,f.mime AS avatar_mime':'')+' FROM sessions s JOIN users u ON u.id=s.user_id'+(includeAvatar?' LEFT JOIN profile_photos f ON f.user_id=u.id':'')+' WHERE s.token_hash=? AND s.expires_at>? AND u.active=1';
+}
 // Reuse the public frame and resolve the first search window in one batch.
 // The admin filter still includes disabled boards, unlike public navigation.
 export async function loadSearchFrame(db:D1Database,level:number,admin:boolean,uid:number,first:boolean){
@@ -20,10 +23,10 @@ export async function loadSearchFrame(db:D1Database,level:number,admin:boolean,u
  return {settings:asSettings(result[0].results as Setting[]),boards,searchBoards:admin?result[2].results as NavBoard[]:boards,maxId};
 }
 // One D1 transport round trip; all reads remain on the primary.
-export async function loadPageFrame(db:D1Database,level:number,admin:boolean,home=false,slug?:string,uid=0){
+export async function loadPageFrame(db:D1Database,level:number,admin:boolean,home=false,slug?:string,uid=0,extra:readonly D1PreparedStatement[]=[]){
  const statements=[db.prepare(settingsSql),db.prepare(navSql).bind(level,admin?1:0,uid)];
  if(home)statements.push(db.prepare(groupsSql).bind(admin?1:0,uid,level));
  if(slug!==undefined)statements.push(db.prepare(boardSql).bind(slug,admin?1:0,admin?1:0,uid));
- const result=await db.batch(statements);
- return {settings:asSettings(result[0].results as Setting[]),boards:result[1].results as NavBoard[],groups:home?result[2].results as FrameGroup[]:[],board:slug===undefined?null:(result[home?3:2].results[0] as Board|undefined)??null};
+ const result=await db.batch([...statements,...extra]);
+ return {settings:asSettings(result[0].results as Setting[]),boards:result[1].results as NavBoard[],groups:home?result[2].results as FrameGroup[]:[],board:slug===undefined?null:(result[home?3:2].results[0] as Board|undefined)??null,extra:result.slice(statements.length)};
 }

@@ -2,6 +2,7 @@
 import {copyFileSync,existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {resolve,join,dirname} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {PAGES_HOST,LOCAL_PAGES_NAME,resolvePagesProject} from './pages-target.mjs';
 import {writeLicenseAssets} from './license-assets.mjs';
 import {buildCrowd} from './build-crowd.mjs';
@@ -30,6 +31,16 @@ const assets=['style.css','upload.js','editor.js','compose-files.js','site-popup
 for(const file of assets)copyFileSync(join('public',file),join(out,file));
 const crowdAsset=await buildCrowd(out);
 assets.push('crowd-3d.js',crowdAsset);
+// Hash final bytes (including the rewritten crowd controller). Do not give
+// immutable headers to mutable aliases or private editor files.
+const pageAssetMap={};
+for(const [key,file] of Object.entries({style:'style.css',admin:'admin.css',appearance:'appearance.js',brand:'dcwx-brand.svg',crowd:'crowd.js'})){
+ const bytes=readFileSync(join(out,file)),hash=createHash('sha256').update(bytes).digest('hex').slice(0,24);
+ const target='cb-static/'+file.replace(/\.(css|js|svg)$/,'-'+hash+'.$1');
+ writeFileSync(join(out,target),bytes);assets.push(target);pageAssetMap[key]='/'+target;
+}
+config.vars.PAGES_ASSET_MAP=JSON.stringify(pageAssetMap);
+writeFileSync(join(root,'wrangler.jsonc'),JSON.stringify(config,null,2)+'\n');
 if(editor){
  const source=resolve('.wrangler/editor-assets/vendor','tinymce-'+editorVersion);
  if(!existsSync(source))throw Error('Run pnpm editor:prepare first');

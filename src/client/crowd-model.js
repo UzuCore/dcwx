@@ -203,9 +203,11 @@ export function createPerson(resources,color,shirt=null,individualShadow=true){
 export function posePerson(p,phase,amount){
  const t=phase*Math.PI*2,s=Math.sin(t),c=Math.cos(t);
  p.leftLeg.rotation.x=s*.49*amount;p.rightLeg.rotation.x=-s*.49*amount;
- p.leftArm.rotation.x=-s*.37*amount;p.rightArm.rotation.x=s*.37*amount;
- p.leftArm.rotation.z=-.045*amount;p.rightArm.rotation.z=.045*amount;
+ // Euler setters each recompute the bound quaternion. Apply the two axes
+ // together (same order, same Y, identical final pose) once per arm/head.
+ p.leftArm.rotation.set(-s*.37*amount,p.leftArm.rotation.y,-.045*amount);
+ p.rightArm.rotation.set(s*.37*amount,p.rightArm.rotation.y,.045*amount);
  p.pelvis.rotation.z=c*.028*amount;
  p.root.position.y=(.022+.045*Math.abs(s))*amount;
- p.head.rotation.x=-.025+c*.027*amount;p.head.rotation.z=-c*.018*amount;
+ p.head.rotation.set(-.025+c*.027*amount,p.head.rotation.y,-c*.018*amount);
 }

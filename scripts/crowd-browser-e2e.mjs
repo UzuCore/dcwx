@@ -107,7 +107,7 @@ try{
  await width(1366);await delay(350);const narrowDesktop=await info();check('1366 centered and clipped to gutters',narrowDesktop.shell.width===1180&&narrowDesktop.gl.width===narrowDesktop.viewport&&narrowDesktop.scissors.some(([x,y,w])=>x===0&&w<=narrowDesktop.shell.left+1&&w>0)&&narrowDesktop.scissors.some(([x,y,w])=>x>=narrowDesktop.shell.right-1&&w>0)&&narrowDesktop.scroll===narrowDesktop.viewport);await capture('desktop-1366');
  for(const n of [1280,1024,768,390,320]){await width(n);await wait(released);const m=await info();check('responsive '+n+'px: aligned menu and view, no crowd or page overflow',aligned(m)&&m.layer==='none'&&m.toggle&&!m.gl&&m.canvas.every(c=>c.pixels===1)&&m.scroll<=m.viewport+1&&m.shell.width<=m.viewport+1&&Math.abs(m.shell.left-(m.viewport-m.shell.width)/2)<1)}
  await capture('mobile-320');
- const crowdRequests=()=>requests.filter(u=>u.includes('/crowd.js?')||u.includes('/crowd-3d.js')||u.includes('/cb-static/crowd-3d-')).length;
+ const crowdRequests=()=>requests.filter(u=>u.includes('/crowd.js?')||u.includes('/crowd-3d.js')||u.includes('/cb-static/crowd-')).length;
  const previousRequests=crowdRequests();await nav('/');await delay(200);check('mobile navigation fetches neither crowd controller nor Three.js',crowdRequests()===previousRequests);
  await width(1920,1080,2);await wait(ready3d);const retina=await info();check('high DPI canvas pixel budget',retina.gl.pixels<=1910000);
  check('widening a mobile page loads the crowd controller',crowdRequests()>previousRequests);
@@ -202,7 +202,7 @@ try{
  check('admin preference does not affect public mode',await ev(palette('light')));
  await ev("localStorage.setItem('cloudboard.public.appearance','dark');dispatchEvent(new StorageEvent('storage',{key:'cloudboard.public.appearance',newValue:'dark'}))");
  check('public storage event updates visible theme',await ev(palette('dark')));
- await width(1920);await nav('/login');check('login contains no crowd assets or layer',await ev("!document.querySelector('[data-crowd-side]')&&!document.querySelector('script[src^=\"/crowd.js\"]')"));
+ await width(1920);await nav('/login');check('login contains no crowd assets or layer',await ev("!document.querySelector('[data-crowd-side]')&&!document.querySelector('script[src^=\"/crowd.js\"],script[src^=\"/cb-static/crowd-\"]')"));
  await ev("(()=>{const f=document.querySelector('form[action=\"/login\"]');f.elements.account.value="+JSON.stringify(creds.username)+";f.elements.password.value="+JSON.stringify(creds.password)+";f.requestSubmit()})()");
  await wait("location.pathname!=='/login'&&document.readyState==='complete'");
  // Administrator sign-in redirects to the independent admin console.
@@ -212,7 +212,7 @@ try{
  check('signed-in mobile account menu is fully reachable',await ev("(()=>{const d=document.documentElement,r=document.querySelector('.account-panel').getBoundingClientRect();return document.querySelector('.account-menu').open&&r.left>=0&&r.right<=d.clientWidth+1&&r.height>0&&d.scrollWidth<=d.clientWidth+1})()"));
  await capture('mobile-account-320');
  await width(1920);
- await nav('/admin');const admin=await info();check('admin keeps full-width layout and no background',admin.shell.width===admin.viewport&&admin.header.width===admin.viewport&&admin.canvas.length===0&&await ev("document.documentElement.dataset.ui==='admin'&&!document.querySelector('script[src^=\"/crowd.js\"]')"));
+ await nav('/admin');const admin=await info();check('admin keeps full-width layout and no background',admin.shell.width===admin.viewport&&admin.header.width===admin.viewport&&admin.canvas.length===0&&await ev("document.documentElement.dataset.ui==='admin'&&!document.querySelector('script[src^=\"/crowd.js\"],script[src^=\"/cb-static/crowd-\"]')"));
  check('admin remains independently dark',await ev("document.documentElement.dataset.mode==='dark'"));
  await toggle();await width(1366);await nav('/board/free/write');
  check('admin light choice does not affect public editor',await ev(palette('dark')));

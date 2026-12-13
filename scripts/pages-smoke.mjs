@@ -24,21 +24,30 @@ for(const [name,html] of [['home',home.body],['online',online.body]]){
  check(name+' public navigation omits home, polls and online',!!nav&&!/href="(?:\/|\/polls|\/online|\/latest-comments)"/.test(nav)&&nav.includes('href="/latest"')&&nav.includes('href="/search"')&&html.includes('<a href="/" class="brand">'));
 }
 for(const path of ['/admin/staff','/admin/polls','/admin/board-policy','/admin/views','/admin/password-reset','/admin/members-export','/admin/popular-search','/admin/registration-policy','/admin/profile-photos','/admin/point-expiry','/admin/thumbnails','/admin/group-access','/admin/staff-menus','/admin/staff-items','/admin/staff-board-display','/admin/mail','/admin/mail-announcements','/admin/social','/staff/console','/staff/items','/staff/board-display','/account/photo','/account/mail-preferences','/account/social','/auth/google','/auth/google/callback','/staff','/staff/inquiries','/account/inquiries','/password-reset'])check('guest or unconfigured feature denied '+path,(await get(path)).status===403);
-check('community layout is independent of admin console',home.body.includes('data-ui="public" data-mode="light"')&&home.body.includes('class="public-nav"')&&!home.body.includes('class="nav-pill"')&&home.body.includes('id="cb-appearance"')&&home.body.includes('/appearance.js?v=4')&&!home.body.includes('/admin.css'));
+const hashed=(stem,ext)=>new RegExp('/cb-static/'+stem+'-[a-f0-9]{24}\\.'+ext);
+check('community layout is independent of admin console',home.body.includes('data-ui="public" data-mode="light"')&&home.body.includes('class="public-nav"')&&!home.body.includes('class="nav-pill"')&&home.body.includes('id="cb-appearance"')&&hashed('appearance','js').test(home.body)&&!home.body.includes('/admin.css')&&!hashed('admin','css').test(home.body));
 check('header search removed; full search remains reachable',!home.body.includes('class="header-search"')&&home.body.includes('href="/search"')&&(await get('/search')).status===200);
-check('public crowd layer is decorative and conditionally loaded',home.body.includes('class="public-crowd" aria-hidden="true"')&&home.body.includes('data-crowd-side="left"')&&home.body.includes('data-crowd-side="right"')&&home.body.includes('data-crowd-src="/crowd.js?v=12"')&&!home.body.includes('<script src="/crowd.js'));
+check('public crowd layer is decorative and conditionally loaded',home.body.includes('class="public-crowd" aria-hidden="true"')&&home.body.includes('data-crowd-side="left"')&&home.body.includes('data-crowd-side="right"')&&/data-crowd-src="\/cb-static\/crowd-[a-f0-9]{24}\.js"/.test(home.body)&&!/<script src="\/(?:crowd\.js|cb-static\/crowd-)/.test(home.body));
 const css=await get('/style.css?v=console-34');check('static CSS served',css.status===200&&css.headers.get('content-type')?.includes('text/css'));check('static CSS cache policy',css.headers.get('cache-control')?.includes('max-age=300'));
 check('bulk selection script served',(await get('/board-bulk.js?v=2')).status===200);
-check('public navigation centered with intrinsic scroll width',home.body.includes('/style.css?v=console-34')&&/\.public-nav\{[^}]*width:max-content;min-width:100%;[^}]*justify-content:center;/.test(css.body));
+check('public navigation centered with intrinsic scroll width',hashed('style','css').test(home.body)&&/\.public-nav\{[^}]*width:max-content;min-width:100%;[^}]*justify-content:center;/.test(css.body));
 const adminCss=await get('/admin.css?v=1');check('admin-only CSS served',adminCss.status===200&&adminCss.headers.get('content-type')?.includes('text/css')&&adminCss.headers.get('cache-control')?.includes('max-age=300'));
 const brandAsset=await get('/dcwx-brand.svg?v=1');check('selected DCWX brand served as local SVG',brandAsset.status===200&&brandAsset.headers.get('content-type')?.includes('image/svg+xml')&&brandAsset.body.includes('viewBox="14 8 544 179"')&&!brandAsset.body.includes('<script'));
+for(const file of ['style.css','admin.css','appearance.js','dcwx-brand.svg','crowd.js']){
+ const alias=await get('/'+file),digest=createHash('sha256').update(alias.body).digest('hex').slice(0,24),path='/cb-static/'+file.replace(/\.(css|js|svg)$/,'-'+digest+'.$1'),immutable=await get(path);
+ check('exact immutable bytes '+file,alias.status===200&&immutable.status===200&&immutable.body===alias.body&&immutable.headers.get('cache-control')?.includes('max-age=31536000')&&immutable.headers.get('cache-control')?.includes('immutable')&&!alias.headers.get('cache-control')?.includes('immutable'));
+ if(['style.css','appearance.js','crowd.js'].includes(file))check('home references exact fingerprint '+file,home.body.includes(path));
+}
+check('explicit favicon avoids missing default request',home.body.includes('<link rel="icon" type="image/svg+xml" href="'));
+const stale=await get('/cb-static/style-'+'0'.repeat(24)+'.css');
+check('stale public hash redirects safely without immutable caching',stale.status===302&&stale.headers.get('location')==='/style.css?v=console-34'&&stale.headers.get('cache-control')?.includes('no-store'));
 for(const path of ['/editor.js','/upload.js','/site-popup.js','/appearance.js','/profile-photo.js','/raster-variant.js?v=3','/crowd.js?v=12','/crowd-3d.js?v=7']){const r=await get(path);check('static '+path,r.status===200&&/javascript/.test(r.headers.get('content-type')||''));}
 const controller=await get('/crowd.js?v=12'),fingerprint=controller.body.match(/\/cb-static\/crowd-3d-([a-f0-9]{24})\.js/);
 check('crowd controller references content-addressed module',!!fingerprint);
 const immutable=await get(fingerprint[0]),alias=await get('/crowd-3d.js?v=7');
 check('immutable module is exact hashed copy with one-year caching',immutable.status===200&&immutable.body===alias.body&&createHash('sha256').update(immutable.body).digest('hex').slice(0,24)===fingerprint[1]&&immutable.headers.get('cache-control')?.includes('immutable')&&immutable.headers.get('cache-control')?.includes('max-age=31536000'));
 const login=await get('/login');check('login cookie',login.status===200&&login.headers.getSetCookie().some(s=>s.startsWith('cb_csrf=')&&/HttpOnly/i.test(s)&&/SameSite=Lax/i.test(s)&&(!remote||/; Secure/i.test(s))));check('login CSP',login.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
-check('login form is free of crowd script',!login.body.includes('/crowd.js')&&!login.body.includes('data-crowd-side'));
+check('login form is free of crowd script',!login.body.includes('/crowd.js')&&!hashed('crowd','js').test(login.body)&&!login.body.includes('data-crowd-side'));
 check('unauthenticated admin denied',(await get('/admin')).status===403);
 check('unauthenticated stats denied',(await get('/admin/stats')).status===403);
 check('unauthenticated backup denied',(await get('/admin/backup')).status===403);

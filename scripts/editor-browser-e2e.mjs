@@ -41,7 +41,7 @@ try{
  if(!process.argv.includes('--editor-only')){
  assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'dark');
  assert.equal(await evalJS("document.documentElement.dataset.ui"),'admin');
- assert.ok(await evalJS("document.querySelector('link[href^=\"/admin.css\"]')!==null&&getComputedStyle(document.body).fontFamily.includes('Pretendard')&&document.querySelectorAll('.dashboard-kpis .metric').length===4&&document.querySelector('.trend-svg')!==null&&document.querySelector('.quota-ring')!==null"));
+ assert.ok(await evalJS("document.querySelector('link[href^=\"/admin.css\"],link[href^=\"/cb-static/admin-\"]')!==null&&getComputedStyle(document.body).fontFamily.includes('Pretendard')&&document.querySelectorAll('.dashboard-kpis .metric').length===4&&document.querySelector('.trend-svg')!==null&&document.querySelector('.quota-ring')!==null"));
  await call('DOM.enable');await call('CSS.enable');
  await evalJS('document.fonts.ready.then(()=>true)');
  const doc=await call('DOM.getDocument');
@@ -66,7 +66,7 @@ try{
  await captureUi('admin-light');
  await call('Page.navigate',{url:base+'/board/free'});
  await waitFor("location.pathname==='/board/free'&&document.readyState==='complete'");
- assert.ok(await evalJS("document.documentElement.dataset.ui==='public'&&!!document.querySelector('#cb-appearance')&&document.documentElement.dataset.mode==='light'&&!document.querySelector('.nav-pill,.shell aside')&&!!document.querySelector('.public-nav')&&!document.querySelector('link[href^=\"/admin.css\"]')"));
+ assert.ok(await evalJS("document.documentElement.dataset.ui==='public'&&!!document.querySelector('#cb-appearance')&&document.documentElement.dataset.mode==='light'&&!document.querySelector('.nav-pill,.shell aside')&&!!document.querySelector('.public-nav')&&!document.querySelector('link[href^=\"/admin.css\"],link[href^=\"/cb-static/admin-\"]')"));
  await call('Page.navigate',{url:base+'/admin'});
  await waitFor("location.pathname==='/admin'&&document.readyState==='complete'");
  assert.equal(await evalJS("getComputedStyle(document.documentElement).colorScheme"),'light');

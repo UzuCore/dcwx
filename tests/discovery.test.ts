@@ -9,6 +9,8 @@ import {published,publishedMenu} from '../src/site-content.ts';
 import {layout,table} from '../src/views.ts';
 import {attachmentRows,attachmentTable} from '../src/attachment-view.ts';
 import {profilePhoto} from './fixtures/profile-photo.mjs';
+import {pageAssets,pageAssetFallbacks,stalePageAsset} from '../src/page-assets.ts';
+import {decodePhoto,decodeStoredPhoto} from '../src/profile-photo.ts';
 
 test('signed-in header embeds only the validated own avatar with stable dimensions',()=>{
  const v={id:2,username:'member',display_name:'Member',role:'member' as const,level:2,active:1,has_photo:1,avatar_data:profilePhoto,avatar_mime:'image/webp'};
@@ -30,6 +32,26 @@ test('selected DCWX logo preserves the site-name setting and admin layout',()=>{
  assert.ok(!other.includes('class="dcwx-brand"')&&other.includes('Other &amp; Name'));
  const admin=layout('Admin','',null,'token','DCWX',[],true,'/admin');
  assert.ok(!admin.includes('class="dcwx-brand"')&&admin.includes('class="brand-mark"'));
+});
+test('immutable asset manifest accepts only exact same-origin public fingerprints',()=>{
+ const h='1'.repeat(24),paths={style:'/cb-static/style-'+h+'.css',admin:'/cb-static/admin-'+h+'.css',appearance:'/cb-static/appearance-'+h+'.js',brand:'/cb-static/dcwx-brand-'+h+'.svg',crowd:'/cb-static/crowd-'+h+'.js'};
+ assert.deepEqual(pageAssets(JSON.stringify(paths)),paths);
+ for(const key of Object.keys(paths))assert.deepEqual(pageAssets(JSON.stringify({...paths,[key]:'https://example.invalid/x'})),pageAssetFallbacks);
+ assert.deepEqual(pageAssets('null'),pageAssetFallbacks);assert.deepEqual(pageAssets('bad'),pageAssetFallbacks);
+ for(const key of Object.keys(paths) as (keyof typeof paths)[])assert.equal(stalePageAsset(paths[key]),pageAssetFallbacks[key]);
+ assert.equal(stalePageAsset('/cb-static/private-'+h+'.js'),null);assert.equal(stalePageAsset('/cb-static/style-'+h+'.css/evil'),null);
+ const html=layout('Home','',null,'token','DCWX',[],false,'/',false,[],pageAssets(JSON.stringify(paths)));
+ for(const key of ['style','appearance','brand','crowd'] as const)assert.ok(html.includes(paths[key]));
+ assert.ok(!html.includes(paths.admin)&&html.includes('rel="icon"'));
+});
+test('photo read uses canonical base64 only and preserves exact raster data',()=>{
+ assert.deepEqual(Buffer.from(decodePhoto(profilePhoto)!),Buffer.from(profilePhoto,'base64'));
+ assert.deepEqual(Buffer.from(decodeStoredPhoto(profilePhoto,'image/webp')!),Buffer.from(profilePhoto,'base64'));
+ assert.equal(decodeStoredPhoto(profilePhoto,'image/png'),null);
+ const base='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+ const padded=profilePhoto.endsWith('==')?2:profilePhoto.endsWith('=')?1:0;
+ if(padded){const i=profilePhoto.length-padded-1,alias=profilePhoto.slice(0,i)+base[base.indexOf(profilePhoto[i])+1]+profilePhoto.slice(i+1);assert.equal(decodePhoto(alias),null);assert.equal(decodeStoredPhoto(alias,'image/webp'),null);}
+ for(const invalid of [' '+profilePhoto,profilePhoto+'\n',profilePhoto.slice(0,-1),'*'+profilePhoto.slice(1)]){assert.equal(decodePhoto(invalid),null);assert.equal(decodeStoredPhoto(invalid,'image/webp'),null);}
 });
 
 test('imported and newly uploaded attachments share one table without exposing hidden files or editor images',()=>{

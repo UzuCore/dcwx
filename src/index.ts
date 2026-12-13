@@ -23,7 +23,9 @@ import { searchCursor, searchStart, searchNext, searchPosts, SEARCH_SPAN, SEARCH
 import { auditAction, auditQuery, auditSelect, countSql, displayCount, type AuditRow } from './admin';
 import { contentKind, kinds, kindLabels, contentInput, localDate, published, publishedPage, publishedPageLinks, publishedMenu, homePromotions, type ContentKind, type SiteContent, type MenuItem } from './site-content';
 import {loadHomeContent} from './home-page-data';
-import { loadPageFrame, loadSearchFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, type NavBoard, type Setting } from './page-data';
+import { loadPageFrame, loadSearchFrame, asSettings, settingsSql, navSql, groupsSql, boardSql, sessionLookupSql, type NavBoard, type Setting } from './page-data';
+import {postReadSql} from './post-read';
+import {pageAssets} from './page-assets';
 import {guestAllowed,guestGate,guestName,guestPassword,guestCredentials,guestAuthorLabel,GUEST_AUTHOR,type GuestFields} from './guest-writing';
 import {currentActivity,visitEvent, recordVisit, statsDays, loadStats, dashboardTrendStatements, dashboardTrendResult, dayStart, DASHBOARD_LIMIT, type OperationStatus} from './stats';
 import {statsMarkup, backupMarkup} from './stats-views';
@@ -66,7 +68,7 @@ import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostLi
 import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql,liveMovedPostSql} from './legacy-archive';
 import {legacySourceLocation,type LegacySourceBody} from './legacy-presentation';
 
-export type Bindings=ChallengeConfig & MailConfig & SocialConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
+export type Bindings=ChallengeConfig & MailConfig & SocialConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string;PAGES_ASSET_MAP?:string};
 export type Vars={viewer:Viewer|null;csrf:string;fields:Record<string,string>;settingsPromise:Promise<Record<string,string>>;navPromise:Promise<NavBoard[]>;mailPromise:Promise<MailEntry>};
 export type C=Context<{Bindings:Bindings;Variables:Vars}>;
 type User=Viewer & {email:string;password_hash:string;created_at:number;point_balance:number;withdrawn_at:number|null;recovery_blocked:number;email_verified_at:number|null};
@@ -103,10 +105,13 @@ const redir=(c:C,url:string)=>c.redirect(url,303);
 const idOf=(s:string|undefined)=>{const n=Number(s);return Number.isSafeInteger(n)&&n>0?n:0;};
 function settings(c:C){let p=c.get('settingsPromise');if(!p){p=all<Setting>(c,settingsSql).then(asSettings);c.set('settingsPromise',p);}return p;}
 function visibleBoards(c:C){let p=c.get('navPromise');if(!p){p=all<NavBoard>(c,navSql,level(c),isAdmin(c)?1:0,viewer(c)?.id??0);c.set('navPromise',p);}return p;}
+function rememberFrame(c:C,f:{settings:Record<string,string>;boards:NavBoard[]}){
+ c.set('settingsPromise',Promise.resolve(f.settings));c.set('navPromise',Promise.resolve(f.boards));
+}
 async function pageFrame(c:C,home=false,slug?:string){
  if(!c.get('settingsPromise')&&!c.get('navPromise')){
   const f=await loadPageFrame(c.env.DB,level(c),isAdmin(c),home,slug,viewer(c)?.id??0);
-  c.set('settingsPromise',Promise.resolve(f.settings));c.set('navPromise',Promise.resolve(f.boards));return f;
+  rememberFrame(c,f);return f;
  }
  const [s,boards,groups,board]=await Promise.all([settings(c),visibleBoards(c),home?all<Group>(c,groupsSql,isAdmin(c)?1:0,viewer(c)?.id??0,level(c)):Promise.resolve([]),slug===undefined?Promise.resolve(null):findBoard(c,slug)]);
  return {settings:s,boards,groups,board};
@@ -119,7 +124,7 @@ async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|
   const event=visitEvent(c.req.method,c.req.path,status,now(),getCookie(c,'cb_visit_bucket')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''),!!viewer(c));
   if(event){cookie(c,'cb_visit_bucket',String(event.bucket),172800);c.executionCtx.waitUntil(recordVisit(c.env.DB,event,c.req.header('User-Agent')||'').catch(()=>console.warn('CloudBoard visit aggregation failed')));}
  }
- return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1',menus),status);
+ return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1',menus,pageAssets(c.env.PAGES_ASSET_MAP)),status);
 }
 const error=(c:C,msg:string,status:400|403|404|409|429|500=400)=>page(c,'안내','<p class="error">'+e(msg)+'</p>'+link('/','홈으로','btn secondary'),status);
 const audit=(c:C,action:string,target:string)=>run(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,action,target);
@@ -140,7 +145,7 @@ async function startSession(c:C,uid:number,passwordHash:string,admin=false){
 }
 async function findBoard(c:C,slug:string){return one<Board>(c,boardSql,slug,isAdmin(c)?1:0,isAdmin(c)?1:0,viewer(c)?.id??0);}
 async function findPost(c:C,b:Board,id:number,allowLocked=false){
- return one<Post>(c,"WITH actor AS (SELECT ? AS uid,? AS admin) SELECT p.*,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_original,EXISTS(SELECT 1 FROM legacy_complete_records lr JOIN legacy_live_releases live ON live.source=lr.source WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_live,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,"+authorPhotoKindSql+",b.read_cost,b.download_cost,CASE WHEN "+accessGate('read')+" THEN 1 ELSE 0 END AS read_unlocked,CASE WHEN "+accessGate('download')+" THEN 1 ELSE 0 END AS download_unlocked FROM posts p JOIN users u ON u.id=p.author_id JOIN boards b ON b.id=p.board_id CROSS JOIN actor WHERE p.id=? AND p.board_id=? AND p.deleted=0 AND (actor.admin=1 OR (b.enabled=1 AND b.list_level<=? AND b.read_level<=? AND (p.secret=0 OR p.author_id=actor.uid))) AND "+groupGate()+(allowLocked?'':' AND '+accessGate('read')),viewer(c)?.id??0,isAdmin(c)?1:0,id,b.id,level(c),level(c));
+ return one<Post>(c,postReadSql('id',allowLocked),viewer(c)?.id??0,isAdmin(c)?1:0,id,b.id,level(c),level(c));
 }
 function purchaseForm(c:C,url:string,kind:AccessKind,price:number){
  const label=kind==='read'?'게시글 열람':'첨부파일 이용';
@@ -170,7 +175,9 @@ app.use('*',async(c,next)=>{
  let v:Viewer|null=null;const session=getCookie(c,'cb_session');
  if(session&&/^[a-f0-9]{64}$/.test(session)){
   const headerPhoto=!/^\/(?:media|thumbnail|profile-photo|legacy-author-photo|archive-image|compose-media|download)\//.test(c.req.path)&&!['image','script','style','font','video','audio'].includes(c.req.header('Sec-Fetch-Dest')||'');
-  v=await one<Viewer>(c,'SELECT u.id,u.username,u.display_name,u.role,u.level,u.active,f.user_id IS NOT NULL AS has_photo,CASE WHEN ?=1 THEN f.data_base64 END AS avatar_data,CASE WHEN ?=1 THEN f.mime END AS avatar_mime FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN profile_photos f ON f.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1',headerPhoto?1:0,headerPhoto?1:0,await digest(session),now());
+  // Media/download requests need the same live session and user checks, but
+  // never render an account avatar. Avoid the redundant photo-table lookup.
+  v=await one<Viewer>(c,sessionLookupSql(headerPhoto),await digest(session),now());
  }
  c.set('viewer',v);
  if(c.req.method==='POST'){
@@ -662,8 +669,11 @@ app.get('/online',async c=>{
  return page(c,'접속 현황','<div class="metrics"><div class="metric">현재 5분 구간 활동<strong>'+e(r.guests+r.members)+'</strong></div><div class="metric">비회원 활동<strong>'+e(r.guests)+'</strong></div><div class="metric">회원 활동<strong>'+e(r.members)+'</strong></div></div><p class="muted">5분 구간에 성공한 방문 집계입니다. 실시간 동시 접속자 또는 고유 인원 수가 아니며, 쿠키·자동화·수집 실패에 따라 차이가 있습니다. '+(r.capped?'집계 상한에 도달했습니다.':'')+'</p>');
 });
 app.get('/board/:slug/post/:id',async c=>{
- const {board:b}=await pageFrame(c,false,c.req.param('slug'));if(!b)return publishedArchiveDetail(c);if(!allow(c,b.list_level)||!allow(c,b.read_level))return error(c,'읽기 권한이 없습니다.',403);
- const p=await findPost(c,b,idOf(c.req.param('id')),true);if(!p){const moved=await one<{slug:string;id:number}>(c,liveMovedPostSql,...liveArchiveArgs(c),b.slug,idOf(c.req.param('id')));if(moved&&moved.slug!==b.slug)return c.redirect('/board/'+moved.slug+'/post/'+moved.id,302);return error(c,'게시글이 없습니다.',404);}
+ const slug=c.req.param('slug'),postId=idOf(c.req.param('id')),actor=viewer(c)?.id??0,admin=isAdmin(c),lvl=level(c);
+ const frame=await loadPageFrame(c.env.DB,lvl,admin,false,slug,actor,[stmt(c,postReadSql('slug',true),actor,admin?1:0,postId,slug,lvl,lvl)]);
+ rememberFrame(c,frame);
+ const b=frame.board;if(!b)return publishedArchiveDetail(c);if(!allow(c,b.list_level)||!allow(c,b.read_level))return error(c,'읽기 권한이 없습니다.',403);
+ const p=frame.extra[0].results[0] as Post|undefined;if(!p||p.board_id!==b.id){const moved=await one<{slug:string;id:number}>(c,liveMovedPostSql,...liveArchiveArgs(c),b.slug,postId);if(moved&&moved.slug!==b.slug)return c.redirect('/board/'+moved.slug+'/post/'+moved.id,302);return error(c,'게시글이 없습니다.',404);}
  if(!p.read_unlocked)return page(c,p.title,purchaseForm(c,'/board/'+b.slug+'/post/'+p.id,'read',p.read_cost)+link('/board/'+b.slug,'목록','btn secondary'));
  const url='/board/'+b.slug+'/post/'+p.id;
  const showViews=(await settings(c)).post_views_enabled==='1'&&!p.secret&&b.list_level===0&&b.read_level===0&&(!b.read_cost||(await settings(c)).points_enabled!=='1');
@@ -879,7 +889,9 @@ app.post('/account',async c=>{
  return redir(c,'/account');
 });
 const latestActivity=async(c:C,comments:boolean)=>{
- const rows=await all<ActivityItem>(c,comments?latestCommentsSql:latestPostsSql,Number.MAX_SAFE_INTEGER,level(c),level(c));
+ const lvl=level(c),frame=await loadPageFrame(c.env.DB,lvl,isAdmin(c),false,undefined,viewer(c)?.id??0,[stmt(c,comments?latestCommentsSql:latestPostsSql,Number.MAX_SAFE_INTEGER,lvl,lvl)]);
+ rememberFrame(c,frame);
+ const rows=frame.extra[0].results as ActivityItem[];
  return page(c,'최근글',latestActivityPage(rows,comments));
 };
 app.get('/latest',c=>latestActivity(c,false));
