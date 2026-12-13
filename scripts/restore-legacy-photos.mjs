@@ -29,10 +29,16 @@ const root=mkdtempSync(join(tmpdir(),'cb-photo-import-'));
 try{
  // Small D1 batches; immutable source evidence and existing photos preserved.
  // Each batch is independently idempotent and only targets exact mapped rows.
- for(let i=0;i<result.rows.length;i+=50){
-  const sql=result.rows.slice(i,i+50).map(r=>"INSERT INTO legacy_profile_photos(user_id,data_base64,bytes,icon_base64,icon_bytes) SELECT "+r.user_id+",'"+r.full.data+"',"+r.full.bytes+","+(r.icon?"'"+r.icon.data+"',"+r.icon.bytes:"NULL,NULL")+" WHERE EXISTS(SELECT 1 FROM legacy_archived_members m JOIN legacy_member_recovery_keys k ON k.source=m.source AND k.source_id=m.source_id JOIN legacy_live_releases l ON l.source=m.source WHERE m.user_id="+r.user_id+" AND m.source='"+source+"' AND k.state='ready') ON CONFLICT(user_id) DO NOTHING;").join('\n');
-  const file=join(root,'batch.sql');writeFileSync(file,sql,'utf8');d1(['--file',file,'--yes']);
+ const existing=new Set(d1(['--command','SELECT user_id FROM legacy_profile_photos']).map(r=>r.user_id));
+ const pending=result.rows.filter(r=>!existing.has(r.user_id));
+ for(let i=0;i<pending.length;i+=50){
+  const sql=pending.slice(i,i+50).map(r=>"INSERT INTO legacy_profile_photos(user_id,data_base64,bytes,icon_base64,icon_bytes) SELECT "+r.user_id+",'"+r.full.data+"',"+r.full.bytes+","+(r.icon?"'"+r.icon.data+"',"+r.icon.bytes:"NULL,NULL")+" WHERE EXISTS(SELECT 1 FROM legacy_archived_members m JOIN legacy_member_recovery_keys k ON k.source=m.source AND k.source_id=m.source_id JOIN legacy_live_releases l ON l.source=m.source WHERE m.user_id="+r.user_id+" AND m.source='"+source+"' AND k.state='ready') ON CONFLICT(user_id) DO NOTHING;").join('\n');
+  const file=join(root,'batch.sql');writeFileSync(file,sql,'utf8');
+  // Wrangler file uploads print transfer progress even with --json.
+  run(process.execPath,[wrangler,'d1','execute','cloudboard-db','--remote','--config',config,'--file',file,'--yes']);
  }
+ const restored=new Set(d1(['--command','SELECT user_id FROM legacy_profile_photos']).map(r=>r.user_id));
+ if(result.rows.some(r=>!restored.has(r.user_id)))throw Error('Incomplete legacy photo restoration');
  const counts=d1(['--command',"SELECT (SELECT COUNT(*) FROM legacy_profile_photos) AS archived_photos,(SELECT COUNT(*) FROM public_author_photos WHERE kind=2) AS visible_historical_icons,(SELECT COUNT(*) FROM profile_photos) AS active_photos,(SELECT photo_count FROM profile_photo_quota WHERE id=1) AS quota,(SELECT COUNT(*) FROM legacy_profile_photos p JOIN legacy_archived_members m ON m.user_id=p.user_id JOIN legacy_content_claims c ON c.source=m.source AND c.source_id=m.source_id) AS claimed_photos"]);
  if(counts.length!==1||counts[0].quota!==counts[0].active_photos)throw Error('Photo quota mismatch');
  console.log(JSON.stringify(counts[0]));
