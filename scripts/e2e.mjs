@@ -402,7 +402,7 @@ x=await req(admin,'/admin/users?q=qa_member');const uid=x.body.match(/\/admin\/u
 const writeEditor=await req(admin,'/board/free/write');
 function noticeBeforeBody(html){
  const title=html.indexOf('name="title"'),options=html.indexOf('aria-label="게시글 옵션"'),pin=html.indexOf('type="checkbox" name="pinned"'),body=html.indexOf('name="body"');
- return title>=0&&title<options&&options<pin&&pin<body;
+ return title>=0&&options>=0&&options<pin&&pin<title&&title<body;
 }
 check('admin compose notice at the top before editor',noticeBeforeBody(writeEditor.body));
 const memberCompose=await req(other,'/board/free/write');

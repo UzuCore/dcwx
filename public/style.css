@@ -529,10 +529,41 @@ html[data-ui="public"] .post-discussion>form{margin:16px 0;padding:14px;backgrou
 html[data-ui="public"] .post-discussion>form textarea{min-height:92px}
 .post-bottom{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:16px 0 0}
 html[data-ui="public"] [data-page-kind="compose"]>form{margin:0}
-html[data-ui="public"] [data-page-kind="compose"] input[name="title"]{font-size:16px;font-weight:600;padding:12px}
-html[data-ui="public"] [data-page-kind="compose"] .compose-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-block:14px;border-top:1px solid var(--cb-line);margin-top:14px}
-html[data-ui="public"] [data-draft-tools]{padding:12px;background:var(--cb-raised);border:1px solid var(--cb-line);border-radius:5px;margin-block:12px}
+/* Compose metadata stays together; title and content are consecutive fields. */
+html[data-ui="public"] .compose-options{display:flex;align-items:flex-start;flex-wrap:wrap;gap:12px 22px;padding:14px 16px;background:var(--cb-raised);border:1px solid var(--cb-line);border-radius:9px;margin-bottom:16px;min-width:0}
+html[data-ui="public"] .compose-options>*{min-width:0;max-width:100%}
+html[data-ui="public"] .compose-category{flex:0 1 200px}
+html[data-ui="public"] .compose-category>label{margin:0}
+html[data-ui="public"] .compose-visibility{flex:1 1 340px}
+html[data-ui="public"] .compose-notice{flex:0 1 auto}
+html[data-ui="public"] .compose-options .choice-field{margin:0}
+html[data-ui="public"] .compose-options .choice-field legend{font-size:13px;font-weight:600;margin-bottom:6px}
+html[data-ui="public"] .compose-options :is(.radio-option,.check-option){padding-block:5px;min-height:32px}
+html[data-ui="public"] .compose-options .muted{margin:7px 0 0;font-size:12px;overflow-wrap:anywhere}
+html[data-ui="public"] .compose-extras{gap:10px 14px;margin:0 0 16px}
+html[data-ui="public"] .compose-extras>label{margin:0}
+html[data-ui="public"] .compose-extras:has(>input[type=hidden]):not(:has(>label)){display:none}
+html[data-ui="public"] .compose-content{display:grid;gap:12px;min-width:0}
+html[data-ui="public"] .compose-content>label{margin:0;min-width:0}
+html[data-ui="public"] .compose-content input[name="title"]{font-size:16px;font-weight:600;padding:11px 13px;min-height:46px;border-radius:7px}
+html[data-ui="public"] .compose-content>label>textarea{min-height:320px;border-radius:8px}
+html[data-ui="public"] .compose-content>p.muted{margin:0;font-size:11px}
+html[data-ui="public"] .compose-content #cb-editor-status{margin-bottom:-7px}
+html[data-ui="public"] .compose-guest{border-top:1px solid var(--cb-line);margin-top:16px;padding-top:4px;min-width:0}
+html[data-ui="public"] [data-page-kind="compose"] .compose-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:16px 0 0;border-top:1px solid var(--cb-line);margin-top:16px}
+html[data-ui="public"] [data-page-kind="compose"] .compose-actions :is(button,.btn){min-width:96px;min-height:42px;border-radius:7px;font-size:14px}
+html[data-ui="public"] [data-draft-tools]{padding:12px 14px;background:var(--cb-raised);border:1px solid var(--cb-line);border-radius:9px;margin-block:12px}
+html[data-ui="public"] [data-draft-tools] button{font-size:12px;min-height:34px}
+html[data-ui="public"] [data-draft-tools] [data-draft-picker]:not([hidden]){flex:1 1 100%;min-width:0}
 html[data-ui="public"] [data-draft-status]{flex:1 1 100%}
+@media(max-width:640px){
+ html[data-ui="public"] .compose-options{gap:10px;padding:12px}
+ html[data-ui="public"] .compose-options>*{flex:1 1 100%}
+ html[data-ui="public"] .compose-options .choice-options{gap:2px 14px}
+ html[data-ui="public"] .compose-content{gap:10px}
+ html[data-ui="public"] [data-page-kind="compose"] .compose-actions :is(button,.btn){flex:1 1 0;min-width:0;text-align:center}
+ html[data-ui="public"] [data-draft-tools]{padding:10px}
+}
 html[data-ui="public"] .shell.narrow{max-width:500px}
 html[data-ui="public"] .shell.narrow main{padding:clamp(18px,3vw,30px)}
 html[data-ui="public"] [data-page-kind="auth"] .page-heading{text-align:center}

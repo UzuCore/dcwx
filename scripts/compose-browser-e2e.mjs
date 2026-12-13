@@ -28,10 +28,10 @@ try{
  await wait("location.pathname==='/admin'&&document.readyState==='complete'");
  await nav('/board/free/write');
  await wait("window.tinymce?.get('cb-post-body')?.initialized");
- for(const width of [320,390,1366]){
+ for(const width of [320,390,768,1366,1920]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
   await wait('innerWidth==='+width);
-  check('admin notice checkbox above editor '+width,await ev("(()=>{const p=document.querySelector('input[type=checkbox][name=pinned]'), t=document.querySelector('input[name=title]'), e=window.tinymce.get('cb-post-body').getContainer();if(!p||!t||!e)return false;const box=p.getBoundingClientRect();return box.width>0&&box.top>=t.getBoundingClientRect().bottom&&box.bottom<e.getBoundingClientRect().top&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()"));
+  check('admin notice checkbox above editor '+width,await ev("(()=>{const p=document.querySelector('input[type=checkbox][name=pinned]'), t=document.querySelector('input[name=title]'), e=window.tinymce.get('cb-post-body').getContainer();if(!p||!t||!e)return false;const box=p.getBoundingClientRect();return box.width>0&&box.bottom<=t.getBoundingClientRect().top&&t.getBoundingClientRect().bottom<=e.getBoundingClientRect().top&&t.closest('label').nextElementSibling?.contains(e)&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()"));
  }
  await call('Network.clearBrowserCookies');
  await nav('/login');
@@ -41,10 +41,19 @@ try{
  await wait("window.tinymce?.get('cb-post-body')?.initialized&&!!window.cbComposeFiles");
  const ed="tinymce.get('cb-post-body')";
  check('member editor shows file panel and image toolbar',await ev("!!document.querySelector('[data-compose-file]')&&"+ed+".options.get('toolbar').includes('cbimage')&&!!"+ed+".getContainer().querySelector('button[aria-label=\"본문 이미지 업로드\"],button[title=\"본문 이미지 업로드\"]')"));
- for(const width of [320,390,1366]){
+ for(const width of [320,390,768,1366,1920]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
   await wait('innerWidth==='+width);
-  check('compose responsive '+width,await ev("(()=>{const e=document.querySelector('[data-compose-panel]').getBoundingClientRect();return e.left>=0&&e.right<=document.documentElement.clientWidth+1&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()"));
+  check('compose responsive '+width,await ev("(()=>{const panel=document.querySelector('[data-compose-panel]'),e=panel.getBoundingClientRect(),t=document.querySelector('input[name=title]'),editor=tinymce.get('cb-post-body').getContainer(),options=document.querySelector('.compose-options');return t.closest('label').nextElementSibling?.contains(editor)&&(!options||options.getBoundingClientRect().bottom<=t.getBoundingClientRect().top)&&e.top>=editor.getBoundingClientRect().bottom&&e.left>=0&&e.right<=document.documentElement.clientWidth+1&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()"));
+ }
+ if(process.argv.includes('--capture-ui')){
+  for(const width of [390,1366]){
+   await call('Emulation.setDeviceMetricsOverride',{width,height:1100,deviceScaleFactor:1,mobile:false});
+   await wait('innerWidth==='+width);
+   await ev("window.scrollTo(0,Math.max(0,document.querySelector('.compose-options').getBoundingClientRect().top+scrollY-36))");
+   const shot=await call('Page.captureScreenshot',{format:'jpeg',quality:85,captureBeyondViewport:false});
+   writeFileSync('.wrangler/e2e/ui-compose-'+width+'.jpg',Buffer.from(shot.data,'base64'));
+  }
  }
  await ev("document.querySelector('input[name=title]').value='QA browser staged compose';"+ed+".setContent('<p>Browser composed image</p>')");
  const dom=await call('DOM.getDocument'),node=await call('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'[data-compose-file]'});
@@ -72,6 +81,11 @@ try{
  await nav(post+'/edit');
  await wait("!!window.cbComposeFiles&&"+ed+".initialized");
  check('edit screen shows saved file list',await ev("document.querySelector('[data-compose-list]').textContent.includes('fixture.txt')&&document.querySelector('[data-compose-list]').textContent.includes('fixture.png')"));
+ for(const width of [320,390,768,1366,1920]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+  await wait('innerWidth==='+width);
+  check('edit title immediately precedes body '+width,await ev("(()=>{const t=document.querySelector('input[name=title]'),e=tinymce.get('cb-post-body').getContainer();return t.closest('label').nextElementSibling?.contains(e)&&t.getBoundingClientRect().bottom<=e.getBoundingClientRect().top&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1})()"));
+ }
  console.log('Compose browser '+count+' passed');
 }finally{
  ws?.close();if(proc.exitCode===null){proc.kill();await Promise.race([new Promise(ok=>proc.once('exit',ok)),delay(3000)])}rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:300});
