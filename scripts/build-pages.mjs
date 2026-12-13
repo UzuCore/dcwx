@@ -1,10 +1,11 @@
 // Build the same Hono engine for Cloudflare Pages without deploying or copying secrets.
-import {copyFileSync,cpSync,existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
-import {resolve,join} from 'node:path';
+import {copyFileSync,existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {resolve,join,dirname} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {PAGES_HOST,LOCAL_PAGES_NAME,resolvePagesProject} from './pages-target.mjs';
 import {writeLicenseAssets} from './license-assets.mjs';
 import {buildCrowd} from './build-crowd.mjs';
+import {editorVersion,editorVendorFiles} from './editor-asset-manifest.mjs';
 const live=process.argv.includes('--live'),personal=process.argv.includes('--private-editor'),editor=personal||process.argv.includes('--editor');
 if(live&&(!editor||personal))throw Error('Live builds require the licensed public editor configuration');
 const input=JSON.parse(readFileSync(live?'wrangler.preview.jsonc':'wrangler.jsonc','utf8'));
@@ -30,9 +31,12 @@ for(const file of assets)copyFileSync(join('public',file),join(out,file));
 const crowdAsset=await buildCrowd(out);
 assets.push('crowd-3d.js',crowdAsset);
 if(editor){
- const source=resolve('.wrangler/editor-assets/vendor');
+ const source=resolve('.wrangler/editor-assets/vendor','tinymce-'+editorVersion);
  if(!existsSync(source))throw Error('Run pnpm editor:prepare first');
- cpSync(source,join(out,'vendor'),{recursive:true});
+ for(const file of editorVendorFiles){
+  const dest=join(out,'vendor','tinymce-'+editorVersion,file);
+  mkdirSync(dirname(dest),{recursive:true});copyFileSync(join(source,file),dest);
+ }
  writeLicenseAssets(out,live);
 }
 const exclude=assets.map(file=>'/'+file);
@@ -40,5 +44,14 @@ if(editor)exclude.push('/open-source','/open-source.html','/LICENSE.txt','/THIRD
 if(editor&&!personal)exclude.push('/vendor/*');
 writeFileSync(join(out,'_routes.json'),JSON.stringify({version:1,include:['/*'],exclude},null,2)+'\n');
 writeFileSync(join(out,'_headers'),'/*\n  X-Content-Type-Options: nosniff\n  X-Robots-Tag: noindex, nofollow\n  Referrer-Policy: same-origin\n  X-Frame-Options: DENY\n'+readFileSync('public/_headers','utf8'));
-if(!editor&&readdirSync(out).some(f=>f==='vendor'||f.endsWith('.map')))throw Error('Unexpected public asset');
+const expected=new Set([...assets,'_worker.js','_routes.json','_headers',...(editor?['LICENSE.txt','THIRD-PARTY.txt','open-source.html',...editorVendorFiles.map(f=>'vendor/tinymce-'+editorVersion+'/'+f)]:[])]);
+function verifyOutput(dir,prefix=''){
+ for(const entry of readdirSync(dir,{withFileTypes:true})){
+  const relative=prefix+entry.name;
+  if(entry.isDirectory())verifyOutput(join(dir,entry.name),relative+'/');
+  else if(!entry.isFile()||!expected.delete(relative))throw Error('Unexpected deployment asset: '+relative);
+ }
+}
+verifyOutput(out);
+if(expected.size)throw Error('Missing deployment assets: '+[...expected].join(','));
 console.log('Pages bundle '+(live?'live':editor?'local editor':'local')+' ready: '+root);

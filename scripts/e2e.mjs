@@ -28,6 +28,10 @@ check('cross origin blocked',(await req(admin,'/login','POST',{account:creds.use
 check('wrong password blocked',(await req(admin,'/login','POST',{account:creds.username,password:'invalid-test-password'})).status===403);
 x=await req(admin,'/login','POST',{account:creds.username,password:creds.password});check('admin login',x.status===303&&x.location==='/admin');
 check('admin dashboard',(await req(admin,'/admin')).status===200);
+check('completed migration review removed from admin navigation',!(await req(admin,'/admin')).body.includes('/admin/legacy-archive'));
+check('completed migration review route removed',(await req(admin,'/admin/legacy-archive')).status===404);
+check('obsolete archive admin download URL removed',(await req(admin,'/admin/legacy-archive/1/1')).status===404);
+check('original file admin route remains protected',(await req(guest,'/admin/posts/1/original-file/1')).status===403);
 for(const p of ['/admin/settings','/admin/groups','/admin/boards','/admin/users','/admin/audit','/admin/storage'])check(p,(await req(admin,p)).status===200);
 x=await req(admin,'/admin/groups','POST',{name:'QA group',sort_order:'5'});check('group create',x.status===303);
 x=await req(admin,'/admin/groups');const gid=x.body.match(/QA group<\/td>.*?\/admin\/groups\/(\d+)"/)?.[1];check('group listed',!!gid);

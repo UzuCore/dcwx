@@ -55,7 +55,7 @@ try{
  await nav(edit);
  assert.ok(await ev("document.querySelectorAll('.settings-section').length===6&&document.querySelector('input[name=skin]:checked').value==='gallery'&&document.querySelector('input[name=secret_mode]:checked').value==='1'&&!document.querySelector('input[type=checkbox][name=comments_enabled]').checked&&document.querySelector('input[type=checkbox][name=good_enabled]').checked"));
  await capture('board-settings-dark');
- const pages=['/admin','/admin/settings','/admin/boards','/admin/boards/new',edit,'/admin/board-policy/'+edit.split('/').at(-1),'/admin/home','/admin/users','/admin/registration-policy','/admin/staff-board-display','/admin/group-access/1','/admin/views','/admin/moderation','/admin/stats','/admin/site-content','/admin/posts','/admin/legacy-archive','/search','/board/'+slug,'/board/'+slug+'/write','/polls'];
+ const pages=['/admin','/admin/settings','/admin/boards','/admin/boards/new',edit,'/admin/board-policy/'+edit.split('/').at(-1),'/admin/home','/admin/users','/admin/registration-policy','/admin/staff-board-display','/admin/group-access/1','/admin/views','/admin/moderation','/admin/stats','/admin/site-content','/admin/posts','/search','/board/'+slug,'/board/'+slug+'/write','/polls'];
  let tested=0;
  for(const mode of ['dark','light']){
   await nav('/admin/settings');

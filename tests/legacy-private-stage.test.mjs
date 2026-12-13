@@ -15,7 +15,7 @@ import {loadReviewedImages,imageReviewRows,convertInlineImages,renderImageRehear
 import {runImageIntake} from '../scripts/legacy-image-intake.mjs';
 import {runMigrationBundle} from '../scripts/legacy-migration-bundle.mjs';
 import {runBundleR2} from '../scripts/legacy-bundle-r2.mjs';
-import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListSql,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchiveBody,archiveAdminSourceSql,archivePostListQuery,renderArchivePresentation,archiveInventorySql} from '../src/legacy-archive.ts';
+import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListSql,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchiveBody,archiveAdminSourceSql,archivePostListQuery,renderArchivePresentation} from '../src/legacy-archive.ts';
 import {navSql,groupsSql} from '../src/page-data.ts';
 import {restoreLegacyPresentation,legacySourceLocation} from '../src/legacy-presentation.ts';
 import {searchQuery} from '../src/search.ts';
@@ -262,8 +262,6 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.ok(!target.prepare(latestCommentsSql).all(501,0,0).some(x=>x.post_id===secret.id));
  assert.ok(target.prepare(latestPostsSql).all(501,0,0).some(x=>x.id===pub.id));
  assert.ok(!target.prepare(latestPostsSql).all(501,0,0).some(x=>x.id===secret.id));
- const inventory=target.prepare(archiveInventorySql).all(1);
- assert.equal(inventory.length,1);assert.equal(inventory[0].posts,2);assert.equal(inventory[0].comments,4);assert.equal(inventory[0].held_threads,1);assert.equal(inventory[0].files,1);assert.equal(inventory[0].images,1);assert.equal(inventory[0].missing,1);assert.equal(inventory[0].unresolved,1);assert.equal(target.prepare(archiveInventorySql).all(2).length,0);
  assert.equal(target.prepare(archivePublicPresentationSql).all(1,'patch',secret.id).length,0);
  assert.equal(target.prepare(archivePublicBodyImageSql).get(10,secret.id,image.id),undefined);
  assert.equal(target.prepare(archivePostReadSql).get(10,'patch',secret.id),undefined);

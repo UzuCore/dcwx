@@ -61,7 +61,7 @@ import {extraValues,extraForm,extraMarkup,type PostExtras} from './post-extras';
 import {homeConfig,validHomeConfig,HOME_KEYS,homeFeed,boardOrder,boardCandidatesSql,rankedOrderSql,boardSearchClause,DISCOVERY_WINDOW} from './discovery';
 import {boardListScope} from './board-list';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
-import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListQuery,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchivePresentation,archiveAdminSourceSql,archiveSourceBoardSql,archiveSourcePostSql,archiveInventorySql,type ArchiveInventoryRow,type ArchiveListMode,type ArchiveMediaRow,type PublishedArchiveBoard,type PublishedArchivePost} from './legacy-archive';
+import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListQuery,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchivePresentation,archiveAdminSourceSql,archiveSourceBoardSql,archiveSourcePostSql,type ArchiveListMode,type ArchiveMediaRow,type PublishedArchiveBoard,type PublishedArchivePost} from './legacy-archive';
 import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql} from './legacy-archive';
 import {legacySourceLocation,type LegacySourceBody} from './legacy-presentation';
 
@@ -1268,14 +1268,7 @@ app.post('/account/password',async c=>{
 });
 
 app.use('/admin/*',async(c,next)=>{if(!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);await next();});
-app.get('/admin/legacy-archive',async c=>{
- const v=viewer(c);if(!v||!isAdmin(c))return error(c,'관리자만 접근할 수 있습니다.',403);
- const rows=await all<ArchiveInventoryRow>(c,archiveInventorySql,v.id);
- const total=(key:'posts'|'comments'|'held_threads'|'files'|'images'|'missing'|'unresolved')=>rows.reduce((n,r)=>n+r[key],0);
- const sum='<p class="notice">이전 게시글 '+e(total('posts'))+'개 · 댓글 '+e(total('comments'))+'개 · 일반 첨부 '+e(total('files'))+'개 · 본문 이미지 '+e(total('images'))+'개 · 미확보 '+e(total('missing')+total('unresolved'))+'개</p>';
- return page(c,'이전 자료 검수',sum+table(['게시판','원본 ID','상태','글','댓글','비밀 스레드','첨부','본문 이미지','원본 누락','외부 미확보'],rows.map(r=>[link('/board/'+r.slug,r.name),e(r.source_board),r.live?'정상 운영':r.published?'읽기 전용 공개':'비공개',e(r.posts),e(r.comments),e(r.held_threads),e(r.files),e(r.images),e(r.missing),e(r.unresolved)]))+'<p class="muted">원본 자료 보존 집계입니다. 정상 운영 게시판의 새 글과 댓글은 일반 게시판과 동일하게 관리할 수 있습니다.</p>',200,true);
-});
-app.get('/admin/legacy-archive/:post/:media',async c=>{
+app.get('/admin/posts/:post/original-file/:media',async c=>{
  const v=viewer(c),post=idOf(c.req.param('post')),media=idOf(c.req.param('media'));
  if(!v||!isAdmin(c)||!post||!media||c.req.header('Sec-Fetch-Site')==='cross-site')return c.text('Not found',404);
  const f=await one<{name:string;bytes:number;object_key:string}>(c,liveArchiveAdminMediaSql,...liveArchiveArgs(c),post,media)??await one<{name:string;bytes:number;object_key:string}>(c,archiveMediaGetSql,v.id,post,media);

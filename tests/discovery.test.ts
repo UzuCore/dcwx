@@ -27,7 +27,7 @@ test('imported and newly uploaded attachments share one table without exposing h
  const locked=attachmentTable(attachmentRows([normal],originals,url,'fixture',{...guest,download:false}));
  assert.ok(!locked.includes('href=')&&locked.includes('new.txt'));
  const held=attachmentTable(attachmentRows([],originals,url,'fixture',{...guest,heldAdmin:true,postId:1}));
- assert.ok(held.includes('/admin/legacy-archive/1/7')&&!held.includes('/attachments/'));
+ assert.ok(held.includes('/admin/posts/1/original-file/7')&&!held.includes('/attachments/'));
 });
 
 test('public layout scopes navigation, board breadcrumbs and compact tables to community pages',()=>{

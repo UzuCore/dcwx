@@ -40,7 +40,7 @@ export type AdminNavItem=[string,string,string];
 export type AdminNavSection=[string,string,AdminNavItem[]];
 export const adminSections:AdminNavSection[]=[
  ['site','환경 설정',[['/admin/settings','기본 환경 설정','settings'],['/admin/home','메인 페이지 구성','home'],['/admin/mail','메일 연동','mail'],['/admin/social','소셜 로그인','lock'],['/admin/password-reset','비밀번호 찾기','lock']]],
- ['boards','게시판 관리',[['/admin/boards','게시판 설정','boards'],['/admin/groups','게시판 그룹','folder'],['/admin/board-policy','작성 정책','settings'],['/admin/posts','게시글 관리','post'],['/admin/posts?trash=1','휴지통','trash'],['/admin/legacy-archive','이전 자료 검수','audit']]],
+ ['boards','게시판 관리',[['/admin/boards','게시판 설정','boards'],['/admin/groups','게시판 그룹','folder'],['/admin/board-policy','작성 정책','settings'],['/admin/posts','게시글 관리','post'],['/admin/posts?trash=1','휴지통','trash']]],
  ['members','회원 관리',[['/admin/users','회원 목록','users'],['/admin/registration-policy','가입 정책','settings'],['/admin/profile-photos','프로필 사진','user'],['/admin/points','포인트 내역','points'],['/admin/point-expiry','포인트 유효기간','points'],['/admin/members-export','회원 내보내기','page']]],
  ['content','콘텐츠 관리',[['/admin/site-content','메뉴·배너·팝업·FAQ','page'],['/admin/polls','설문 관리','stats'],['/staff/inquiries','1:1 문의','message']]],
  ['access','권한·보안',[['/admin/group-access','그룹 접근','lock'],['/admin/permissions','게시판 권한 비교','matrix'],['/admin/staff','위임 권한','shield'],['/admin/staff-menus','메뉴 위임','shield'],['/admin/staff-items','항목별 위임','shield'],['/admin/staff-board-display','게시판 표시 위임','shield'],['/admin/reports','신고 관리','report'],['/admin/moderation','스팸·금지어','shield']]],

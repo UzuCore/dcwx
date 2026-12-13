@@ -10,7 +10,7 @@ export function attachmentRows(files:readonly AttachmentListRow[],originals:read
  const edit=(path:string,description:string)=>'<details><summary>설명 수정</summary>'+form(path+'/description',csrf,input('설명','description',description,'text','maxlength="200"')+button('저장'))+'</details>'+form(path+'/delete',csrf,button('삭제'));
  const originalRows=originals.filter(f=>f.kind==='file'&&(!f.hidden||options.manageOriginal)).map(f=>{
   const path=url+'/archive/'+f.id;
-  const name=f.hidden?e(f.name)+' · 삭제됨':!f.available?e(f.name)+' · 원본 미확보':options.download?link(options.heldAdmin?'/admin/legacy-archive/'+options.postId+'/'+f.id:path,f.name):e(f.name);
+  const name=f.hidden?e(f.name)+' · 삭제됨':!f.available?e(f.name)+' · 원본 미확보':options.download?link(options.heldAdmin?'/admin/posts/'+options.postId+'/original-file/'+f.id:path,f.name):e(f.name);
   return [name+(f.description?'<p class="muted">'+e(f.description)+'</p>':''),f.bytes==null?'—':e(f.bytes.toLocaleString('ko-KR')+' B'),options.manageOriginal?(f.hidden?form(path+'/restore',csrf,button('복원')):edit(path,f.description||'')):''];
  });
  const normalRows=files.map(f=>{

@@ -104,7 +104,7 @@ try{
    const r=await worker.fetch(new Request('https://fixture.invalid'+path,{headers:{Cookie:guest}}),{DB},{waitUntil(){}});
    assert.ok([200,403,404].includes(r.status),path);await r.arrayBuffer();auditChecks++;
   }
-  for(const path of ['/admin/settings','/admin/storage','/admin/stats','/admin/permissions','/admin/legacy-archive','/admin/social','/admin/backup','/admin/moderation','/admin/posts','/admin/points','/admin/boards','/admin/users']){
+  for(const path of ['/admin/settings','/admin/storage','/admin/stats','/admin/permissions','/admin/social','/admin/backup','/admin/moderation','/admin/posts','/admin/points','/admin/boards','/admin/users']){
    await get(path,guest,403);await get(path,admin,200);
   }
  }
