@@ -193,6 +193,11 @@ td button:hover{background:var(--cb-table-button-hover)}
 .tox.tox-tinymce .tox-editor-header,.tox.tox-tinymce .tox-toolbar-overlord,.tox.tox-tinymce .tox-toolbar__primary,.tox.tox-tinymce .tox-toolbar,.tox.tox-tinymce .tox-statusbar{background:var(--cb-raised)!important;border-color:var(--cb-line-strong)!important}
 .tox.tox-tinymce .tox-tbtn--select{background:var(--cb-input)}
 .tox.tox-tinymce .tox-tbtn:hover{background:var(--cb-editor-hover)}
+.tox.tox-tinymce .tox-statusbar{min-height:26px}
+.tox.tox-tinymce .tox-statusbar__text-container{align-items:center;height:auto;min-width:0}
+.tox.tox-tinymce .tox-statusbar__path{min-width:0;overflow:hidden;align-items:center}
+.tox.tox-tinymce .tox-statusbar__right-container{align-items:center;flex-shrink:0}
+.tox.tox-tinymce .tox-statusbar__wordcount{min-height:0;height:auto;padding:0;line-height:1.3;white-space:nowrap}
 .site-banners{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));margin-bottom:24px}
 .site-banner p,.site-popup p{white-space:pre-wrap;overflow-wrap:anywhere}
 .site-popup{position:fixed;inset:auto var(--cb-gutter) var(--cb-gutter) auto;max-width:min(420px,calc(100% - 2 * var(--cb-gutter)));width:420px;max-height:60dvh;overflow:auto;margin:0;padding:18px;border:1px solid var(--cb-line-strong);border-radius:12px;background:var(--cb-raised);color:var(--cb-text);box-shadow:0 12px 38px var(--cb-shadow);z-index:30}
@@ -421,7 +426,7 @@ html[data-ui="public"] .page-heading .crumb{font-size:12px;margin-bottom:7px;ali
 html[data-ui="public"] .page-heading h1{font-size:clamp(21px,1.7vw,27px);line-height:1.4;margin:0;padding:0;border:0;font-weight:750;letter-spacing:-.4px}
 html[data-ui="public"] main h2{font-size:16px;margin:var(--cb-section-gap) 0 11px}
 html[data-ui="public"] main h3{font-size:14px}
-html[data-ui="public"] main button,html[data-ui="public"] main .btn{min-height:34px;padding:7px 13px;font-weight:600}
+html[data-ui="public"] main button:where(:not(.tox *)),html[data-ui="public"] main .btn:where(:not(.tox *)){min-height:34px;padding:7px 13px;font-weight:600}
 html[data-ui="public"] main :is(input,select,textarea){border-radius:4px}
 html[data-ui="public"] main label{font-size:13px;font-weight:600;margin:13px 0}
 html[data-ui="public"] main label :is(input,select,textarea){font-weight:400}

@@ -158,6 +158,18 @@ try{
  assert.equal(init.version,'8.11.1');assert.equal(init.language,'ko-KR');assert.equal(init.readonly,false);assert.ok(init.status.includes('8.11.1'));
  assert.equal(await evalJS("tinymce.get('cb-post-body').options.get('skin')"),'oxide');
  assert.ok(await evalJS("[].concat(tinymce.get('cb-post-body').options.get('content_css')).includes('default')"));
+ // Global community button geometry must not clip TinyMCE's statusbar.
+ await evalJS("tinymce.get('cb-post-body').setContent('<p>One two three four five</p>')");
+ const countBounds="(()=>{const e=tinymce.get('cb-post-body').getContainer(),s=e.querySelector('.tox-statusbar'),w=e.querySelector('.tox-statusbar__wordcount');if(!s||!w||!w.textContent.trim())return null;const r=s.getBoundingClientRect(),b=w.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(w);const t=range.getBoundingClientRect();return {ok:t.height>0&&t.top>=r.top&&t.bottom<=r.bottom&&t.left>=r.left&&t.right<=r.right&&b.top>=r.top&&b.bottom<=r.bottom&&b.right<=r.right&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,bar:r.height,button:b.height,text:t.height}})()";
+ for(const width of [320,390,768,1366,1920]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+  await waitFor('innerWidth==='+width);
+  const bounds=await waitFor(countBounds);
+  assert.ok(bounds.ok,'Word count clipped at '+width+'px '+JSON.stringify(bounds));
+  console.log('PASS statusbar word count fully visible '+width+'px '+JSON.stringify(bounds));
+  if(width===390||width===1366)await captureUi('editor-status-'+width);
+ }
+ await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
  await captureUi('editor');
  console.log('PASS TinyMCE '+init.version+' Korean toolbar initialized');
  await evalJS("(()=>{const e=tinymce.get('cb-post-body');e.setContent('<p><strong>Browser QA format</strong></p>');document.querySelector('input[name=title]').value='Browser QA editor';document.querySelector('form[action=\"/board/free/write\"]').requestSubmit();return true;})()");

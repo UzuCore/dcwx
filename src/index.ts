@@ -62,7 +62,7 @@ import {homeConfig,validHomeConfig,HOME_KEYS,homeFeed,boardOrder,boardCandidates
 import {boardListScope} from './board-list';
 import {memberExtraFilters,pointFilters,pointPageTotals,operationBudgets,maintenanceHealth,type OperationRow} from './admin-insights';
 import {archiveMediaListSql,archiveMediaGetSql,archiveBoardReadSql,archivePostListQuery,archivePostReadSql,archivePublicMediaSql,archivePublicImageSql,archivePublicPresentationSql,archivePublicBodyImageSql,archiveAdminBodyImageSql,archiveFilesOnly,renderArchivePresentation,archiveAdminSourceSql,archiveSourceBoardSql,archiveSourcePostSql,type ArchiveListMode,type ArchiveMediaRow,type PublishedArchiveBoard,type PublishedArchivePost} from './legacy-archive';
-import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql} from './legacy-archive';
+import {liveArchivePresentationSql,liveArchiveSourceSql,liveArchiveMediaSql,liveArchiveBodyImageSql,liveArchiveInlineSql,liveArchiveSourceBoardSql,liveArchiveSourcePostSql,liveArchiveAdminMediaSql,liveMovedPostSql} from './legacy-archive';
 import {legacySourceLocation,type LegacySourceBody} from './legacy-presentation';
 
 export type Bindings=ChallengeConfig & MailConfig & SocialConfig & {DB:D1Database;ASSETS:Fetcher;FILES:R2Bucket;DEVELOPMENT_PREVIEW?:string;EDITOR_GPL?:string;EDITOR_PRIVATE?:string};
@@ -653,7 +653,7 @@ app.get('/online',async c=>{
 });
 app.get('/board/:slug/post/:id',async c=>{
  const {board:b}=await pageFrame(c,false,c.req.param('slug'));if(!b)return publishedArchiveDetail(c);if(!allow(c,b.list_level)||!allow(c,b.read_level))return error(c,'읽기 권한이 없습니다.',403);
- const p=await findPost(c,b,idOf(c.req.param('id')),true);if(!p)return error(c,'게시글이 없습니다.',404);
+ const p=await findPost(c,b,idOf(c.req.param('id')),true);if(!p){const moved=await one<{slug:string;id:number}>(c,liveMovedPostSql,...liveArchiveArgs(c),b.slug,idOf(c.req.param('id')));if(moved&&moved.slug!==b.slug)return c.redirect('/board/'+moved.slug+'/post/'+moved.id,302);return error(c,'게시글이 없습니다.',404);}
  if(!p.read_unlocked)return page(c,p.title,purchaseForm(c,'/board/'+b.slug+'/post/'+p.id,'read',p.read_cost)+link('/board/'+b.slug,'목록','btn secondary'));
  const url='/board/'+b.slug+'/post/'+p.id;
  const showViews=(await settings(c)).post_views_enabled==='1'&&!p.secret&&b.list_level===0&&b.read_level===0&&(!b.read_cost||(await settings(c)).points_enabled!=='1');
@@ -1026,7 +1026,11 @@ app.get('/archive-image/:post/:mid',async c=>{
 app.get('/board/:slug/post/:id/attachments/:aid',async c=>{
  const f=await one<DownloadRow>(c,downloadReadSql,viewer(c)?.id??0,isAdmin(c)?1:0,level(c),c.req.param('slug'),idOf(c.req.param('id')),idOf(c.req.param('aid')));
  if(!f||f.failure==='board')return error(c,'다운로드 권한이 없습니다.',403);
- if(f.failure==='post')return error(c,'게시글이 없습니다.',404);
+ if(f.failure==='post'){
+  const moved=await one<{slug:string;id:number}>(c,liveMovedPostSql,...liveArchiveArgs(c),c.req.param('slug'),idOf(c.req.param('id')));
+  if(moved&&moved.slug!==c.req.param('slug'))return c.redirect('/board/'+moved.slug+'/post/'+moved.id+'/attachments/'+idOf(c.req.param('aid')),302);
+  return error(c,'게시글이 없습니다.',404);
+ }
  if(f.failure==='download')return error(c,'첨부파일 이용 승인이 필요합니다.',403);
  if(f.failure||f.id===null||f.post_id===null||f.object_key===null||f.name===null||f.bytes===null)return error(c,'첨부파일이 없습니다.',404);
  if(!c.env.FILES)return error(c,'파일 저장소가 연결되지 않았습니다.',500);
