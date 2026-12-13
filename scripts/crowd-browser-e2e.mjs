@@ -69,7 +69,7 @@ try{
  await delay(100);const stopped=await frames();await delay(300);check('pause stops canvas rendering',stopped===await frames());
  const stoppedHeader=await headerShots();await delay(300);check('pause also stops header walkers',JSON.stringify(stoppedHeader)===JSON.stringify(await headerShots()));
  const savedHeader=await ev("JSON.parse(sessionStorage.getItem('cb-crowd-header-v1'))");
- check('header walker state stored independently',savedHeader.length===2&&savedHeader.every(r=>r.length>=1&&r.length<=3&&r.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.phase))));
+ check('header walker state stored independently',savedHeader.length===2&&savedHeader.every(r=>r.length>=1&&r.length<=4&&r.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.phase))));
  const saved=await ev("JSON.parse(sessionStorage.getItem('cb-crowd-state-v1'))");
  check('per-tab state contains black shirts, caps and poses',saved.length===2&&saved.every(rows=>rows.length>=2&&rows.some(p=>p.shirt===0)&&rows.some(p=>p.color===1)&&rows.every(p=>(p.shirt===null||p.shirt===0)&&Number.isFinite(p.x)&&Number.isFinite(p.phase)&&Number.isFinite(p.heading))));
  const shadowImages=await gutterShots();
@@ -126,7 +126,7 @@ try{
  // Seed nearby walkers for a deterministic conversation fixture. All other
  // visual tests above use the ordinary randomized roster.
  const headerSeed=JSON.stringify(headerRects.map(r=>({w:r.width,h:r.height})));
- const conversationSeed=await call('Page.addScriptToEvaluateOnNewDocument',{source:"Math.random=()=>.1;try{const k='cb-crowd-state-v1',v=JSON.parse(sessionStorage.getItem(k));if(v){for(const a of v){a.forEach((p,i)=>{p.x=i<2?.45+i*.065:.72;p.y=i<2?.5:.10+i*.058;p.angle=i===0?0:Math.PI;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8})}sessionStorage.setItem(k,JSON.stringify(v))}const hk='cb-crowd-header-v1',hv=JSON.parse(sessionStorage.getItem(hk));if(hv){const rects="+headerSeed+";hv.forEach((a,j)=>a.forEach((p,i)=>{p.x=.5+(i===0?-12:i===1?12:80)/rects[j].w;p.y=(rects[j].h-24)/rects[j].h;p.angle=i===0?0:Math.PI;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8}));sessionStorage.setItem(hk,JSON.stringify(hv))}}catch{}"});
+ const conversationSeed=await call('Page.addScriptToEvaluateOnNewDocument',{source:"Math.random=()=>.1;try{const k='cb-crowd-state-v1',v=JSON.parse(sessionStorage.getItem(k));if(v){for(const a of v){a.forEach((p,i)=>{p.x=i<4?.45+(i%2)*.065:.77;p.y=i<2?.5:i===2?.465:i===3?.535:.07+(i-4)*.036;p.angle=i===0?0:i===1?Math.PI:i===2?Math.PI/2:i===3?-Math.PI/2:0;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8})}sessionStorage.setItem(k,JSON.stringify(v))}const hk='cb-crowd-header-v1',hv=JSON.parse(sessionStorage.getItem(hk));if(hv){const rects="+headerSeed+";hv.forEach((a,j)=>a.forEach((p,i)=>{p.x=.5+(i===0?-12:i===1?12:80)/rects[j].w;p.y=(rects[j].h-24)/rects[j].h;p.angle=i===0?0:Math.PI;p.heading=p.angle;p.speed=18;p.amount=1;p.rest=0;p.until=8}));sessionStorage.setItem(hk,JSON.stringify(hv))}}catch{}"});
  await nav('/');await wait(ready3d);
  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:conversationSeed.identifier});
  const bubbleQuery=".crowd-talk-area[data-crowd-talk-area=left] .crowd-talk:not([hidden])";
@@ -136,9 +136,11 @@ try{
  await wait("document.querySelectorAll("+JSON.stringify(headerBubble)+").length===2");
  check('both header pairs converse inside the free rectangles',await ev("(()=>[...document.querySelectorAll("+JSON.stringify(headerBubble)+")].every(b=>{const r=b.getBoundingClientRect(),a=b.parentElement.getBoundingClientRect(),logo=document.querySelector('.brand').getBoundingClientRect();return r.left>=a.left&&r.right<=a.right&&r.top>=a.top&&r.bottom<=a.bottom&&(r.right<=logo.left||r.left>=logo.right)&&getComputedStyle(b).pointerEvents==='none'}))()"));
  const headerDialogue=()=>ev("JSON.stringify([...document.querySelectorAll("+JSON.stringify(headerBubble)+")].map(b=>[b.dataset.dots,b.dataset.speaker,b.style.transform]))");
- const stages=new Set(),speakers=new Set(),end=Date.now()+13000;
- while(Date.now()<end){const b=await bubbleState();if(!b)break;assert.equal(b.visible,b.dots);assert.ok(b.inside&&b.events==='none');stages.add(b.dots);speakers.add(b.speaker);if(stages.size===3&&speakers.size===2)break;await delay(75)}
- check('nearby walkers alternate speech bubbles with one two three dots',stages.size===3&&speakers.size===2);
+ await wait("document.querySelector("+JSON.stringify(bubbleQuery)+")?.dataset.members==='4'");
+ check('new nearby walkers join the existing group of four',await ev("document.querySelector("+JSON.stringify(bubbleQuery)+")?.dataset.members==='4'"));
+ const stages=new Set(),speakers=new Set(),end=Date.now()+24000;
+ while(Date.now()<end){const b=await bubbleState();if(!b)break;assert.equal(b.visible,b.dots);assert.ok(b.inside&&b.events==='none');stages.add(b.dots);speakers.add(b.speaker);if(stages.size===3&&speakers.size===4)break;await delay(75)}
+ check('nearby walkers alternate speech bubbles with one two three dots',stages.size===3&&speakers.size===4);
  await capture('conversation-1920');
  await ev("document.querySelector('[data-crowd-toggle]').click()");
  const stillBubble=await bubbleState(),stillHeader=await headerDialogue();await delay(350);check('speech bubble animation pauses with crowd',JSON.stringify(stillBubble)===JSON.stringify(await bubbleState()));

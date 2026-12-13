@@ -29,11 +29,11 @@
    for(const size of sides){
     c.width=c.height=size;ctx.imageSmoothingQuality='high';
     ctx.fillStyle='#ffffff';ctx.fillRect(0,0,size,size);
-    if(crop){const side=Math.min(image.width,image.height);ctx.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,size,size);}
+    if(crop){const side=Math.min(image.width,image.height);ctx.drawImage(image,(image.width-side)/2,(image.height-side)*(crop==='gallery'?.4:.5),side,side,0,0,size,size);}
     else{const ratio=size/Math.max(image.width,image.height),w=Math.max(1,Math.round(image.width*ratio)),h=Math.max(1,Math.round(image.height*ratio));ctx.drawImage(image,Math.floor((size-w)/2),Math.floor((size-h)/2),w,h);}
     // Keep the original profile photo behavior. Gallery derivatives prefer
     // resolution, then reduce quality and finally size to stay under 16 KiB.
-    for(const quality of crop?[.86,.65]:[.86,.72,.58,.45]){
+    for(const quality of crop===true?[.86,.65]:[.86,.72,.58,.45]){
      try{return imageOnly(c.toDataURL('image/webp',quality),maxBytes)}catch{}
     }
    }
@@ -45,7 +45,7 @@
  window.cbAttachThumbnail=async(file,response,uploadUrl,csrf)=>{
   if(!response.thumbnailEligible||!Number.isSafeInteger(response.id)||response.id<1)return false;
   try{
-   const thumb=await variant(file,16384,false,[384,320,256,128]);
+   const thumb=await variant(file,16384,'gallery',[384,320,256,128]);
    const r=await fetch(uploadUrl+'/'+response.id+'/thumbnail',{method:'POST',body:new URLSearchParams({csrf,thumbnail:thumb}),credentials:'same-origin'});
    return r.ok;
   }catch{return false;}

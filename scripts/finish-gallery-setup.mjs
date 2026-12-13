@@ -6,8 +6,8 @@ import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {inspectRaster} from '../src/images.ts';
 import {decodeThumbnail} from '../src/thumbnails.ts';
-const apply=process.argv.includes('--apply'),upgrade=process.argv.includes('--upgrade'),cfg='wrangler.preview.jsonc';
-if(process.argv.slice(2).some(v=>!['--apply','--upgrade'].includes(v)))throw Error('Usage: node --experimental-strip-types scripts/finish-gallery-setup.mjs [--upgrade] [--apply]');
+const apply=process.argv.includes('--apply'),recrop=process.argv.includes('--recrop'),upgrade=recrop||process.argv.includes('--upgrade'),cfg='wrangler.preview.jsonc';
+if(process.argv.slice(2).some(v=>!['--apply','--upgrade','--recrop'].includes(v)))throw Error('Usage: node --experimental-strip-types scripts/finish-gallery-setup.mjs [--upgrade|--recrop] [--apply]');
 const cli=resolve('node_modules/wrangler/bin/wrangler.js');
 const run=(exe,args)=>{const p=spawnSync(exe,args,{encoding:'utf8',windowsHide:true,timeout:90000,maxBuffer:8*1024*1024});if(p.status!==0||p.error)throw Error('Maintenance subprocess failed: '+(p.error?.code||p.status));return p.stdout};
 const d1=['d1','execute','cloudboard-db','--remote','--config',cfg];
@@ -18,22 +18,22 @@ const rows=query("SELECT a.id,a.post_id,a.object_key,a.bytes,a.image_mime,t.data
 if(rows.length>50)throw Error('Too many source images; review first');
 const temp=mkdtempSync(join(tmpdir(),'cb-gallery-setup-')),thumbs=[];
 try{
- const py="import base64,io,sys,warnings\nfrom PIL import Image,ImageOps\nImage.MAX_IMAGE_PIXELS=16777216\nwarnings.simplefilter('error',Image.DecompressionBombWarning)\nwith Image.open(sys.argv[1]) as source:\n if source.format not in ('PNG','JPEG','WEBP') or max(source.size)>4096: raise ValueError('unsupported source')\n image=ImageOps.exif_transpose(source).convert('RGBA')\n for side in (384,320,256,128):\n  ratio=side/max(image.size)\n  w,h=[max(1,round(v*ratio)) for v in image.size]\n  scaled=image.resize((w,h),Image.Resampling.LANCZOS)\n  canvas=Image.new('RGB',(side,side),'white')\n  canvas.paste(scaled,((side-w)//2,(side-h)//2),scaled.getchannel('A'))\n  for quality in (86,72,58,45):\n   out=io.BytesIO()\n   canvas.save(out,'WEBP',quality=quality,method=4)\n   if len(out.getvalue())<=16384:\n    print(base64.b64encode(out.getvalue()).decode('ascii'))\n    sys.exit(0)\n raise ValueError('thumbnail exceeds storage cap')";
+ const py="import base64,io,sys,warnings\nfrom PIL import Image,ImageOps\nImage.MAX_IMAGE_PIXELS=16777216\nwarnings.simplefilter('error',Image.DecompressionBombWarning)\nwith Image.open(sys.argv[1]) as source:\n if source.format not in ('PNG','JPEG','WEBP') or max(source.size)>4096: raise ValueError('unsupported source')\n image=ImageOps.exif_transpose(source).convert('RGBA')\n for side in (384,320,256,128):\n  scaled=ImageOps.fit(image,(side,side),Image.Resampling.LANCZOS,centering=(0.5,0.4))\n  canvas=Image.new('RGB',(side,side),'white')\n  canvas.paste(scaled,(0,0),scaled.getchannel('A'))\n  for quality in (86,72,58,45):\n   out=io.BytesIO()\n   canvas.save(out,'WEBP',quality=quality,method=4)\n   if len(out.getvalue())<=16384:\n    print(base64.b64encode(out.getvalue()).decode('ascii'))\n    sys.exit(0)\n raise ValueError('thumbnail exceeds storage cap')";
  for(const a of rows){
   if(!Number.isSafeInteger(a.id)||!Number.isSafeInteger(a.post_id)||!Number.isSafeInteger(a.bytes)||!/^legacy-image\/[a-f0-9]{64}$/.test(a.object_key))throw Error('Unexpected original attachment');
   const previous=a.old_thumbnail?decodeThumbnail(a.old_thumbnail):null;
   const previousSide=previous?inspectRaster(previous)?.width??0:0;
-  if(upgrade&&previousSide>=384)continue;
+  if(upgrade&&!recrop&&previousSide>=384)continue;
   const file=join(temp,'original-'+a.id);
   run(process.execPath,[cli,'r2','object','get','cloudboard-files/'+a.object_key,'--file',file,'--remote','--config',cfg]);
   if(statSync(file).size!==a.bytes)throw Error('Original length mismatch');
   const data=run('python',['-c',py,file]).trim(),bytes=decodeThumbnail(data);
   if(!bytes)throw Error('Invalid derivative');
   const side=inspectRaster(bytes)?.width??0;
-  if(upgrade&&side<=previousSide)continue;
+  if(upgrade&&!recrop&&side<=previousSide)continue;
   thumbs.push({...a,data,thumbnail_bytes:bytes.length,side,previousSide});
  }
- console.log(JSON.stringify({mode:apply?'apply':'dry-run',upgrade,board:b.slug,original_download_level:b.download_level,source_images:thumbs.length,thumbnail_bytes:thumbs.reduce((n,x)=>n+x.thumbnail_bytes,0),sizes:thumbs.map(x=>({from:x.previousSide,to:x.side,bytes:x.thumbnail_bytes}))}));
+ console.log(JSON.stringify({mode:apply?'apply':'dry-run',upgrade,recrop,board:b.slug,original_download_level:b.download_level,source_images:thumbs.length,thumbnail_bytes:thumbs.reduce((n,x)=>n+x.thumbnail_bytes,0),sizes:thumbs.map(x=>({from:x.previousSide,to:x.side,bytes:x.thumbnail_bytes}))}));
  if(!apply)process.exitCode=0;
  else if(thumbs.length||!upgrade){
   const q=s=>"'"+String(s).replaceAll("'","''")+"'";

@@ -8,17 +8,17 @@ import {runInNewContext} from 'node:vm';
 const source=readFileSync(new URL('../public/crowd.js',import.meta.url),'utf8');
 const start=source.indexOf(' function createTalk(side){'),end=source.indexOf('\n const colors=[',start);
 assert.ok(start>=0&&end>start);
-function fixture(side,roll,fraction){
+function fixture(side,roll){
  const createElement=()=>({dataset:{},style:{},children:[],hidden:false,appendChild(x){this.children.push(x);return x},setAttribute(){},remove(){this.removed=true}});
  const layer=createElement(),math=Object.create(Math);
- let draws=0;math.random=()=>draws++%2===0?roll:fraction;
+ math.random=()=>roll;
  const createTalk=runInNewContext(source.slice(start,end)+'\ncreateTalk',{document:{createElement},layer,Math:math,random:(a,b)=>a+math.random()*(b-a),clamp:(v,a,b)=>Math.max(a,Math.min(b,v))});
  const talk=createTalk(side),area=layer.children[0],people=[{x:60,y:85,scale:1},{x:84,y:85,scale:1}];
  return {talk,area,people,bubble:area.children[0]};
 }
-for(const [label,roll,fraction,duration] of [['brief',.1,.5,5.5],['normal',.6,.5,14],['long',.85,.5,30],['extended',.99,.5,50],['near one minute',.99,.99999,59.9998]]){
+for(const [label,roll,duration] of [['minimum',0,5],['normal',.5,12.5],['near maximum',.99999,19.99985]]){
  test('conversation duration: '+label,()=>{
-  const {talk,people,bubble}=fixture(2,roll,fraction);
+  const {talk,people,bubble}=fixture(2,roll);
   assert.equal(talk.step(people,.05).size,2);
   talk.draw(180,115);assert.equal(bubble.hidden,false);
   for(let i=0;i<100;i++)assert.equal(talk.step(people,0).size,2);
@@ -31,7 +31,7 @@ for(const [label,roll,fraction,duration] of [['brief',.1,.5,5.5],['normal',.6,.5
  });
 }
 test('header bubbles use a bounded, scroll-following overlay and release cleanly',()=>{
- const {talk,area,people,bubble}=fixture(3,.1,.5);
+ const {talk,area,people,bubble}=fixture(3,.1);
  assert.equal(area.dataset.crowdTalkArea,'header-right');assert.equal(area.hidden,true);assert.equal(area.children.length,1);
  talk.position({x:400,y:20,w:180,h:115},true);
  assert.equal(area.hidden,false);assert.deepEqual(area.style,{left:'400px',top:'20px',width:'180px',height:'115px'});
@@ -42,4 +42,45 @@ test('header bubbles use a bounded, scroll-following overlay and release cleanly
  assert.equal(talk.step([people[0]],0).size,0);
  talk.draw(180,115);assert.equal(bubble.hidden,true);
  talk.dispose();assert.equal(area.removed,true);
+});
+
+test('two walkers accept a third and fourth, take turns and stop within 20s',()=>{
+ const {talk,people,bubble}=fixture(0,.99999);
+ const c={x:135,y:85,scale:1},d={x:195,y:85,scale:1},e={x:255,y:85,scale:1};
+ people.push(c,d,e);
+ assert.equal(talk.step(people,.05).size,2);
+ c.x=102;assert.equal(talk.step(people,.05).size,3);
+ d.x=120;assert.equal(talk.step(people,.05).size,4);
+ e.x=132;assert.equal(talk.step(people,.05).size,4);
+ talk.draw(180,115);assert.equal(bubble.dataset.members,'4');
+ const spoken=new Set([bubble.dataset.speaker]);
+ for(let i=0;i<4;i++){talk.step(people,1.2);talk.draw(180,115);spoken.add(bubble.dataset.speaker)}
+ assert.equal(spoken.size,4);
+ assert.equal(talk.step(people,15.1).size,0);
+ talk.draw(180,115);assert.equal(bubble.hidden,true);
+});
+test('late joining extends a short conversation without exceeding 20 seconds',()=>{
+ const {talk,people,bubble}=fixture(2,0);
+ assert.equal(talk.step(people,.05).size,2);
+ talk.step(people,4.8);
+ people.push({x:108,y:85,scale:1});
+ assert.equal(talk.step(people,.05).size,3);
+ talk.draw(180,115);assert.equal(bubble.dataset.members,'3');
+ assert.equal(talk.step(people,3).size,3);
+ assert.equal(talk.step(people,.7).size,0);
+});
+test('two nearby pairs may merge into one group but distant groups stay separate',()=>{
+ const {talk,people,bubble,area}=fixture(0,.5);
+ const c={x:140,y:85,scale:1},d={x:164,y:85,scale:1};people.push(c,d);
+ assert.equal(talk.step(people,.05).size,4);talk.draw(200,115);
+ assert.equal(bubble.dataset.members,'2');assert.equal(area.children[1].hidden,false);
+ c.x=102;d.x=126;assert.equal(talk.step(people,.05).size,4);talk.draw(200,115);
+ assert.equal(bubble.dataset.members,'4');assert.equal(area.children[1].hidden,true);
+});
+test('removed group members are released while remaining participants keep talking',()=>{
+ const {talk,people,bubble}=fixture(2,.5);
+ people.push({x:108,y:85,scale:1});
+ assert.equal(talk.step(people,.05).size,3);people.pop();
+ assert.equal(talk.step(people,0).size,2);talk.draw(180,115);
+ assert.equal(bubble.dataset.members,'2');
 });

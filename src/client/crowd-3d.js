@@ -90,7 +90,7 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
   const groundHalfH=halfH/vertical;
   world.floor.scale.set(halfW*2+4,groundHalfH*2+4,1);
   fitCrowdShadow(world.sun,halfW,groundHalfH);
-  const count=world.header?(w<100||h<88?0:clamp(Math.round(w*h/18000),w>=128?2:1,3)):(w<64||h<180?0:clamp(Math.round(w*h/30000),2,12));
+  const count=world.header?(w<100||h<88?0:w>=300?4:w>=210?3:w>=128?2:1):(w<64||h<180?0:clamp(Math.round(w*h/30000),2,12));
   while(world.people.length>count){const p=world.people.pop();world.scene.remove(p.group);p.dispose()}
   for(const p of world.people){const margin=marginFor(world,p.scale);p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,footMin(world,p.scale),footMax(world,p.scale));place(world,p)}
   while(world.people.length<count){const p=makeWalker(world,world.people.length,count);world.people.push(p);place(world,p)}

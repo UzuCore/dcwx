@@ -189,6 +189,9 @@ try{
   const galleryPost=await waitFor("Array.from(document.querySelectorAll('a')).find(a=>a.textContent==='QA expiry second')?.getAttribute('href')");
   await call('Page.navigate',{url:base+galleryPost+'/edit'});
   await waitFor("document.readyState==='complete'&&document.querySelector('[data-compose-panel]')&&typeof window.cbAttachThumbnail==='function'");
+  const cropCheck=await evalJS("(async()=>{const out=[];for(const [w,h] of [[800,200],[200,800],[384,384]]){const c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d');ctx.fillStyle='#bd3926';ctx.fillRect(0,0,w,h);const blob=await new Promise(r=>c.toBlob(r,'image/png'));const file=new File([blob],'fixture.png',{type:'image/png'}),data=await window.cbRasterVariant(file,16384,'gallery',[384,320,256,128]);const image=new Image();image.src='data:image/webp;base64,'+data;await image.decode();const d=document.createElement('canvas');d.width=d.height=image.naturalWidth;const g=d.getContext('2d');g.drawImage(image,0,0);const pixels=[[0,0],[d.width-1,0],[0,d.height-1],[d.width-1,d.height-1]].map(([x,y])=>Array.from(g.getImageData(x,y,1,1).data));out.push(image.naturalWidth===384&&image.naturalHeight===384&&pixels.every(([r,g,b])=>r>140&&g<100&&b<100))}return out.every(Boolean)})()");
+  assert.ok(cropCheck,'landscape, portrait and square thumbnails all fill the square without letterboxing');
+  console.log('PASS browser crop fills fixed square for three source aspect ratios');
   const dom=await call('DOM.getDocument'),file=await call('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'[data-compose-file]'});
   await call('DOM.setFileInputFiles',{nodeId:file.nodeId,files:[source]});
   await waitFor("Array.from(document.querySelectorAll('[data-compose-list] li')).some(x=>x.textContent.includes('synthetic-photo.webp'))");
@@ -200,10 +203,10 @@ try{
   for(const width of [1920,1366,768,390,320]){
    await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
    await waitFor('innerWidth==='+width);
-   const grid=await evalJS("(()=>{const l=document.querySelector('.gallery-list'),i=l.querySelector('.gallery-preview'),r=i.getBoundingClientRect();return {cols:getComputedStyle(l).gridTemplateColumns.split(' ').length,w:r.width,h:r.height,ok:document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&getComputedStyle(i).objectFit==='contain'}})()");
-   assert.equal(grid.cols,width<=480?1:width<=850?2:3);
-   assert.ok(grid.ok&&grid.w>=250&&Math.abs(grid.w-grid.h)<2);
-   console.log('PASS enlarged gallery '+width+'px '+grid.cols+' columns '+Math.round(grid.w)+'px');
+   const grid=await evalJS("(()=>{const l=document.querySelector('.gallery-list'),i=l.querySelector('.gallery-preview'),r=i.getBoundingClientRect();return {cols:getComputedStyle(l).gridTemplateColumns.split(' ').length,w:r.width,h:r.height,ok:document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&getComputedStyle(i).objectFit==='cover'}})()");
+   assert.equal(grid.cols,width<=360?1:width<=640?2:width<=850?3:4);
+   assert.ok(grid.ok&&grid.w>=130&&Math.abs(grid.w-grid.h)<2);
+   console.log('PASS uniform gallery '+width+'px '+grid.cols+' columns '+Math.round(grid.w)+'px');
    if(width===1366||width===390)await captureUi('gallery-'+width);
   }
   await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});

@@ -25,7 +25,7 @@ export function mountMemberExtraRoutes(app:Hono<{Bindings:Bindings;Variables:Var
  app.get('/account/photo',async c=>{
   if(!uid(c))return error(c,'로그인이 필요합니다.',403);
   const p=await one(c,'SELECT user_id FROM profile_photos WHERE user_id=?',uid(c));
-  const upload='<form method="post" action="/account/photo" data-profile-photo><input type="hidden" name="csrf" value="'+e(token(c))+'"><label>이미지 선택<input type="file" accept="image/png,image/jpeg,image/webp"></label><input type="hidden" name="photo" value=""><img class="profile-photo" width="96" height="96" alt="새 사진 미리보기" hidden><p role="status" aria-live="polite"></p><button type="submit" disabled>사진 저장</button></form><script src="/raster-variant.js?v=2" defer></script><script src="/profile-photo.js?v=2" defer></script>';
+  const upload='<form method="post" action="/account/photo" data-profile-photo><input type="hidden" name="csrf" value="'+e(token(c))+'"><label>이미지 선택<input type="file" accept="image/png,image/jpeg,image/webp"></label><input type="hidden" name="photo" value=""><img class="profile-photo" width="96" height="96" alt="새 사진 미리보기" hidden><p role="status" aria-live="polite"></p><button type="submit" disabled>사진 저장</button></form><script src="/raster-variant.js?v=3" defer></script><script src="/profile-photo.js?v=2" defer></script>';
   return page(c,'프로필 사진',(p?photoMarkup(uid(c)): '<p class="muted">등록한 사진이 없습니다.</p>')+upload+(p?form('/account/photo/delete',token(c),button('사진 삭제')):'')+'<p class="muted">구글 로그인 시 저장된 사진이 없으면 구글 프로필을 자동 등록합니다. 사진을 삭제하면 자동 등록하지 않습니다. 직접 선택한 사진의 원본은 서버로 전송하지 않습니다. 브라우저에서 중앙을 잘라 128 × 128 WebP로 변환합니다. 공개 프로필을 활성화하면 사진도 공개되며 비공개·차단·탈퇴 상태에서는 다른 이용자가 볼 수 없습니다.</p>'+link('/account','회원정보','btn secondary'));
  });
  app.post('/account/photo',async c=>{

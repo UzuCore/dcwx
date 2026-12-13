@@ -25,7 +25,7 @@
    return v.map(a=>Array.isArray(a)&&a.length<=limit?a.map(validWalker).filter(Boolean):[]);
   }catch{return [[],[]]}
  }
- const readState=()=>[...readPair(stateKey,12),...readPair(headerStateKey,3)];
+ const readState=()=>[...readPair(stateKey,12),...readPair(headerStateKey,4)];
  let roster=readState();
  function remember(){
   if(threeWorld)roster=threeWorld.snapshot();
@@ -74,7 +74,7 @@
    }
   }
  }
- // One small speech bubble per close pair. Both renderers share the same
+ // One small speech bubble per close group. Both renderers share the same
  // proximity, duration and cooldown rules; no separate timer or requests.
  function createTalk(side){
   const header=side>=2,limit=header?1:2;
@@ -86,16 +86,21 @@
    area.appendChild(b);return b;
   });
   layer.appendChild(area);
-  const cooldown=new WeakMap(),headings=new Map(),pairs=[];
+  const cooldown=new WeakMap(),headings=new Map(),groups=[];
   let clock=0;
   const distance=(a,b)=>Math.hypot(a.x-b.x,(a.y-b.y)*1.25);
-  // Most conversations are brief; occasional longer chats keep the
-  // background from looking like a repetitive loop. Time is active
-  // animation time, so paused/hidden frames do not consume it.
-  function duration(){
-   const roll=Math.random();
-   return roll<.45?random(3,8):roll<.75?random(8,20):roll<.95?random(20,40):random(40,60);
+  const diameter=members=>Math.max(0,...members.flatMap((a,i)=>members.slice(i+1).map(b=>distance(a,b))));
+  const duration=()=>random(5,20);
+  const ready=p=>(cooldown.get(p)??0)<=clock;
+  function release(p){cooldown.set(p,clock+8)}
+  // A new participant must be near someone in the conversation without
+  // overlapping anyone or stretching the group across the scene.
+  function canJoin(g,p){
+   if(g.members.length>=4||g.elapsed>=18||!ready(p))return false;
+   const ds=g.members.map(m=>distance(m,p));
+   return Math.min(...ds)>=12&&Math.min(...ds)<=30&&Math.max(...ds)<=66;
   }
+  function extend(g){g.duration=Math.min(20,Math.max(g.duration,g.elapsed+g.members.length*1.2))}
   function position(r,visible){
    if(!header)return;
    area.hidden=!visible;
@@ -106,49 +111,78 @@
   }
   function step(people,dt){
    clock+=dt;headings.clear();
-   for(let i=pairs.length-1;i>=0;i--){
-    const p=pairs[i];p.elapsed+=dt;
-    if(!people.includes(p.a)||!people.includes(p.b)||p.elapsed>=p.duration||distance(p.a,p.b)>43){
-     cooldown.set(p.a,clock+8);cooldown.set(p.b,clock+8);pairs.splice(i,1);
+   for(let i=groups.length-1;i>=0;i--){
+    const g=groups[i];g.elapsed+=dt;
+    for(const p of g.members)if(!people.includes(p))release(p);
+    g.members=g.members.filter(p=>people.includes(p));
+    if(g.members.length<2||g.elapsed>=g.duration||diameter(g.members)>(g.members.length===2?43:76)){
+     g.members.forEach(release);groups.splice(i,1);
     }
    }
-   const busy=new Set(pairs.flatMap(p=>[p.a,p.b]));
-   if(dt>0&&pairs.length<limit){
-    // Pick the closest available neighbors; don't interrupt a pair twice.
-    const candidates=[];
-    for(let i=0;i<people.length;i++)for(let j=i+1;j<people.length;j++){
-     const a=people[i],b=people[j];
-     if(busy.has(a)||busy.has(b)||(cooldown.get(a)??0)>clock||(cooldown.get(b)??0)>clock)continue;
-     const d=distance(a,b);if(d>=12&&d<=30)candidates.push({a,b,d});
+   const busy=new Set(groups.flatMap(g=>g.members));
+   if(dt>0){
+    // Prefer joining a conversation over starting a competing pair.
+    const joinNearby=()=>{
+     for(const p of people){
+      if(busy.has(p)||!ready(p))continue;
+      const candidate=groups.filter(g=>canJoin(g,p)).sort((a,b)=>Math.min(...a.members.map(m=>distance(m,p)))-Math.min(...b.members.map(m=>distance(m,p))))[0];
+      if(candidate){candidate.members.push(p);busy.add(p);extend(candidate)}
+     }
+    };
+    if(groups.length)joinNearby();
+    if(groups.length<limit){
+     const candidates=[];
+     for(let i=0;i<people.length;i++)for(let j=i+1;j<people.length;j++){
+      const a=people[i],b=people[j];if(busy.has(a)||busy.has(b)||!ready(a)||!ready(b))continue;
+      const d=distance(a,b);if(d>=12&&d<=30)candidates.push({a,b,d});
+     }
+     candidates.sort((a,b)=>a.d-b.d);
+     for(const {a,b} of candidates){
+      if(groups.length>=limit)break;
+      if(busy.has(a)||busy.has(b))continue;
+      groups.push({members:[a,b],elapsed:0,duration:duration()});busy.add(a);busy.add(b);
+      joinNearby();
+     }
     }
-    candidates.sort((a,b)=>a.d-b.d);
-    for(const {a,b} of candidates){
-     if(pairs.length>=limit)break;
-     if(busy.has(a)||busy.has(b))continue;
-     pairs.push({a,b,elapsed:0,duration:duration()});busy.add(a);busy.add(b);
+    // If two groups approach during resize or layout changes, merge only
+    // when all members fit within a single four-person conversation.
+    if(groups.length===2){
+     const [a,b]=groups,combined=[...a.members,...b.members];
+     const gap=Math.min(...a.members.flatMap(p=>b.members.map(q=>distance(p,q))));
+     if(combined.length<=4&&gap>=12&&gap<=30&&diameter(combined)<=66&&Math.max(a.elapsed,b.elapsed)<18){
+      a.duration=Math.min(20,Math.max(a.duration,b.duration));a.elapsed=Math.max(a.elapsed,b.elapsed);a.members=combined;extend(a);groups.pop();
+     }
     }
    }
-   for(const {a,b} of pairs){
-    const angle=Math.atan2((b.y-a.y)/.72,b.x-a.x);
-    headings.set(a,angle);headings.set(b,angle+Math.PI);
+   for(const g of groups){
+    const x=g.members.reduce((sum,p)=>sum+p.x,0)/g.members.length,y=g.members.reduce((sum,p)=>sum+p.y,0)/g.members.length;
+    const speaker=g.members[Math.floor(g.elapsed/1.2)%g.members.length];
+    for(const p of g.members){
+     // Everyone faces the current speaker; the speaker faces the group.
+     const target=p===speaker?{x,y}:speaker;
+     let dx=target.x-p.x,dy=(target.y-p.y)/.72;
+     if(Math.hypot(dx,dy)<.001){const other=g.members.find(m=>m!==p);dx=other.x-p.x;dy=(other.y-p.y)/.72}
+     headings.set(p,Math.atan2(dy,dx));
+    }
    }
    return headings;
   }
   function draw(w,h){
    for(let i=0;i<bubbles.length;i++){
-    const bubble=bubbles[i],pair=pairs[i];if(bubble.hidden===!!pair)bubble.hidden=!pair;
-    if(!pair)continue;
-    const speaker=Math.floor(pair.elapsed/1.2)%2?pair.b:pair.a;
+    const bubble=bubbles[i],g=groups[i];if(bubble.hidden===!!g)bubble.hidden=!g;
+    if(!g)continue;
+    const index=Math.floor(g.elapsed/1.2)%g.members.length,speaker=g.members[index];
     const scale=speaker.scale??speaker.size/37;
-    const dots=String(1+Math.floor((pair.elapsed%1.2)/.4)),who=speaker===pair.a?'a':'b';
+    const dots=String(1+Math.floor((g.elapsed%1.2)/.4)),who=String.fromCharCode(97+index),size=String(g.members.length);
     if(bubble.dataset.dots!==dots)bubble.dataset.dots=dots;
     if(bubble.dataset.speaker!==who)bubble.dataset.speaker=who;
+    if(bubble.dataset.members!==size)bubble.dataset.members=size;
     const x=clamp(speaker.x-13,2,Math.max(2,w-28)),y=clamp(speaker.y-48*scale-14,3,Math.max(3,h-22));
     const transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';
     if(bubble.style.transform!==transform)bubble.style.transform=transform;
    }
   }
-  return {step,draw,position,dispose(){area.remove();pairs.length=0;headings.clear()}};
+  return {step,draw,position,dispose(){area.remove();groups.length=0;headings.clear()}};
  }
  const colors=[
   {face:'#f4f2e9',body:'#f7f5ed',shade:'#d9d8ce'},
@@ -243,7 +277,7 @@
   canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
   const g=canvas.getContext('2d',{alpha:true});if(!g)return null;
   g.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
-  const count=side>=2?clamp(Math.round(w*h/18000),w>=128?2:1,3):clamp(Math.round(w*h/30000),2,12);
+  const count=side>=2?(w>=300?4:w>=210?3:w>=128?2:1):clamp(Math.round(w*h/30000),2,12);
   return {canvas,g,w,h,side,visible:true,talk:createTalk(side),people:Array.from({length:count},(_,i)=>makePerson(w,h,i,count,side))};
  }
  function positionHeader(canvas,r){
