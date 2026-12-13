@@ -306,11 +306,11 @@ html[data-ui="public"][data-mode="dark"]{
 html[data-ui="public"] body{isolation:isolate}
 html[data-ui="public"] header{position:static;width:var(--cb-public-frame);margin-inline:auto}
 html[data-ui="public"] header:has(.account-menu[open],.menu-branch[open]){position:relative;z-index:10000}
-html[data-ui="public"] .header-inner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0;min-height:0;padding:0 var(--cb-gutter)}
-html[data-ui="public"] .brand{font-size:23px;padding:18px 0;grid-column:1;grid-row:1;letter-spacing:-.5px}
+html[data-ui="public"] .header-inner{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,324px) minmax(0,1fr);gap:0;min-height:0;padding:0 var(--cb-gutter)}
+html[data-ui="public"] .brand{font-size:23px;padding:18px 0;grid-column:2;grid-row:1;justify-self:center;max-width:100%;letter-spacing:-.5px}
 html[data-ui="public"] .brand-mark{border-radius:5px}
 html[data-ui="public"] .brand-text small{display:none}
-html[data-ui="public"] .header-inner>.account{grid-column:2;grid-row:1;gap:8px}
+html[data-ui="public"] .header-inner>.account{grid-column:3;grid-row:1;gap:8px}
 html[data-ui="public"] .account>a.btn,html[data-ui="public"] .icon-button,html[data-ui="public"] .account-trigger{border-radius:5px}
 html[data-ui="public"] .account-panel{border-radius:6px}
 html[data-ui="public"] .header-inner>nav{grid-column:1/-1;grid-row:2;justify-self:stretch;margin-inline:calc(-1 * var(--cb-gutter));max-width:none;border-top:1px solid var(--cb-line);scrollbar-width:thin}
@@ -407,15 +407,8 @@ html[data-ui="public"] .feed-note{margin:0 0 24px}
 html[data-ui="public"]{
  --cb-gap:16px;--cb-page-pad:clamp(14px,1.7vw,24px);--cb-section-gap:24px;
 }
-html[data-ui="public"] .header-inner{grid-template-columns:minmax(0,1fr) minmax(180px,320px) minmax(0,1fr);column-gap:18px;padding-inline:var(--cb-gutter)}
-html[data-ui="public"] .brand{font-size:22px;padding-block:15px;grid-column:1}
-html[data-ui="public"] .header-inner>.account{grid-column:3}
-.header-search{grid-row:1;grid-column:2;min-width:0;display:flex;align-items:center;margin:0;border:1px solid var(--cb-line-strong);background:var(--cb-input);border-radius:var(--cb-control-radius)}
-.header-search:focus-within{outline:2px solid var(--cb-focus-ring);border-color:var(--cb-cyan)}
-.header-search input{flex:1;min-width:0;margin:0;border:0;padding:8px 11px;background:transparent;outline:0!important}
-.header-search button{flex:0 0 37px;width:37px;height:35px;padding:0;background:transparent;color:var(--cb-muted);border-radius:0}
-.header-search button:hover{color:var(--cb-cyan);background:var(--cb-hover)}
-html[data-ui="public"] .header-inner>nav{border-top:1px solid var(--cb-line)}
+html[data-ui="public"] .header-inner{column-gap:12px}
+html[data-ui="public"] .brand{font-size:22px;padding-block:15px}
 html[data-ui="public"] .public-nav{gap:18px}
 html[data-ui="public"] .public-nav a{padding:11px 2px 9px;color:var(--cb-text);font-weight:600}
 html[data-ui="public"] .public-nav a.active{color:var(--cb-cyan);font-weight:750}
@@ -584,9 +577,6 @@ html[data-ui="public"] .faq-list details{padding:14px 10px}
 html[data-ui="public"] .faq-list summary:hover{color:var(--cb-cyan)}
 html[data-ui="public"] footer{border-top:1px solid var(--cb-line);padding:12px 0 23px;display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px}
 @media(max-width:850px){
- html[data-ui="public"] .header-inner{grid-template-columns:minmax(0,1fr) auto;column-gap:8px}
- html[data-ui="public"] .header-inner>.account{grid-column:2}
- .header-search{display:none}
  html[data-ui="public"] .board-directory .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
  .member-workspace{grid-template-columns:150px minmax(0,1fr);gap:16px}
 }
@@ -644,15 +634,14 @@ html[data-ui="public"] footer{border-top:1px solid var(--cb-line);padding:12px 0
 html[data-ui="public"] body{font-family:ui-rounded,"Segoe UI","Malgun Gothic",system-ui,sans-serif;font-size:14px}
 /* Palette switches must change foreground and surface together. */
 html[data-ui="public"] :is(button,.btn,input,select,textarea):not(.tox *){transition:none}
-html[data-ui="public"] header{margin-top:12px;border:0;border-radius:18px 20px 17px 19px;background:var(--cb-chrome);box-shadow:inset 0 0 0 2px var(--cb-outline),0 3px 0 var(--cb-hard-shadow)}
+html[data-ui="public"] header{margin-top:12px;border:0;border-radius:0;background:transparent;box-shadow:none}
 html[data-ui="public"] .brand{font-size:clamp(21px,2vw,27px);font-weight:850;letter-spacing:-.9px}
 html[data-ui="public"] .brand-mark{border:2px solid var(--cb-outline);border-radius:12px;background:var(--cb-brand-start);box-shadow:1px 2px 0 var(--cb-hard-shadow)}
-html[data-ui="public"] .header-inner>nav{border-top:2px solid var(--cb-outline);padding-block:7px;scrollbar-width:thin}
+html[data-ui="public"] .header-inner>nav{border-top:0;padding-block:7px;scrollbar-width:thin}
 html[data-ui="public"] .public-nav{gap:7px}
 html[data-ui="public"] .public-nav a{padding:7px 12px;border:1px solid transparent;border-radius:10px;font-weight:750;line-height:1.5;color:var(--cb-text)}
 html[data-ui="public"] .public-nav a:hover{background:var(--cb-hover);border-color:var(--cb-line)}
 html[data-ui="public"] .public-nav a.active{background:var(--cb-primary);color:var(--cb-primary-text);border-color:var(--cb-outline);box-shadow:0 2px 0 var(--cb-hard-shadow);font-weight:800}
-html[data-ui="public"] .header-search{border:1.5px solid var(--cb-line-strong);border-radius:12px;overflow:hidden}
 html[data-ui="public"] .account>a.btn,html[data-ui="public"] .icon-button,html[data-ui="public"] .account-trigger{border:1.5px solid var(--cb-outline);border-radius:11px 12px 10px 12px;box-shadow:0 2px 0 var(--cb-hard-shadow)}
 html[data-ui="public"] .account-panel{border:2px solid var(--cb-outline);border-radius:14px;box-shadow:3px 4px 0 var(--cb-hard-shadow)}
 html[data-ui="public"] .shell main{border:2px solid var(--cb-outline);border-radius:16px 18px 15px 17px;box-shadow:0 3px 0 var(--cb-hard-shadow)}
@@ -703,7 +692,7 @@ html[data-ui="public"] .post-discussion h2{border-color:var(--cb-outline)}
 html[data-ui="public"] .crowd-talk,html[data-ui="public"] .crowd-talk::after{border-color:var(--cb-outline)}
 html[data-ui="public"] footer{border-top:2px solid var(--cb-outline);font-weight:600}
 @media(max-width:640px){
- html[data-ui="public"] header{margin-top:8px;border-radius:12px}
+ html[data-ui="public"] header{margin-top:8px}
  html[data-ui="public"] .brand{font-size:18px;letter-spacing:-.5px}
  html[data-ui="public"] .public-nav{gap:4px}
  html[data-ui="public"] .public-nav a{font-size:13px;padding:6px 9px}
@@ -718,14 +707,14 @@ html[data-ui="public"] footer{border-top:2px solid var(--cb-outline);font-weight
  html[data-ui="public"] .compose-attachments{padding:10px}
 }
 
-/* Mobile: expose search on its own row, wrap the central navigation instead
-   of hiding destinations, and keep all controls inside the public frame. */
+/* Mobile: keep the account controls above the centered logo,
+   so both have room on narrow screens. */
 @media(max-width:850px){
- html[data-ui="public"] .header-inner{grid-template-columns:minmax(0,1fr) auto;row-gap:0;padding-block:0}
- html[data-ui="public"] .header-search{display:flex;grid-row:2;grid-column:1/-1;margin:0 0 10px;width:100%;max-width:none}
- html[data-ui="public"] .header-search input{min-height:42px;font-size:16px}
- html[data-ui="public"] .header-search button{height:42px;flex-basis:44px;width:44px}
+ html[data-ui="public"] .header-inner{grid-template-columns:minmax(0,1fr);gap:0;padding-block:0}
+ html[data-ui="public"] .header-inner>.account{grid-column:1;grid-row:1}
+ html[data-ui="public"] .brand{grid-column:1;grid-row:2}
  html[data-ui="public"] .header-inner>nav{grid-row:3}
+ html[data-ui="public"] .menu-branches{grid-row:4}
 }
 @media(max-width:640px){
  html[data-ui="public"]{--cb-gutter:8px;--cb-page-pad:12px}
@@ -773,10 +762,9 @@ html[data-ui="public"] footer{border-top:2px solid var(--cb-outline);font-weight
  html[data-ui="public"] .public-nav a{font-size:12px;padding-inline:7px}
  html[data-ui="public"] .community-table tbody tr{gap:5px}
 }
-/* The chosen DCWX mark has its own proportions; constrain it to the header
-   grid, not the viewport, so the account controls remain fully reachable. */
-html[data-ui="public"] .brand:has(.dcwx-brand){width:min(204px,100%);padding:9px 8px 9px 0;min-width:0}
+/* Equal side tracks keep the enlarged logo truly centered. */
+html[data-ui="public"] .brand:has(.dcwx-brand){width:min(324px,100%);padding:12px 0;min-width:0}
 html[data-ui="public"] .dcwx-brand{display:block;width:100%;height:auto;max-width:100%;min-width:0;aspect-ratio:544/179}
-@media(max-width:640px){
- html[data-ui="public"] .brand:has(.dcwx-brand){width:min(176px,100%);padding-block:9px;padding-inline-end:5px}
+@media(max-width:850px){
+ html[data-ui="public"] .brand:has(.dcwx-brand){width:min(264px,100%);padding:8px 0 12px}
 }

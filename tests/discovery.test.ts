@@ -13,6 +13,7 @@ test('selected DCWX logo preserves the site-name setting and admin layout',()=>{
  const home=layout('Home','',null,'token','DCWX',[]);
  assert.ok(home.includes('<a href="/" class="brand"><img class="dcwx-brand" src="/dcwx-brand.svg?v=1"'));
  assert.ok(home.includes('alt="DCWX"'));
+ assert.ok(!home.includes('class="header-search"')&&home.includes('href="/search"'));
  const other=layout('Home','',null,'token','Other & Name',[]);
  assert.ok(!other.includes('class="dcwx-brand"')&&other.includes('Other &amp; Name'));
  const admin=layout('Admin','',null,'token','DCWX',[],true,'/admin');
@@ -47,6 +48,7 @@ test('public layout scopes navigation, board breadcrumbs and compact tables to c
  assert.match(body,/<div class="crumb"><a class="" href="\/">홈<\/a> <span aria-hidden="true">\/<\/span> <a class="" href="\/board\/free">Free &lt;board&gt;<\/a> <span aria-hidden="true">\/<\/span> Post<\/div>/);
  assert.ok(!layout('Denied','',null,'csrf','Fixture',[],false,'/board/free/post/1').includes('href="/board/free"'));
  const member=layout('포인트 내역','Fixture',viewer,'csrf','Fixture',[board],false,'/account/points');
+ assert.ok(!member.includes('class="header-search"')&&member.includes('href="/search"'));
  assert.match(member,/class="member-navigation"/);assert.match(member,/href="\/account\/points" class="active" aria-current="page"/);
  assert.ok(member.includes('/account/mail-preferences'));
  const admin=layout('관리자','Fixture',{...viewer,role:'admin'},'csrf','Fixture',[],true,'/admin');
