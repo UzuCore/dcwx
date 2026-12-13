@@ -444,6 +444,32 @@ check('plain mode edit clears rich format',(await req(admin,richUrl+'/edit','POS
 check('plain mode preserves literal markup',(await req(guest,richUrl)).body.includes('&lt;b&gt;plain text&lt;/b&gt;'));
 check('activity page respects disabled setting',(await req(guest,'/online')).body.includes('방문 집계가 중지'));
 check('visit details present in admin statistics',(await req(admin,'/admin/stats')).body.includes('브라우저별 활동')&&(await req(admin,'/admin/stats')).body.includes('운영체제별 활동'));
+// Selection workflow on the public list, using disposable local posts only.
+const bulkNew=[];
+for(const title of ['QA bulk selected one','QA bulk selected two']){
+ const r=await req(admin,'/board/free/write','POST',{title,body:'QA selected body'});
+ check('create selected bulk fixture',r.status===303);bulkNew.push(r.location.split('/').at(-1));
+}
+const bulkList=(await req(admin,'/board/free')).body;
+check('admin public board selection form',bulkList.includes('data-bulk-select')&&bulkList.includes('data-bulk-all')&&bulkNew.every(id=>bulkList.includes('name="bulk_'+id+'"'))&&bulkList.includes('name="action" value="trash"')&&bulkList.includes('name="action" value="move"'));
+check('non-admin public lists have no selection controls',!(await req(guest,'/board/free')).body.includes('data-bulk-select')&&!(await req(member,'/board/free')).body.includes('data-bulk-select'));
+const bulkFields=Object.fromEntries(bulkNew.map(id=>['bulk_'+id,'1']));
+const bulkPreview='/admin/posts/bulk/preview',bulkApply='/admin/posts/bulk/apply';
+check('member cannot use bulk operation',(await req(member,bulkPreview,'POST',{...bulkFields,action:'move'})).status===403);
+const destForm=await req(admin,bulkPreview,'POST',{...bulkFields,action:'move',return_board:'1'});
+check('bulk destination choice',destForm.status===200&&destForm.body.includes('name="target_id"')&&destForm.body.includes('QA Move'));
+const review=await req(admin,bulkPreview,'POST',{...bulkFields,action:'move',target_id:moveId,return_board:'1'});
+check('bulk move review',review.status===200&&review.body.includes('QA Move')&&review.body.includes('name="review_mac"'));
+const reviewFields=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(m=>[m[1],m[2].replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&')]));
+const signedMove=reviewFields(review.body);
+check('bulk target tamper rejected',(await req(admin,bulkApply,'POST',{...signedMove,target_id:'2',confirm:'1'})).status===409);
+check('bulk move selected posts',(await req(admin,bulkApply,'POST',{...signedMove,confirm:'1'})).status===200);
+for(const id of bulkNew)check('bulk moved post visible at destination',(await req(admin,'/board/qa-move/post/'+id)).body.includes('QA selected body')&&(await req(admin,'/board/free/post/'+id)).status===404);
+check('bulk move replay rejected',(await req(admin,bulkApply,'POST',{...signedMove,confirm:'1'})).status===409);
+const trashReview=await req(admin,bulkPreview,'POST',{...bulkFields,action:'trash',return_board:'1'});
+check('bulk deletion review',trashReview.status===200&&trashReview.body.includes('name="review_mac"'));
+check('bulk selected deletion',(await req(admin,bulkApply,'POST',{...reviewFields(trashReview.body),confirm:'1'})).status===200);
+for(const id of bulkNew)check('bulk deleted post retained in trash',(await req(admin,'/board/qa-move/post/'+id)).status===404&&(await req(admin,'/admin/posts?trash=1')).body.includes('/admin/posts/'+id));
 check('member block',(await req(admin,'/admin/users/'+uid,'POST',{display_name:'QA Member',level:'3',active:'0'})).status===303);
 check('session revoked',(await req(member,'/board/qa-board/write')).status===403);
 check('blocked login',(await req(member,'/login','POST',{account:'qa_member',password})).status===403);

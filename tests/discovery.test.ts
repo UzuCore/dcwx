@@ -117,6 +117,11 @@ test('home respects current board permission, secret, paid and deleted state acr
  assert.ok(!rows(db,10).some(x=>[2,5,6,7].includes(x.id)));
  const html=homeFeed(homeConfig({}),r);
  assert.ok(html.includes('Public &lt;title&gt;')&&!html.includes('Public <title>')&&!html.includes('Secret title'));
+ assert.equal((html.match(/class="comment-count"[^>]*>\+2<\/span>/g)||[]).length,3);
+ assert.ok(!html.includes('class="comment-count" aria-label="댓글 0개"'));
+ const recent=boardRecentQuery(homeConfig({}),0,[1,2])!;
+ const boardHtml=boardRecentFeed(db.prepare(recent.sql).all(...recent.args) as unknown as BoardRecentRow[]);
+ assert.ok(/class="comment-count"[^>]*>\+2<\/span>/.test(boardHtml));
  db.exec("UPDATE boards SET read_level=4 WHERE id=2");
  assert.equal(rows(db,0).length,0);
  db.exec("UPDATE settings SET value='0' WHERE key='points_enabled'");

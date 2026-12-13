@@ -1,4 +1,5 @@
 import {escapeHtml as e} from './security.ts';
+import {feedTitle} from './post-list-markup.ts';
 import {publicGroup} from './group-access.ts';
 import {publishedArchiveNav,publishedArchivePostGate} from './legacy-archive.ts';
 export const DISCOVERY_WINDOW=500,NOTICE_WINDOW=100;
@@ -17,13 +18,13 @@ const homeBoardGate="(b.enabled=1 AND b.list_level<=actor.lvl AND b.read_level<=
 const homePostGate="p.deleted=0 AND p.secret=0 AND ("+homeBoardGate+" OR "+publishedArchivePostGate('p','b','max(1,actor.lvl)')+")";
 export const BOARD_RECENT_WINDOW=100;
 export type BoardRecentRow={board_id:number;slug:string;board_name:string;entries_json:string};
-type RecentEntry=Pick<HomeRow,'id'|'title'|'created_at'>;
+type RecentEntry=Pick<HomeRow,'id'|'title'|'created_at'|'comment_count'>;
 // Per-board indexed windows keep quieter boards visible even when a busy
 // board fills the global feed. Return empty eligible boards in the same query.
 export function boardRecentQuery(config:HomeConfig,level:number,boardIds:readonly number[]){
  const ids=[...new Set(boardIds.filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,100);
  if(config.home_latest!=='1'||!ids.length)return null;
- return {sql:"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl) SELECT b.id AS board_id,b.slug,b.name AS board_name,(SELECT json_group_array(json_object('id',id,'title',title,'created_at',created_at)) FROM (SELECT p.id,p.title,p.created_at FROM (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=b.id AND deleted=0 ORDER BY id DESC LIMIT "+BOARD_RECENT_WINDOW+") c CROSS JOIN posts p ON p.id=c.id WHERE "+homePostGate+" ORDER BY p.id DESC LIMIT ?)) AS entries_json FROM boards b CROSS JOIN actor WHERE b.id IN (SELECT value FROM json_each(?)) AND ("+homeBoardGate+" OR "+publishedArchiveNav('b','max(1,actor.lvl)')+") ORDER BY b.sort_order,b.id",args:[level,Number(config.home_items),JSON.stringify(ids)]};
+ return {sql:"WITH actor AS (SELECT CAST(? AS INTEGER) AS lvl) SELECT b.id AS board_id,b.slug,b.name AS board_name,(SELECT json_group_array(json_object('id',id,'title',title,'created_at',created_at,'comment_count',comment_count)) FROM (SELECT p.id,p.title,p.created_at,p.comment_count FROM (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=b.id AND deleted=0 ORDER BY id DESC LIMIT "+BOARD_RECENT_WINDOW+") c CROSS JOIN posts p ON p.id=c.id WHERE "+homePostGate+" ORDER BY p.id DESC LIMIT ?)) AS entries_json FROM boards b CROSS JOIN actor WHERE b.id IN (SELECT value FROM json_each(?)) AND ("+homeBoardGate+" OR "+publishedArchiveNav('b','max(1,actor.lvl)')+") ORDER BY b.sort_order,b.id",args:[level,Number(config.home_items),JSON.stringify(ids)]};
 }
 export function homeQueries(config:HomeConfig,level:number){
  const take=Number(config.home_items),queries:{sql:string;args:(string|number)[]}[]=[];
@@ -50,7 +51,7 @@ export function boardRecentFeed(rows:readonly BoardRecentRow[]){
  return '<section class="board-recent-feed" aria-label="게시판별 최근게시물"><h2 class="board-recent-title">게시판별 최근게시물</h2><div class="home-feed board-recent-grid">'+rows.map(b=>{
   const url='/board/'+e(encodeURIComponent(b.slug)),name=e(b.board_name),entries=JSON.parse(b.entries_json) as RecentEntry[];
   return '<section class="home-feed-panel" data-board-recent="'+e(b.slug)+'"><div class="feed-heading"><h2><a href="'+url+'">'+name+'</a></h2><a class="board-recent-more" href="'+url+'" aria-label="'+name+' 더보기">더보기 <span aria-hidden="true">›</span></a></div>'+
-   (entries.length?'<ul class="feed-rows">'+entries.map(r=>'<li><a class="feed-title" href="'+url+'/post/'+r.id+'">'+e(r.title)+'</a><span class="feed-meta">'+e(date.format(new Date(r.created_at*1000)))+'</span></li>').join('')+'</ul>':'<p class="empty">표시할 게시글이 없습니다.</p>')+'</section>';
+   (entries.length?'<ul class="feed-rows">'+entries.map(r=>'<li>'+feedTitle(url+'/post/'+r.id,r.title,r.comment_count)+'<span class="feed-meta">'+e(date.format(new Date(r.created_at*1000)))+'</span></li>').join('')+'</ul>':'<p class="empty">표시할 게시글이 없습니다.</p>')+'</section>';
  }).join('')+'</div></section>';
 }
 export function homeFeed(config:HomeConfig,rows:readonly HomeRow[]){
@@ -60,7 +61,7 @@ export function homeFeed(config:HomeConfig,rows:readonly HomeRow[]){
  return '<div class="home-feed">'+sections.map(k=>{
   const entries=rows.filter(r=>r.section===k);
   return '<section class="home-feed-panel" data-feed-section="'+k+'"><div class="feed-heading"><h2>'+labels[k]+'</h2><span class="muted">'+(k==='popular'?'추천 · 댓글 순':k==='notice'?'최근 공지':'최근 등록')+'</span></div>'+
-  (entries.length?'<ul class="feed-rows">'+entries.map(r=>'<li><span class="feed-board">'+e(r.board_name)+'</span><a class="feed-title" href="/board/'+e(encodeURIComponent(r.slug))+'/post/'+r.id+'">'+e(r.title)+'</a><span class="feed-meta">'+(k==='popular'?'추천 '+r.good_count+' · 댓글 '+r.comment_count:e(date.format(new Date(r.created_at*1000))))+'</span></li>').join('')+'</ul>':'<p class="empty">표시할 게시글이 없습니다.</p>')+'</section>';
+  (entries.length?'<ul class="feed-rows">'+entries.map(r=>'<li><span class="feed-board">'+e(r.board_name)+'</span>'+feedTitle('/board/'+encodeURIComponent(r.slug)+'/post/'+r.id,r.title,r.comment_count)+'<span class="feed-meta">'+(k==='popular'?'추천 '+r.good_count:e(date.format(new Date(r.created_at*1000))))+'</span></li>').join('')+'</ul>':'<p class="empty">표시할 게시글이 없습니다.</p>')+'</section>';
  }).join('')+'</div><p class="muted feed-note">최신·인기: 최근 '+DISCOVERY_WINDOW+'개 게시 기록 기준 · 공지: 최근 '+NOTICE_WINDOW+'개 공지 후보 · 비밀글과 현재 열람 제한 글은 제외합니다.</p>';
 }
 export type BoardOrder='latest'|'popular'|'comments'|'views';

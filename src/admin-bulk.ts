@@ -1,6 +1,6 @@
 import {hex,equal} from './security.ts';
 export const BULK_LIMIT=20,BULK_TTL=600,BULK_RETENTION=86400;
-export const BULK_ACTIONS=['trash','restore','pin','unpin'] as const;
+export const BULK_ACTIONS=['trash','restore','pin','unpin','move'] as const;
 export type BulkAction=typeof BULK_ACTIONS[number];
 export type BulkSnapshot=[number,number,number,number,number,number,number,number];
 export type BulkRow={id:number;board_id:number;board_name:string;title:string;deleted:number;pinned:number;trashed_at:number|null;updated_at:number;secret:number;bulk_revision:number};
@@ -30,18 +30,19 @@ export function decodeSnapshot(raw:string):BulkSnapshot[]|null{
 }
 export const snapshotRow=(r:BulkRow):BulkSnapshot=>[r.id,r.board_id,r.deleted,r.pinned,r.trashed_at??0,r.updated_at,r.secret,r.bulk_revision];
 const tokenFormat=/^[a-f0-9]{64}$/;
-export async function signBulkReview(session:string,actor:number,action:BulkAction,snapshot:BulkSnapshot[],issued:number,request:string){
- if(!tokenFormat.test(session)||!positive(actor)||!bulkAction(action)||!positive(issued)||!tokenFormat.test(request)||!decodeSnapshot(JSON.stringify(snapshot)))return '';
+export async function signBulkReview(session:string,actor:number,action:BulkAction,snapshot:BulkSnapshot[],issued:number,request:string,target=0){
+ if((action==='move'?!positive(target):target!==0)||!tokenFormat.test(session)||!positive(actor)||!bulkAction(action)||!positive(issued)||!tokenFormat.test(request)||!decodeSnapshot(JSON.stringify(snapshot)))return '';
  const bytes=new TextEncoder(),key=await crypto.subtle.importKey('raw',bytes.encode(session),{name:'HMAC',hash:'SHA-256'},false,['sign']);
- return hex(new Uint8Array(await crypto.subtle.sign('HMAC',key,bytes.encode(JSON.stringify(['cloudboard.bulk.v1',actor,action,snapshot,issued,request])))));
+ return hex(new Uint8Array(await crypto.subtle.sign('HMAC',key,bytes.encode(JSON.stringify(['cloudboard.bulk.v1',actor,action,snapshot,issued,request,...(action==='move'?[target]:[])])))));
 }
-export async function validBulkReview(session:string,actor:number,action:BulkAction,snapshot:BulkSnapshot[],issued:number,request:string,mac:string,ts:number){
+export async function validBulkReview(session:string,actor:number,action:BulkAction,snapshot:BulkSnapshot[],issued:number,request:string,mac:string,ts:number,target=0){
  if(!tokenFormat.test(mac)||issued<=ts-BULK_TTL||issued>ts+5)return false;
- const expected=await signBulkReview(session,actor,action,snapshot,issued,request);
+ const expected=await signBulkReview(session,actor,action,snapshot,issued,request,target);
  return expected.length===64&&equal(expected,mac);
 }
 export function eligibleBulk(r:BulkRow,action:BulkAction,ts:number){
  switch(action){
+  case 'move':
   case 'trash':return r.deleted===0;
   case 'restore':return r.deleted===1&&r.trashed_at!==null&&r.trashed_at+604800>ts;
   case 'pin':return r.deleted===0&&r.pinned===0&&r.secret===0;
@@ -55,12 +56,19 @@ export async function previewBulk(db:D1Database,ids:number[],action:BulkAction,t
  if(results.length!==ids.length||results.some(r=>!eligibleBulk(r,action,ts)))return null;
  return {rows:results,snapshot:results.map(snapshotRow)};
 }
-export async function executeBulk(db:D1Database,actor:number,action:BulkAction,snapshot:BulkSnapshot[],issued:number,request:string){
- if(!positive(actor)||!positive(issued)||!bulkAction(action)||!decodeSnapshot(JSON.stringify(snapshot))||!/^[a-f0-9]{64}$/.test(request))return false;
- const row=await db.prepare('INSERT INTO post_bulk_jobs(request_id,actor_id,action,snapshot,issued_at) VALUES(?,?,?,?,?) RETURNING request_id').bind(request,actor,action,JSON.stringify(snapshot),issued).first<{request_id:string}>();
+// Preview candidates under the same policy as the database move triggers.
+export async function bulkDestinations(db:D1Database,ids:number[]){
+ if(!ids.length||ids.length>BULK_LIMIT||!ids.every(positive))return [];
+ const query="SELECT dst.id,dst.name,dst.slug FROM boards dst JOIN board_groups dg ON dg.id=dst.group_id WHERE dst.enabled=1 AND NOT EXISTS(SELECT 1 FROM posts p JOIN boards src ON src.id=p.board_id JOIN board_groups sg ON sg.id=src.group_id WHERE p.id IN ("+ids.map(()=>'?').join(',')+") AND (p.deleted<>0 OR p.board_id=dst.id OR dst.list_level<src.list_level OR dst.read_level<src.read_level OR dst.download_level<src.download_level OR dst.read_cost<src.read_cost OR dst.download_cost<src.download_cost OR (src.enabled=0 AND dst.enabled=1) OR (src.group_id<>dst.group_id AND (sg.members_only=1 OR dg.members_only=1)) OR (dst.secret_mode<>1 AND dst.secret_mode<>CASE WHEN p.secret=1 THEN 2 ELSE 0 END) OR EXISTS(SELECT 1 FROM attachments a WHERE a.post_id=p.id AND (a.state='pending' OR (a.state='active' AND a.bytes>dst.upload_bytes))) OR (SELECT COUNT(*) FROM attachments a WHERE a.post_id=p.id AND a.state='active')>dst.upload_count OR EXISTS(SELECT 1 FROM legacy_import_items i WHERE i.kind='post' AND i.target_id=p.id AND NOT EXISTS(SELECT 1 FROM legacy_complete_records r JOIN legacy_live_releases lr ON lr.source=r.source WHERE r.source=i.source AND r.kind='post' AND r.target_id=p.id AND r.post_id=p.id)))) AND NOT EXISTS(SELECT 1 FROM legacy_import_batches x JOIN legacy_review_service_stages st ON st.source=x.source WHERE x.group_id=dst.group_id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases WHERE source=x.source)) ORDER BY dst.sort_order,dst.id LIMIT 100";
+ const {results}=await db.prepare(query).bind(...ids).all<{id:number;name:string;slug:string}>();
+ return results;
+}
+export async function executeBulk(db:D1Database,actor:number,action:BulkAction,snapshot:BulkSnapshot[],issued:number,request:string,target=0){
+ if((action==='move'?!positive(target):target!==0)||!positive(actor)||!positive(issued)||!bulkAction(action)||!decodeSnapshot(JSON.stringify(snapshot))||!/^[a-f0-9]{64}$/.test(request))return false;
+ const row=await db.prepare('INSERT INTO post_bulk_jobs(request_id,actor_id,action,snapshot,issued_at,target_board_id) VALUES(?,?,?,?,?,?) RETURNING request_id').bind(request,actor,action,JSON.stringify(snapshot),issued,target||null).first<{request_id:string}>();
  return !!row;
 }
-export const bulkFailure=(err:unknown)=>/bulk_(unavailable|snapshot|stale|immutable)|trash_expired/.test(String(err));
+export const bulkFailure=(err:unknown)=>/bulk_(unavailable|snapshot|stale|immutable)|trash_expired|post_move_(policy|pending|files)|legacy_review_private_hold|legacy_bulk_move_denied/.test(String(err));
 export const pruneBulk=(db:D1Database,ts:number)=>db.prepare('DELETE FROM post_bulk_jobs WHERE request_id IN (SELECT request_id FROM post_bulk_jobs WHERE created_at<=? ORDER BY created_at,request_id LIMIT 200)').bind(ts-BULK_RETENTION).run();
 export type PermissionBoard={id:number;name:string;enabled:number;list_level:number;read_level:number;write_level:number;comment_level:number;download_level:number;upload_level:number;upload_count:number;comments_enabled:number;secret_mode:number;read_cost:number;download_cost:number};
 export const permissionLevel=(raw:string|undefined)=>raw!==undefined&&/^(?:[0-9]|10)$/.test(raw)?Number(raw):2;

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
-import {selectedPosts,decodeSnapshot,bulkAction,signBulkReview,validBulkReview,previewBulk,executeBulk,pruneBulk,BULK_RETENTION,BULK_LIMIT,boardPermissions,permissionLevel,type BulkSnapshot,type PermissionBoard} from '../src/admin-bulk.ts';
+import {selectedPosts,decodeSnapshot,bulkAction,signBulkReview,validBulkReview,previewBulk,bulkDestinations,executeBulk,pruneBulk,BULK_RETENTION,BULK_LIMIT,boardPermissions,permissionLevel,type BulkSnapshot,type PermissionBoard} from '../src/admin-bulk.ts';
 const ts=()=>Math.floor(Date.now()/1000);
 const key=(n:number)=>n.toString(16).padStart(64,'0');
 function fixture(){
@@ -92,6 +92,30 @@ test('stale same-second edit, invalid state, inactive actor, expiry and invalid 
   assert.equal(sql.prepare('SELECT job_count FROM post_bulk_quota').get()!.job_count,1);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM audit_log').get()!.n,2);
  }finally{sql.close();}
+});
+test('bulk move binds destination and moves all selected posts atomically with files and comments',async()=>{
+ const {sql,db}=fixture();try{
+  sql.exec("INSERT INTO boards(id,slug,group_id,name,list_level,read_level,download_level,secret_mode,upload_count,upload_bytes) SELECT 99,'move-target',group_id,'Target',list_level,read_level,download_level,1,upload_count,upload_bytes FROM boards WHERE id=2");
+  const review=await previewBulk(db,[1,2,3],'move',ts());assert.ok(review);
+  assert.ok((await bulkDestinations(db,[1,2,3])).some(b=>b.id===99));
+  const session=key(91),request=key(80),issued=ts(),mac=await signBulkReview(session,1,'move',review.snapshot,issued,request,99);
+  assert.ok(mac);assert.equal(await validBulkReview(session,1,'move',review.snapshot,issued,request,mac,ts(),99),true);
+  assert.equal(await validBulkReview(session,1,'move',review.snapshot,issued,request,mac,ts(),98),false);
+  sql.exec("UPDATE boards SET upload_count=0 WHERE id=99");
+  assert.ok(!(await bulkDestinations(db,[1,2,3])).some(b=>b.id===99));
+  await assert.rejects(executeBulk(db,1,'move',review.snapshot,issued,request,99),/post_move_files/);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM posts WHERE board_id=2').get()!.n,3);
+  assert.equal(sql.prepare('SELECT job_count FROM post_bulk_quota').get()!.job_count,0);
+  sql.exec("UPDATE boards SET upload_count=(SELECT upload_count FROM boards WHERE id=2) WHERE id=99");
+  assert.equal(await executeBulk(db,1,'move',review.snapshot,issued,request,99),true);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM posts WHERE board_id=99').get()!.n,3);
+  assert.equal(sql.prepare('SELECT secret FROM posts WHERE id=3').get()!.secret,1);
+  assert.equal(sql.prepare('SELECT body FROM posts WHERE id=1').get()!.body,'first body');
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM comments WHERE post_id=1').get()!.n,1);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM attachments WHERE post_id=1 AND state='active'").get()!.n,1);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='post.bulk_move'").get()!.n,3);
+  await assert.rejects(executeBulk(db,1,'move',review.snapshot,issued,request,99),/bulk_unavailable/);
+ }finally{sql.close()}
 });
 test('permission comparison uses board visibility, member requirement, independent levels and disabled features',()=>{
  const b:PermissionBoard={id:2,name:'QA',enabled:1,list_level:0,read_level:2,write_level:3,comment_level:2,download_level:4,upload_level:5,upload_count:10,comments_enabled:1,secret_mode:1,read_cost:3,download_cost:4};

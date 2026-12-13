@@ -17,6 +17,7 @@ const paths:Record<string,string>={
  trash:'<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
  bookmark:'<path d="M6 3h12v18l-6-4-6 4z"/>',
+ pin:'<path d="M8 3h8l-1 6 4 4v2H5v-2l4-4zM12 15v6"/>',
  message:'<path d="M3 5h18v12H9l-6 4zM7 9h10m-10 4h6"/>',
  bell:'<path d="M6 9a6 6 0 0 1 12 0c0 6 3 6 3 8H3c0-2 3-2 3-8zM10 21h4"/>',
  lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',

@@ -44,6 +44,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0058_legacy_live_post_moves.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0059_legacy_live_post_returns.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0060_post_privacy_edit.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0061_bulk_post_move.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);
  check('all existing columns and records unchanged',JSON.stringify(fingerprint())===JSON.stringify(before));
  check('original secret comment flags restored',db.prepare('SELECT count(*) n FROM comments WHERE secret=1').get().n===originalSecret);
