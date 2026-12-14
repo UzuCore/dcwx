@@ -270,6 +270,9 @@ check('negative adjustment balance guard',(await req(admin,'/admin/points','POST
 check('valid debit adjustment',(await req(admin,'/admin/points','POST',{user_id:pUid,delta:'-3',reason:'QA debit',request_id:debitId})).status===303);
 check('ledger debit balance',(await req(member,'/account/points')).body.includes('보유 포인트<strong>14 P'));
 for(let i=1;i<=31;i++){const a=await req(admin,pointPost+'/comment','POST',{body:'pagination QA '+i});assert.equal(a.status,303);}
+const defaultCommentPage=await req(guest,pointPost);
+check('default 100 displays all 33 comments without pagination',[...defaultCommentPage.body.matchAll(/id="comment-(\d+)"/g)].length===33&&!defaultCommentPage.body.includes('>다음 댓글</a>'));
+check('administrator changes comment page size',(await req(admin,'/admin/settings','POST',{...commSettings,messages_enabled:'1',comment_paging_enabled:'1',comment_page_size:'30'})).status===303);
 const commentPage1=await req(guest,pointPost);
 const nextComment=commentPage1.body.match(/href="([^"]+comments_after=[^"]+)">다음 댓글/)?.[1]?.replaceAll('&amp;','&');
 check('comment cursor next link',!!nextComment&&[...commentPage1.body.matchAll(/id="comment-(\d+)"/g)].length===30);
@@ -277,6 +280,10 @@ const commentPage2=await req(guest,nextComment);
 const previousComment=commentPage2.body.match(/href="([^"]+comments_before=[^"]+)">이전 댓글/)?.[1]?.replaceAll('&amp;','&');
 check('comment cursor page 2',!!previousComment&&[...commentPage2.body.matchAll(/id="comment-(\d+)"/g)].length===3);
 check('comment reverse cursor restores page 1',JSON.stringify([...((await req(guest,previousComment)).body.matchAll(/id="comment-(\d+)"/g))].map(m=>m[1]))===JSON.stringify([...commentPage1.body.matchAll(/id="comment-(\d+)"/g)].map(m=>m[1])));
+check('administrator disables comment paging',(await req(admin,'/admin/settings','POST',{...commSettings,messages_enabled:'1',comment_paging_enabled:'0',comment_page_size:'30'})).status===303);
+const unpagedCommentPage=await req(guest,pointPost);
+check('disabled paging shows all comments',[...unpagedCommentPage.body.matchAll(/id="comment-(\d+)"/g)].length===33&&!unpagedCommentPage.body.includes('>다음 댓글</a>'));
+check('administrator restores default comment paging',(await req(admin,'/admin/settings','POST',{...commSettings,messages_enabled:'1',comment_paging_enabled:'1',comment_page_size:'100'})).status===303);
 // In-app notifications: comment recipients, read controls, permissions and opt-out.
 check('third member parent comment',(await req(third,pointPost+'/comment','POST',{body:'notification QA parent'})).status===303);
 const thirdPage=await req(third,nextComment);
