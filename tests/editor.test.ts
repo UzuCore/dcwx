@@ -34,6 +34,14 @@ test('active content, namespace escapes and dangerous URLs are removed',()=>{
  assert.ok(r.text.includes('safe'));assert.ok(!r.html.includes('href='));for(const bad of ['onclick=','onload=','onerror=','<svg','<math','<img','<script','<iframe','<style','id=','style=','activeScript'])assert.ok(!r.html.includes(bad),bad);
  assert.deepEqual(sanitizeRich(r.html),r);
 });
+test('legacy font overrides are removed outside tables while permitted cell styling and structure remain',()=>{
+ const raw='<div class="legacy-size-18 legacy-color-red legacy-bg-black legacy-font-sans legacy-align-center"><strong>제목</strong><span class="legacy-underline">밑줄</span><table><tbody><tr><td colspan="2" class="legacy-color-white legacy-bg-black"><span class="legacy-size-14">셀</span></td></tr></tbody></table></div>';
+ const scope={postId:1,ids:new Set<number>(),legacy:true};
+ const result=sanitizeRich(raw,scope)!;
+ assert.equal(result.html,'<div class="legacy-align-center"><strong>제목</strong><span class="legacy-underline">밑줄</span><table><tbody><tr><td class="legacy-color-white legacy-bg-black" colspan="2"><span class="legacy-size-14">셀</span></td></tr></tbody></table></div>');
+ assert.equal(renderBody({body:result.text,body_html:raw},scope),result.html);
+ assert.deepEqual(sanitizeRich(result.html,scope),result);
+});
 test('bounded HTML parser and blank or unsupported body rejection',()=>{
  assert.equal(sanitizeRich('<p>&nbsp; </p>'),null);assert.equal(sanitizeRich('<img src=x>'),null);
  assert.equal(sanitizeRich('a'.repeat(MAX_RICH_LENGTH+1)),null);assert.equal(sanitizeRich('a'.repeat(MAX_TEXT_LENGTH+1)),null);

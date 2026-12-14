@@ -1,5 +1,5 @@
 import {escapeHtml as e} from './security.ts';
-import {button,form,link,table} from './views.ts';
+import {button,form,link} from './views.ts';
 import type {ArchiveMediaRow} from './legacy-archive.ts';
 import type {AttachmentListRow} from './storage.ts';
 
@@ -21,5 +21,8 @@ export function attachmentRows(files:readonly AttachmentListRow[],originals:read
 }
 export function attachmentTable(rows:string[][]){
  const managed=rows.some(row=>!!row[2]);
- return table(managed?['파일명','용량','관리']:['파일명','용량'],managed?rows:rows.map(row=>row.slice(0,2)));
+ const headers=managed?['파일명','용량','관리']:['파일명','용량'];
+ const cells=['name','size','manage'];
+ const body=rows.map(row=>'<tr role="row">'+headers.map((_,i)=>'<td role="cell" data-attachment="'+cells[i]+'">'+(row[i]||'')+'</td>').join('')+'</tr>').join('');
+ return '<div class="table-wrap attachment-list" role="region" aria-label="첨부파일 목록"><table role="table"><thead role="rowgroup"><tr role="row">'+headers.map(h=>'<th role="columnheader" scope="col">'+h+'</th>').join('')+'</tr></thead><tbody role="rowgroup">'+body+'</tbody></table></div>';
 }

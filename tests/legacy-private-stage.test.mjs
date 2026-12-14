@@ -290,7 +290,7 @@ test('complete offline archive maps every original post and comment, preserves s
  const postUrl='/board/patch/post/'+secret.id;
  const listing=()=>attachmentTable(attachmentRows(target.prepare(attachmentListSql).all(secret.id),target.prepare(liveArchivePresentationSql).all(1,1,10,'patch',secret.id),postUrl,'fixture',{download:true,manage:true,manageOriginal:true}));
  const both=listing();
- assert.equal((both.match(/<table>/g)||[]).length,1);
+ assert.equal((both.match(/<table role="table">/g)||[]).length,1);
  assert.ok(both.includes(postUrl+'/archive/'+actualFile.id)&&both.includes(postUrl+'/attachments/'+mixed));
  assert.equal(target.prepare(liveArchivePresentationSql).all(0,0,0,'patch',secret.id).length,0);
  const liveDetail=detailQueries('patch',secret.id,1,true,10),liveGuest=detailQueries('patch',secret.id,0,false,0),livePublic=detailQueries('patch',pub.id,0,false,0);
@@ -372,13 +372,21 @@ test('historical presentation restores only whitelisted formatting and exact sou
  const raw='<div class="hidden" id="evil" onclick="alert(1)" style="position:fixed;color:#f1c40f;font-size:16pt;background-image:url(https://evil.invalid/x)"><p align="center"><img src="/data/editor/test.png" width="800" onerror="x">Test <a href="javascript:alert(1)">unsafe</a><a href="https://dcwx.org/bbs/board.php?bo_table=free&amp;wr_id=5">old</a><script>BAD</script><svg><text>BAD</text></svg></p></div>';
  const body={source_body:raw,source_format:'html1'};
  const html=await restoreLegacyPresentation(1,body,[img]);
- assert.ok(html.includes('class="legacy-color-yellow legacy-size-16"'));assert.ok(html.includes('class="legacy-align-center"'));assert.ok(html.includes('/archive-image/1/10'));assert.ok(html.includes('width="800"'));assert.ok(html.includes('alt="&lt;tag&gt;"'));assert.ok(html.includes('href="/bbs/board.php?bo_table=free&amp;wr_id=5"'));
+ assert.ok(!html.includes('legacy-color-yellow')&&!html.includes('legacy-size-16'));assert.ok(html.includes('class="legacy-align-center"'));assert.ok(html.includes('/archive-image/1/10'));assert.ok(html.includes('width="800"'));assert.ok(html.includes('alt="&lt;tag&gt;"'));assert.ok(html.includes('href="/bbs/board.php?bo_table=free&amp;wr_id=5"'));
  for(const bad of ['onclick','onerror','position:','background-image','evil.invalid','javascript:','BAD','<script','<svg','id="evil"','class="hidden"','/data/editor/'])assert.ok(!html.includes(bad),bad);
  assert.equal(await restoreLegacyPresentation(1,body,[{...img,source_url_sha256:'f'.repeat(64)}]),null);
  assert.equal(await restoreLegacyPresentation(1,body,[]),null);
  assert.equal(await restoreLegacyPresentation(1,{...body,source_body:'x'.repeat(131073)},[]),null);
  assert.deepEqual(legacySourceLocation('/bbs/board.php',new URLSearchParams('bo_table=free&wr_id=5')),{board:'free',id:'5'});
  for(const s of ['bo_table=free&bo_table=photo','bo_table=../free','bo_table=free&wr_id=0','bo_table=free&wr_id=5&wr_id=6'])assert.equal(legacySourceLocation('/bbs/board.php',new URLSearchParams(s)),null);
+});
+test('historical typography normalization preserves table formatting, layout, text and emphasis',async()=>{
+ const raw='<style>p{color:red}</style><div style="font-size:16pt;color:#ffffff;background-color:#000000"><font face="Arial" size="6">텍스트</font><strong>굵게</strong><em>기울임</em><span style="text-decoration:underline">밑줄</span><p align="center">정렬</p><table><tbody><tr><th colspan="2" style="background-color:#000000;color:#ffffff">제목</th></tr><tr><td><span style="font-size:14pt;color:#f1c40f">셀</span></td><td>내용</td></tr></tbody></table></div>';
+ const rendered=await restoreLegacyPresentation(1,{source_body:raw,source_format:'html1'},[]);
+ assert.ok(rendered.startsWith('<div>텍스트<strong>굵게</strong><em>기울임</em><span class="legacy-underline">밑줄</span><p class="legacy-align-center">정렬</p>'));
+ assert.ok(rendered.includes('<th colspan="2" class="legacy-bg-black legacy-color-white">제목</th>'));
+ assert.ok(rendered.includes('<span class="legacy-size-14 legacy-color-yellow">셀</span>'));
+ assert.ok(!rendered.includes('legacy-size-16')&&!rendered.includes('<style')&&!rendered.includes('<font')&&!rendered.includes('style='));
 });
 test('original inline images render once in the body and ordinary image files remain downloadable files',()=>{
  const file={id:9,kind:'file',ordinal:0,name:'uploaded.png',status:'verified_local',bytes:40,available:1,alt:null,image_mime:null,inline_id:null};

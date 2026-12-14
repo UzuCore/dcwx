@@ -928,3 +928,29 @@ html[data-ui="public"] .dcwx-brand{display:block;width:100%;height:auto;max-widt
  html[data-ui="public"] .community-table[data-table="board"] tr:has(.board-row-select) td[data-column="3"]{grid-column:2;grid-row:3;justify-self:start}
  html[data-ui="public"] .community-table[data-table="board"] tr:has(.board-row-select) td[data-column="4"]{grid-column:3;grid-row:3}
 }
+
+/* Attachment tables are short, not wide data grids. Never inherit the
+   generic 520/660px minimum width or truncate downloadable filenames. */
+.table-wrap.attachment-list{margin:8px 0 0;max-width:100%;min-width:0}
+.table-wrap.attachment-list table,.admin .table-wrap.attachment-list table{width:100%;min-width:0;table-layout:fixed}
+.attachment-list th:nth-child(2){width:152px}
+.attachment-list th:nth-child(3){width:96px;text-align:center}
+.attachment-list td[data-attachment="name"],.attachment-list td[data-attachment="name"] a{white-space:normal;overflow-wrap:anywhere;word-break:normal}
+.attachment-list td[data-attachment="size"]{font-size:12px;color:var(--cb-muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.attachment-list td[data-attachment="manage"]{text-align:right}
+.attachment-list td[data-attachment="manage"] form{display:flex;justify-content:flex-end;margin:0;padding:0;border:0;background:none}
+.attachment-list td[data-attachment="manage"] button{font-size:12px;min-height:34px;padding:5px 10px;white-space:nowrap;margin:0}
+@media(max-width:640px){
+ .attachment-panel{min-width:0;padding:10px}
+ .table-wrap.attachment-list{overflow:visible}
+ .attachment-list table,.attachment-list tbody{display:block;width:100%}
+ .attachment-list thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .attachment-list tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;align-items:center;padding:10px;border-bottom:1px solid var(--cb-table-line)}
+ .attachment-list tbody tr:last-child{border-bottom:0}
+ .attachment-list tbody tr td,html[data-ui="public"] .attachment-list tbody tr td{display:block;min-width:0;padding:0;border:0;background:transparent}
+ .attachment-list td[data-attachment="name"]{grid-column:1/-1;line-height:1.5;font-size:13px;font-weight:600}
+ .attachment-list td[data-attachment="size"]{grid-column:1;grid-row:2;font-size:12px}
+ .attachment-list td[data-attachment="manage"]{grid-column:2;grid-row:2;justify-self:end}
+ .attachment-list td[data-attachment="manage"]:empty{display:none}
+ .attachment-list td[data-attachment="manage"] button{min-height:40px;min-width:48px}
+}

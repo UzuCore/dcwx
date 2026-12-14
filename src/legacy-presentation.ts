@@ -3,6 +3,7 @@ import {parseFragment,type DefaultTreeAdapterTypes as Tree} from 'parse5';
 import {digest,escapeHtml as e} from './security.ts';
 import {rasterMime} from './images.ts';
 import type {ArchiveMediaRow} from './legacy-archive.ts';
+import {legacyPresentationClass} from './post-typography.ts';
 const namespace='http://www.w3.org/1999/xhtml';
 const tags=new Set('p br div strong b em i u s del sub sup blockquote pre code h1 h2 h3 h4 ul ol li table thead tbody tfoot tr th td a hr span time'.split(' '));
 const voidTags=new Set(['br','hr']);
@@ -38,13 +39,13 @@ function safeHref(raw:string){
   return /^https?:\/\//i.test(s)?u.href:'';
  }catch{return ''}
 }
-function presentationAttrs(n:Tree.Element){
+function presentationAttrs(n:Tree.Element,inTable:boolean){
  const classes=new Set<string>();let attrs='';
  for(const a of n.attrs){
   if(a.namespace)continue;
   if(a.name==='style'&&a.value.length<=512)for(const item of a.value.split(';')){
    const i=item.indexOf(':');if(i<0)continue;
-   const k=item.slice(0,i).trim().toLowerCase()+':'+item.slice(i+1).trim().toLowerCase(),c=styles[k];if(c)classes.add(c);
+   const k=item.slice(0,i).trim().toLowerCase()+':'+item.slice(i+1).trim().toLowerCase(),c=styles[k];if(c&&legacyPresentationClass(c,inTable))classes.add(c);
   }
   if(a.name==='align'&&['left','center','right','justify'].includes(a.value))classes.add('legacy-align-'+a.value);
   if(a.name==='dir'&&['ltr','rtl','auto'].includes(a.value))attrs+=' dir="'+a.value+'"';
@@ -63,7 +64,7 @@ export async function restoreLegacyPresentation(postId:number,original:LegacySou
  if(original.source_format==='text')return images.length?null:e(raw);
  const tree=parseFragment(raw,{scriptingEnabled:true}),out:string[]=[],checks:{src:string;expected:string}[]=[];
  let nodes=0,ordinal=0,omitted=0,failed=false;
- function walk(n:Tree.Node,depth:number){
+ function walk(n:Tree.Node,depth:number,inTable=false){
   if(failed||++nodes>4096||depth>48){failed=true;return}
   if(n.nodeName==='#text'&&'value'in n){out.push(e(n.value));return}
   if(!('tagName'in n)||n.namespaceURI!==namespace||dropped.has(n.tagName))return;
@@ -81,16 +82,17 @@ export async function restoreLegacyPresentation(postId:number,original:LegacySou
    out.push('<img src="'+path+'" alt="'+alt+'"'+size+' loading="lazy" decoding="async">');return;
   }
   const tag=n.tagName==='h1'?'h2':n.tagName==='b'?'strong':n.tagName==='i'?'em':n.tagName==='del'?'s':n.tagName;
+  const tableContext=inTable||tag==='table';
   if(tags.has(n.tagName)){
    const start=out.length,priorOmitted=omitted;
-   out.push('<'+tag+presentationAttrs(n)+'>');if(voidTags.has(tag))return;
-   for(const c of n.childNodes)walk(c,depth+1);
+   out.push('<'+tag+presentationAttrs(n,tableContext)+'>');if(voidTags.has(tag))return;
+   for(const c of n.childNodes)walk(c,depth+1,tableContext);
    // Remove only wrappers emptied by omitted images; keep intentional
    // whitespace, content-bearing wrappers and structural list/table cells.
    if(omitted>priorOmitted&&emptyImageWrappers.has(tag)&&/^(?:\s|<br>)*$/.test(out.slice(start+1).join(''))){out.length=start;return}
    out.push('</'+tag+'>');
   }
-  else for(const c of n.childNodes)walk(c,depth+1);
+  else for(const c of n.childNodes)walk(c,depth+1,tableContext);
  }
  for(const n of tree.childNodes)walk(n,0);
  if(failed||ordinal!==images.length)return null;

@@ -62,14 +62,16 @@ test('imported and newly uploaded attachments share one table without exposing h
  const guest={download:true,manage:false,manageOriginal:false};
  const rows=attachmentRows([normal],originals,url,'fixture',guest),html=attachmentTable(rows);
  assert.equal(rows.length,3);
- assert.equal((html.match(/<table>/g)||[]).length,1);
+ assert.equal((html.match(/<table role="table">/g)||[]).length,1);
+ assert.ok(html.includes('attachment-list')&&html.includes('data-attachment="name"')&&html.includes('data-attachment="size"'));
  assert.ok(html.includes(url+'/archive/7')&&html.includes(url+'/attachments/7'));
  assert.ok(html.includes('original&lt;&amp;&gt;.zip')&&!html.includes('old &lt;description&gt;')&&!html.includes('new description')&&html.includes('35,000,000 B'));
  assert.ok(html.includes('missing.zip')&&html.includes('원본 미확보'));
- assert.ok(!html.includes('hidden.zip')&&!html.includes('inline.png')&&!html.includes('/archive/9')&&!html.includes('<th>관리</th>'));
+ assert.ok(!html.includes('hidden.zip')&&!html.includes('inline.png')&&!html.includes('/archive/9')&&!html.includes('data-attachment="manage"')&&!html.includes('>관리</th>'));
  const owner=attachmentTable(attachmentRows([normal],originals,url,'fixture',{download:true,manage:true,manageOriginal:true}));
  assert.ok(owner.includes(url+'/archive/8/restore')&&!owner.includes('/description')&&!owner.includes('설명 수정')&&!owner.includes('new description'));
  assert.ok(owner.includes(url+'/archive/7/delete')&&owner.includes(url+'/attachments/7/delete')&&!owner.includes('href="'+url+'/archive/8"'));
+ assert.ok(owner.includes('data-attachment="manage"')&&owner.includes('>관리</th>'));
  const locked=attachmentTable(attachmentRows([normal],originals,url,'fixture',{...guest,download:false}));
  assert.ok(!locked.includes('href=')&&locked.includes('new.txt'));
  const held=attachmentTable(attachmentRows([],originals,url,'fixture',{...guest,heldAdmin:true,postId:1}));

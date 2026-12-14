@@ -2,6 +2,7 @@ import {parseFragment, type DefaultTreeAdapterTypes as Tree} from 'parse5';
 import {escapeHtml as e} from './security.ts';
 import {mediaPath} from './images.ts';
 import {composeMediaPath} from './compose-uploads.ts';
+import {legacyPresentationClass} from './post-typography.ts';
 export const MAX_RICH_LENGTH=50000;
 export const MAX_TEXT_LENGTH=20000;
 export const EDITOR_VERSION='8.11.1';
@@ -21,13 +22,12 @@ function href(value:string){
 export type RichBody={html:string;text:string};
 export type ImageScope={postId:number;ids:ReadonlySet<number>;archiveIds?:ReadonlySet<number>;legacy?:boolean;composeIds?:ReadonlySet<number>};
 export type EditorImages={postId:number;uploadUrl?:string;composeId?:string;items:{id:number;name:string}[];archiveIds?:number[];legacy?:boolean};
-const legacyClass=/^(?:legacy-size-(?:8|11|14|16|18)|legacy-color-(?:yellow|white|blue|red)|legacy-bg-black|legacy-underline|legacy-font-sans|legacy-align-(?:left|center|right|justify))$/;
 export function sanitizeRich(raw:string,scope?:ImageScope):RichBody|null{
  if(raw.length>MAX_RICH_LENGTH)return null;
  const root=parseFragment(raw,{scriptingEnabled:true});
  let count=0,imageCount=0,failed=false;
  const out:string[]=[],text:string[]=[];
- function visit(node:Tree.Node,depth:number){
+ function visit(node:Tree.Node,depth:number,inTable=false){
   if(++count>4000||depth>48){failed=true;return;}
   if(node.nodeName==='#text'&&'value' in node){out.push(e(node.value));text.push(node.value);return;}
   if(!('tagName' in node))return;
@@ -47,10 +47,11 @@ export function sanitizeRich(raw:string,scope?:ImageScope):RichBody|null{
   }
   if(dropped.has(node.tagName))return;
   const tag=node.tagName==='b'?'strong':node.tagName==='i'?'em':node.tagName==='del'?'s':node.tagName;
+  const tableContext=inTable||tag==='table';
   if(allowed.has(tag)){
    let attrs='';
    if(scope?.legacy){
-    const classes=(node.attrs.find(a=>a.name==='class'&&!a.namespace)?.value||'').split(/\s+/).filter(v=>legacyClass.test(v));
+    const classes=(node.attrs.find(a=>a.name==='class'&&!a.namespace)?.value||'').split(/\s+/).filter(v=>legacyPresentationClass(v,tableContext));
     if(classes.length)attrs+=' class="'+[...new Set(classes)].join(' ')+'"';
    }
    if(tag==='a'){
@@ -64,10 +65,10 @@ export function sanitizeRich(raw:string,scope?:ImageScope):RichBody|null{
    out.push('<'+tag+attrs+'>');
    if(voidTags.has(tag)){text.push('\n');return;}
    if(block.has(tag))text.push('\n');
-   for(const c of node.childNodes){if(failed)break;visit(c,depth+1);}
+   for(const c of node.childNodes){if(failed)break;visit(c,depth+1,tableContext);}
    out.push('</'+tag+'>');
    if(block.has(tag))text.push('\n');
-  }else for(const c of node.childNodes){if(failed)break;visit(c,depth+1);}
+  }else for(const c of node.childNodes){if(failed)break;visit(c,depth+1,tableContext);}
  }
  for(const node of root.childNodes){if(failed)break;visit(node,0);}
  if(failed)return null;
