@@ -2,7 +2,13 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Vector3,DirectionalLight,Matrix4} from 'three';
 import {createModelResources,createPerson,posePerson,shirtField,shirtPalette,walkerShirt} from '../src/client/crowd-model.js';
-import {fitCrowdShadow,crowdSunPosition,crowdShadowOpacity,contactShadowMatrix} from '../src/client/crowd-3d.js';
+import {fitCrowdShadow,crowdSunPosition,crowdShadowOpacity,contactShadowMatrix,headerAtlasBounds} from '../src/client/crowd-3d.js';
+
+test('document header atlas contains only eligible regions without resizing when scrolling',()=>{
+ assert.equal(headerAtlasBounds([{x:0,y:0,w:99,h:100},{x:20,y:0,w:110,h:87}]),null);
+ assert.deepEqual(headerAtlasBounds([{x:8,y:10,w:300,h:115},{x:640,y:10,w:220,h:115}]),{x:8,y:10,w:852,h:115});
+ assert.deepEqual(headerAtlasBounds([{x:8,y:10,w:300,h:115},{x:640,y:10,w:99,h:115}]),{x:8,y:10,w:300,h:115});
+});
 
 test('original crowd mesh is closed, connected, bounded and smoothly weighted',()=>{
  const resources=createModelResources(),g=resources.body;

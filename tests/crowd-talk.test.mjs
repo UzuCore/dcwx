@@ -12,7 +12,7 @@ function fixture(side,roll){
  const createElement=()=>({dataset:{},style:{},children:[],hidden:false,appendChild(x){this.children.push(x);return x},setAttribute(){},remove(){this.removed=true}});
  const layer=createElement(),math=Object.create(Math);
  math.random=()=>roll;
- const createTalk=runInNewContext(source.slice(start,end)+'\ncreateTalk',{document:{createElement},layer,Math:math,random:(a,b)=>a+math.random()*(b-a),clamp:(v,a,b)=>Math.max(a,Math.min(b,v))});
+ const createTalk=runInNewContext(source.slice(start,end)+'\ncreateTalk',{document:{createElement},layer,headerLayer:layer,Math:math,random:(a,b)=>a+math.random()*(b-a),clamp:(v,a,b)=>Math.max(a,Math.min(b,v))});
  const talk=createTalk(side),area=layer.children[0],people=[{x:60,y:85,scale:1},{x:84,y:85,scale:1}];
  return {talk,area,people,bubble:area.children[0]};
 }

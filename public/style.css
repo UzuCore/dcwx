@@ -338,7 +338,7 @@ html[data-ui="public"] .card{padding:19px;background:var(--cb-card);border-radiu
 html[data-ui="public"] .metric::after{display:none}
 html[data-ui="public"] .metric{background:var(--cb-card)}
 html[data-ui="public"] footer{text-align:left;padding-block:4px 24px;width:var(--cb-public-frame);margin-inline:auto}
-/* One scene spans the exterior gutters and safe empty header rectangles. */
+/* Fixed exterior gutters and document-scrolling header share one 3D scene. */
 .public-crowd{display:none;position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;user-select:none}
 .public-crowd canvas{position:absolute;top:0;bottom:0;width:max(0px,calc((100% - var(--cb-public-frame))/2));height:100%;display:block;pointer-events:none}
 .public-crowd canvas[data-crowd-side="left"]{left:0}
@@ -346,6 +346,10 @@ html[data-ui="public"] footer{text-align:left;padding-block:4px 24px;width:var(-
 .public-crowd canvas[data-crowd-header]{bottom:auto}
 .public-crowd canvas[data-crowd-webgl]{left:0;width:100%;height:100%}
 .public-crowd[data-crowd-renderer="three"] canvas[data-crowd-side]{display:none}
+.header-inner:has(>.crowd-header-layer){position:relative}
+.crowd-header-layer{display:none;position:absolute;inset:0;overflow:hidden;pointer-events:none;user-select:none;isolation:isolate}
+.crowd-header-layer canvas{position:absolute;display:block;pointer-events:none}
+.crowd-header-layer canvas[hidden]{display:none}
 .crowd-talk-area{position:absolute;inset-block:0;width:max(0px,calc((100% - var(--cb-public-frame))/2));overflow:hidden;pointer-events:none;z-index:1}
 .crowd-talk-area[data-crowd-talk-area="left"]{left:0}
 .crowd-talk-area[data-crowd-talk-area="right"]{right:0}
@@ -365,6 +369,7 @@ html[data-ui="public"][data-mode="dark"] .legacy-color-red{color:#ff8585}
 .crowd-toggle[hidden]{display:none}
 @media(min-width:1360px) and (prefers-reduced-motion:no-preference){
  html[data-ui="public"] .public-crowd{display:block}
+ html[data-ui="public"] .crowd-header-layer{display:block}
  html[data-ui="public"] .crowd-toggle:not([hidden]){display:inline-flex}
 }
 @media(max-width:1000px){html[data-ui="admin"] .header-inner{grid-template-columns:minmax(0,1fr) auto}}

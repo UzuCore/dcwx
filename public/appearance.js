@@ -43,7 +43,7 @@
     // An open mobile page can become wide after a new deployment removed
     // its old hash. The stable alias always points to the current controller.
     if(script.getAttribute('src').startsWith('/cb-static/'))script.addEventListener('error',()=>{
-     const fallback=document.createElement('script');fallback.src='/crowd.js?v=13';fallback.async=true;document.head.append(fallback);
+     const fallback=document.createElement('script');fallback.src='/crowd.js?v=14';fallback.async=true;document.head.append(fallback);
     },{once:true});
     document.head.append(script);
    };

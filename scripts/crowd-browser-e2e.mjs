@@ -34,10 +34,10 @@ try{
  const frames=async()=>JSON.stringify(await gutterShots());
  const nonempty=async()=>{const images=await gutterShots();return await ev("(async()=>{for(const data of "+JSON.stringify(images)+"){const i=new Image();i.src='data:image/png;base64,'+data;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(let p=0;p<d.length;p+=4)if(Math.abs(d[p]-244)+Math.abs(d[p+1]-243)+Math.abs(d[p+2]-239)>45)n++;if(n<120||n>d.length/4*.2)return false}return true})()")};
  const ready3d="document.querySelector('.public-crowd')?.dataset.crowdRenderer==='three'&&document.querySelector('[data-crowd-webgl]')?.width>1";
- const released="!document.querySelector('[data-crowd-webgl]')&&[...document.querySelectorAll('[data-crowd-side]')].every(c=>c.width===1&&c.height===1)";
+ const released="!document.querySelector('[data-crowd-webgl],[data-crowd-header-atlas],[data-crowd-header]')&&[...document.querySelectorAll('[data-crowd-side]')].every(c=>c.width===1&&c.height===1)";
  const capture=async name=>{if(process.env.CB_CROWD_CAPTURE){const r=await call('Page.captureScreenshot',{format:'jpeg',quality:70});writeFileSync(join(process.env.CB_CROWD_CAPTURE,name+'.jpg'),Buffer.from(r.data,'base64'))}};
  await call('Page.enable');await call('Runtime.enable');await call('Network.enable');
- await call('Page.addScriptToEvaluateOnNewDocument',{source:"window.__cbScissors=[];const s=WebGL2RenderingContext.prototype.scissor;WebGL2RenderingContext.prototype.scissor=function(x,y,w,h){window.__cbScissors.push([x,y,w,h]);if(window.__cbScissors.length>16)window.__cbScissors.shift();return s.call(this,x,y,w,h)};"});
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:"window.__cbScissors=[];window.__cbHeaderCopies=0;const s=WebGL2RenderingContext.prototype.scissor;WebGL2RenderingContext.prototype.scissor=function(x,y,w,h){window.__cbScissors.push([x,y,w,h]);if(window.__cbScissors.length>16)window.__cbScissors.shift();return s.call(this,x,y,w,h)};const draw=CanvasRenderingContext2D.prototype.drawImage;CanvasRenderingContext2D.prototype.drawImage=function(...args){if(this.canvas.hasAttribute('data-crowd-header-atlas'))window.__cbHeaderCopies++;return draw.apply(this,args)};"});
  await width(1920);await motion('no-preference');
  await nav('/');await wait(ready3d);
  const centered=await info();
@@ -46,13 +46,14 @@ try{
  check('one WebGL2 canvas, fallback released, no pointer events',centered.renderer==='three'&&centered.gl&&centered.gl.events==='none'&&centered.canvas.every(c=>c.pixels===1&&c.width===0)&&centered.gl.pixels<=1910000&&centered.scroll===centered.viewport);
  check('renderer scissor confines both gutters',centered.scissors.some(([x,y,w])=>x===0&&w<=centered.shell.left+1&&w>0)&&centered.scissors.some(([x,y,w])=>x>=centered.shell.right-1&&w>0));
  check('original 3D walkers rendered on both sides',await nonempty());
- // The header shares the existing canvas, and never draws over the brand,
- // account controls or menu. Check real scissor rectangles and pixels.
+ // The header shares the existing context but its display surface is native
+ // document content. Check the scratch scissor rectangles and copied pixels.
  const topRegions=()=>ev("(()=>{const h=document.querySelector('header').getBoundingClientRect(),b=document.querySelector('header .brand').getBoundingClientRect(),a=document.querySelector('header .account').getBoundingClientRect(),n=document.querySelector('header nav').getBoundingClientRect(),y=Math.ceil(Math.max(h.top,b.top+4)),bottom=Math.floor(Math.min(b.bottom-4,n.top-8));return [[h.left+8,b.left-12],[b.right+12,Math.min(h.right-8,a.left-12)]].map(([l,r])=>({x:Math.ceil(l),y,width:Math.max(0,Math.floor(r)-Math.ceil(l)),height:Math.max(0,bottom-y)})).filter(r=>r.width>=100&&r.height>=88)})()");
  const headerRects=await topRegions();
  check('two free header walking rectangles',headerRects.length===2);
- const hasScissors=async()=>{const m=await info(),r=await topRegions();return r.every(v=>m.scissors.some(([x,y,w,h])=>Math.abs(x-v.x)<=1&&Math.abs(y-(m.gl.height-v.y-v.height))<=1&&Math.abs(w-v.width)<=1&&Math.abs(h-v.height)<=1))};
- await wait(ready3d);check('shared 3D canvas renders only within header gaps',await hasScissors());
+ const hasScissors=async()=>{const m=await info(),r=await topRegions(),a=await ev("(()=>{const c=document.querySelector('[data-crowd-header-atlas]');if(!c)return null;const b=c.getBoundingClientRect();return {x:b.left,y:b.top,width:c.width,height:c.height}})()");return !!a&&r.every(v=>m.scissors.some(([x,y,w,h])=>Math.abs(x-(Math.floor(m.shell.left)+v.x-a.x))<=1&&Math.abs(y-(m.gl.height-(v.y-a.y)-v.height))<=1&&Math.abs(w-v.width)<=1&&Math.abs(h-v.height)<=1))};
+ await wait(ready3d);check('shared 3D context renders header gaps to the document canvas',await hasScissors());
+ check('header atlas has no pixels across the logo or other excluded areas',await ev("(()=>{const c=document.querySelector('[data-crowd-header-atlas]'),r=c.getBoundingClientRect(),b=document.querySelector('.brand').getBoundingClientRect(),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let count=0;for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){if(!d[(y*c.width+x)*4+3])continue;count++;const px=r.left+x*r.width/c.width;if(px>b.left+1&&px<b.right-1)return false}return count>200&&c.closest('.header-inner')&&getComputedStyle(c).pointerEvents==='none'})()"));
  const headerShots=async()=>{const images=[];for(const r of await topRegions())images.push(await shot({...r,scale:1}));return images};
  const headerPixels=async()=>ev("(async()=>{const images="+JSON.stringify(await headerShots())+";return Promise.all(images.map(async data=>{const i=new Image();i.src='data:image/png;base64,'+data;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;for(let p=0;p<d.length;p+=4)if(Math.abs(d[p]-244)+Math.abs(d[p+1]-243)+Math.abs(d[p+2]-239)>45)n++;return n}))})()");
  check('characters visibly rendered in both header gaps',(await headerPixels()).every(n=>n>100));
@@ -79,14 +80,16 @@ try{
  check('board list matches menu edges',aligned(await info()));
  check('desktop navigation search and list-first board structure',await ev("(()=>{const h=document.querySelector('.header-search'),list=document.querySelector('.community-table'),filters=document.querySelector('.board-search-panel');return !h&&!!document.querySelector('nav a[href=\"/search\"]')&&list.getBoundingClientRect().bottom<filters.getBoundingClientRect().top&&list.querySelectorAll('.pinned-row').length===3&&!!document.querySelector('.board-sort a[aria-current=page]')})()"));
  check('paused header walkers persist across navigation',await ev("JSON.stringify(JSON.parse(sessionStorage.getItem('cb-crowd-header-v1')))")===JSON.stringify(savedHeader));
+ const nativeScrollTest=()=>ev("(()=>{const c=document.querySelector('[data-crowd-header-atlas]'),b=document.querySelector('.brand'),r=()=>c.getBoundingClientRect(),rel=()=>r().top-b.getBoundingClientRect().top,pixels=c.toDataURL(),top=rel(),copies=window.__cbHeaderCopies,wh=[c.width,c.height];let error=0;for(const s of [1,5,11,17,24,39,60,43,21,7,0]){window.scrollTo(0,s);error=Math.max(error,Math.abs(rel()-top));if(c.width!==wh[0]||c.height!==wh[1])return null}return {error,copies:window.__cbHeaderCopies-copies,same:pixels===c.toDataURL()}})()");
+ const scrollResult=await nativeScrollTest();
+ check('header follows native scroll immediately with unchanged bitmap and no GPU redraw',scrollResult&&scrollResult.error<.1&&scrollResult.copies===0&&scrollResult.same);
  await ev("window.__cbScissors=[];window.scrollTo(0,60)");await wait("scrollY>=59");await delay(180);
- const partial=await topRegions(),scrolled=await info();
- check('scrolled header is clipped to visible area',partial.every(r=>scrolled.scissors.some(([x,y,w,h])=>x===r.x&&w===r.width&&Math.abs(y-(scrolled.gl.height-r.y-r.height))<=1&&Math.abs(h-(r.height+Math.min(0,r.y)))<=1)));
- await ev("window.__cbScissors=[];window.scrollTo(0,300)");await wait("document.querySelector('header').getBoundingClientRect().bottom<0");await delay(180);
- const offscreen=await info();
- check('offscreen header no longer renders',offscreen.scissors.length>0&&!offscreen.scissors.some(([x,y,w,h])=>headerRects.some(r=>r.x===x&&r.width===w)));
- await ev("window.__cbScissors=[];window.scrollTo(0,0)");await wait('scrollY===0');await delay(180);
- check('returning to top redraws the paused header',await hasScissors());
+ check('partial scrolling clips document header without moving its local geometry',await ev("(()=>{const c=document.querySelector('[data-crowd-header-atlas]'),r=c.getBoundingClientRect();return r.top<0&&r.bottom>0&&c.closest('.header-inner')&&r.height===parseFloat(c.style.height)})()"));
+ await ev("window.scrollTo(0,300)");await wait("document.querySelector('header').getBoundingClientRect().bottom<0");await delay(180);
+ const offscreenCopies=await ev('window.__cbHeaderCopies');await delay(150);
+ check('offscreen header no longer copies or renders',offscreenCopies===await ev('window.__cbHeaderCopies'));
+ await ev("window.scrollTo(0,0)");await wait('scrollY===0');await delay(180);
+ check('returning to top restores the paused header',await hasScissors()&&(await headerPixels()).every(n=>n>100));
  await capture('board-list-desktop');
  const captureState=async()=>ev("(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));return JSON.parse(sessionStorage.getItem('cb-crowd-state-v1'))})()");
  const sameRoster=(a,b)=>a.length===b.length&&a.every((rows,side)=>rows.length===b[side].length&&rows.every((p,i)=>Object.keys(p).every(k=>p[k]===null?p[k]===b[side][i][k]:typeof p[k]==='number'&&Math.abs(p[k]-b[side][i][k])<.00001)));
@@ -109,7 +112,7 @@ try{
  await capture('mobile-320');
  const crowdRequests=()=>requests.filter(u=>u.includes('/crowd.js?')||u.includes('/crowd-3d.js')||u.includes('/cb-static/crowd-')).length;
  const previousRequests=crowdRequests();await nav('/');await delay(200);check('mobile navigation fetches neither crowd controller nor Three.js',crowdRequests()===previousRequests);
- await width(1920,1080,2);await wait(ready3d);const retina=await info();check('high DPI canvas pixel budget',retina.gl.pixels<=1910000);
+ await width(1920,1080,2);await wait(ready3d);const retina=await info();check('high DPI total canvas pixel budget',retina.gl.pixels+await ev("(()=>{const c=document.querySelector('[data-crowd-header-atlas]');return c?c.width*c.height:0})()")<=1910000);
  check('widening a mobile page loads the crowd controller',crowdRequests()>previousRequests);
  await motion('reduce');await wait("matchMedia('(prefers-reduced-motion:reduce)').matches&&getComputedStyle(document.querySelector('.public-crowd')).display==='none'&&document.querySelector('[data-crowd-toggle]').hidden&&"+released);const reduce=await info();check('reduced-motion disables and releases WebGL context',reduce.layer==='none'&&reduce.toggle&&!reduce.gl&&reduce.canvas.every(c=>c.pixels===1));
  await motion('no-preference');await wait(ready3d);await width(1920);await delay(300);
@@ -167,6 +170,7 @@ try{
  check('context loss gracefully uses 2D fallback',await ev("(()=>[...document.querySelectorAll('[data-crowd-side]')].every(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((v,i)=>i%4===3&&v>0)}))()"));
  check('fallback retains exactly one clipped overlay per walking region',await ev("document.querySelectorAll('.crowd-talk-area').length===4&&document.querySelectorAll('.crowd-talk').length===6"));
  check('2D fallback renders header walkers in bounded canvases',await ev("(()=>{const cs=[...document.querySelectorAll('canvas[data-crowd-header]')],h=document.querySelector('header'),b=h.querySelector('.brand').getBoundingClientRect(),a=h.querySelector('.account').getBoundingClientRect(),n=h.querySelector('nav').getBoundingClientRect();return cs.length===2&&cs.every(c=>{const r=c.getBoundingClientRect(),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return r.bottom<=n.top&&r.top>=b.top&&getComputedStyle(c).pointerEvents==='none'&&(r.right<=b.left||r.left>=b.right&&r.right<=a.left)&&d.some((v,i)=>i%4===3&&v>0)})})()"));
+ check('2D fallback header follows native scrolling without recreating canvases',await ev("(()=>{const cs=[...document.querySelectorAll('[data-crowd-header]')],b=document.querySelector('.brand'),rel=c=>c.getBoundingClientRect().top-b.getBoundingClientRect().top,offsets=cs.map(rel);let ok=true;for(const y of [1,11,25,45,60,0]){scrollTo(0,y);ok&&=cs.every((c,i)=>c.isConnected&&Math.abs(rel(c)-offsets[i])<.1&&c.closest('.header-inner'))}return ok})()"));
  const mode=()=>ev("document.documentElement.dataset.mode");
  const toggle=()=>ev("document.querySelector('#cb-appearance').click()");
  const palette=wanted=>"document.documentElement.dataset.mode==="+JSON.stringify(wanted)+"&&getComputedStyle(document.documentElement).colorScheme==="+JSON.stringify(wanted)+"&&getComputedStyle(document.body).backgroundColor==="+JSON.stringify(wanted==='light'?'rgb(244, 243, 239)':'rgb(34, 33, 30)')+"&&getComputedStyle(document.querySelector('main')).backgroundColor==="+JSON.stringify(wanted==='light'?'rgb(255, 253, 248)':'rgb(43, 42, 38)')+"&&!document.querySelector('#cb-appearance').hidden";

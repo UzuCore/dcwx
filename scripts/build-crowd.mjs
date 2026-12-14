@@ -25,7 +25,7 @@ export async function buildCrowd(output){
  writeFileSync(join(directory,name),bytes);
  for(const f of readdirSync(directory))if(/^crowd-3d-[a-f0-9]{24}\.js$/.test(f)&&f!==name)unlinkSync(join(directory,f));
  const controller=join(output,'crowd.js'),source=readFileSync(controller,'utf8');
- const marker="const modulePath='/crowd-3d.js?v=7';";
+ const marker="const modulePath='/crowd-3d.js?v=8';";
  if(!source.includes(marker))throw Error('Crowd immutable-module marker missing');
  const asset='cb-static/'+name;
  writeFileSync(controller,source.replace(marker,"const modulePath='/"+asset+"';"));

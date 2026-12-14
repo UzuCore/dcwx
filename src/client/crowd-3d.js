@@ -29,8 +29,16 @@ export function fitCrowdShadow(sun,halfW,halfH){
  camera.updateProjectionMatrix();
 }
 const quietTalk=()=>({step:()=>new Map(),draw(){},position(){},dispose(){}});
-export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separate=()=>{},headerRegions=null){
+export function headerAtlasBounds(regions){
+ const valid=regions.filter(r=>r&&r.w>=100&&r.h>=88);
+ if(!valid.length)return null;
+ const x=Math.min(...valid.map(r=>r.x)),y=Math.min(...valid.map(r=>r.y));
+ return {x,y,w:Math.max(...valid.map(r=>r.x+r.w))-x,h:Math.max(...valid.map(r=>r.y+r.h))-y};
+}
+export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separate=()=>{},headerRegions=null,headerLayer=null){
  const canvas=document.createElement('canvas');canvas.setAttribute('data-crowd-webgl','');canvas.setAttribute('aria-hidden','true');
+ const anchored=!!(headerRegions&&headerLayer);
+ let headerCanvas=null,headerContext=null,atlas=null,regions=[];
  let renderer,resources,floorGeometry,floorMaterial,disposed=false,worlds=[],width=0,height=0,pixelRatio=1;
  const lost=event=>{event.preventDefault();if(!disposed)onLost()};
  canvas.addEventListener('webglcontextlost',lost);
@@ -43,8 +51,15 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
   floorGeometry=new PlaneGeometry(1,1);
   floorMaterial=new ShadowMaterial({color:0x555555,opacity:crowdShadowOpacity,depthWrite:false});
   layer.appendChild(canvas);
+  if(anchored){
+   headerCanvas=document.createElement('canvas');headerCanvas.setAttribute('data-crowd-header-atlas','');headerCanvas.setAttribute('aria-hidden','true');headerCanvas.width=headerCanvas.height=1;headerCanvas.hidden=true;
+   headerContext=headerCanvas.getContext('2d',{alpha:true});
+   if(!headerContext)throw new Error('Header canvas unavailable');
+   headerLayer.appendChild(headerCanvas);
+  }
  }catch(error){
   disposed=true;canvas.removeEventListener('webglcontextlost',lost);resources?.dispose();floorGeometry?.dispose();floorMaterial?.dispose();renderer?.dispose();renderer?.forceContextLoss();canvas.remove();
+  headerCanvas?.remove();
   throw error;
  }
  const matrix=new Matrix4();
@@ -95,37 +110,51 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
   for(const p of world.people){const margin=marginFor(world,p.scale);p.x=clamp(p.x/oldW*w,margin,w-margin);p.y=clamp(p.y/oldH*h,footMin(world,p.scale),footMax(world,p.scale));place(world,p)}
   while(world.people.length<count){const p=makeWalker(world,world.people.length,count);world.people.push(p);place(world,p)}
  }
- // Header rectangles follow document scrolling while the exterior gutters
- // remain fixed. Scrolling only moves the viewport; it does not rebuild
- // geometry, reset walkers, or refit their shadow cameras.
- function syncHeader(){
+ // Header pixels live on a native, document-scrolling canvas. Scrolling
+ // only updates visibility; it never repositions or resizes the scenes.
+ // Keep the old viewport mode for a cached controller using the stable alias.
+ function configureAtlas(next){
+  if(!anchored)return;
+  atlas=next;
+  headerCanvas.hidden=!atlas;
+  if(!atlas){headerCanvas.width=headerCanvas.height=1;return}
+  const w=Math.max(1,Math.round(atlas.w*pixelRatio)),h=Math.max(1,Math.round(atlas.h*pixelRatio));
+  if(headerCanvas.width!==w||headerCanvas.height!==h){headerCanvas.width=w;headerCanvas.height=h}
+  Object.assign(headerCanvas.style,{left:atlas.x+'px',top:atlas.y+'px',width:atlas.w+'px',height:atlas.h+'px'});
+ }
+ function syncHeader(geometry=false,nextRegions=null,nextAtlas=null){
   if(!headerRegions||disposed||!width||!height)return false;
-  const regions=headerRegions();let changed=false;
+  if(!anchored||geometry)regions=nextRegions??headerRegions();
+  const offset=anchored?headerLayer.getBoundingClientRect().top:0;
+  let changed=false;
   for(let i=0;i<2;i++){
    const w=worlds[i+2],r=regions[i]??{x:0,y:0,w:0,h:0};
-   const visible=r.w>=100&&r.h>=88&&r.y+r.h>0&&r.y<height;
-   changed=changed||w.x!==r.x||w.y!==r.y||w.visible!==visible||w.w!==r.w||w.h!==r.h;
+   const visible=r.w>=100&&r.h>=88&&offset+r.y+r.h>0&&offset+r.y<height;
+   const moved=w.x!==r.x||w.y!==r.y||w.visible!==visible||w.w!==r.w||w.h!==r.h;
+   changed=changed||moved;
    if(w.w!==r.w||w.h!==r.h){if(w.people.length)snapshot();sizeWorld(w,r.x,r.w,r.h)}
    w.x=r.x;w.y=r.y;w.visible=visible;
-   w.talk.position?.(r,visible&&w.people.length>1);
+   if(moved||geometry)w.talk.position?.(r,visible&&w.people.length>1);
   }
+  if(geometry)configureAtlas(nextAtlas);
   return changed;
  }
  function resize(){
   const bounds=layer.getBoundingClientRect(),shell=document.querySelector('.public-shell')?.getBoundingClientRect();
   const nextWidth=Math.floor(bounds.width),nextHeight=Math.floor(bounds.height);
   if(!nextWidth||!nextHeight||!shell)return;
-  // One shared context for the exterior gutters and the two safe header
-  // rectangles. The logo, navigation, controls and reading area stay clear.
+  // One shared context for the exterior gutters and two header worlds.
+  // Include the small document canvas in the existing pixel budget.
   const gutterLeft=Math.max(0,Math.floor(shell.left-bounds.left)),gutterRight=Math.max(0,Math.floor(bounds.right-shell.right));
-  const nextRatio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(1900000/(nextWidth*nextHeight)));
-  if(nextWidth===width&&nextHeight===height&&nextRatio===pixelRatio&&gutterLeft===worlds[0].w&&gutterRight===worlds[1].w){if(syncHeader())render(0);return}
+  const nextRegions=headerRegions?.()??[],nextAtlas=anchored?headerAtlasBounds(nextRegions):null;
+  const nextRatio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(1900000/(nextWidth*nextHeight+(nextAtlas?nextAtlas.w*nextAtlas.h:0))));
+  if(nextWidth===width&&nextHeight===height&&nextRatio===pixelRatio&&gutterLeft===worlds[0].w&&gutterRight===worlds[1].w){if(syncHeader(true,nextRegions,nextAtlas))render(0);return}
   if(worlds.some(w=>w.people.length))snapshot();
   width=nextWidth;height=nextHeight;pixelRatio=nextRatio;
   renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);
   sizeWorld(worlds[0],0,gutterLeft,height);
   sizeWorld(worlds[1],width-gutterRight,gutterRight,height);
-  syncHeader();
+  syncHeader(true,nextRegions,nextAtlas);
   render(0);
  }
  function update(world,dt){
@@ -157,6 +186,16 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
  }
  function render(dt){
   if(disposed||!width||!height)return;
+  // Draw the two header scenes into a bounded scratch strip of the shared
+  // WebGL backbuffer (inside the unused center). Copy once to the header
+  // canvas, then clear the scratch before the fixed canvas is composited.
+  // Native browser scrolling moves that canvas and its bubbles together,
+  // independent of the deliberately capped 24 FPS simulation.
+  const copy=anchored&&atlas&&worlds.some(w=>w.header&&w.visible&&w.people.length);
+  const sx=copy?Math.round(worlds[0].w*pixelRatio):0,sw=copy?headerCanvas.width:0,sh=copy?headerCanvas.height:0,sy=canvas.height-sh;
+  if(copy&&(sy<0||sx+sw>Math.round((width-worlds[1].w)*pixelRatio)))throw new Error('Header scratch outside center');
+  const physicalViewport=(x,y,w,h)=>renderer.setViewport(x/pixelRatio,y/pixelRatio,w/pixelRatio,h/pixelRatio);
+  const physicalScissor=(x,y,w,h)=>renderer.setScissor(x/pixelRatio,y/pixelRatio,w/pixelRatio,h/pixelRatio);
   renderer.setScissorTest(false);renderer.setViewport(0,0,width,height);renderer.clear(true,true,false);
   renderer.setScissorTest(true);
   for(const w of worlds){
@@ -165,9 +204,19 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
    w.contacts.count=w.people.length;
    for(let i=0;i<w.people.length;i++)w.contacts.setMatrixAt(i,contactShadowMatrix(w.people[i].group,matrix));
    w.contacts.instanceMatrix.needsUpdate=true;
+   if(anchored&&w.header){
+    const x=sx+Math.round((w.x-atlas.x)*pixelRatio),top=Math.round((w.y-atlas.y)*pixelRatio),right=sx+Math.round((w.x+w.w-atlas.x)*pixelRatio),bottom=Math.round((w.y+w.h-atlas.y)*pixelRatio);
+    const y=canvas.height-bottom,pw=right-x,ph=bottom-top;
+    physicalViewport(x,y,pw,ph);physicalScissor(x,y,pw,ph);renderer.render(w.scene,w.camera);continue;
+   }
    const y=height-w.y-w.h,clipY=Math.max(0,y),clipTop=Math.min(height,y+w.h);
    if(clipTop<=clipY)continue;
    renderer.setViewport(w.x,y,w.w,w.h);renderer.setScissor(w.x,clipY,w.w,clipTop-clipY);renderer.render(w.scene,w.camera);
+  }
+  if(copy){
+   headerContext.clearRect(0,0,sw,sh);
+   headerContext.drawImage(canvas,sx,0,sw,sh,0,0,sw,sh);
+   physicalScissor(sx,sy,sw,sh);renderer.clear(true,true,false);
   }
   renderer.setScissorTest(false);
  }
@@ -179,7 +228,8 @@ export function createCrowd3d(layer,onLost,saved=[],createTalk=quietTalk,separat
  function dispose(){
   if(disposed)return;disposed=true;canvas.removeEventListener('webglcontextlost',lost);
   for(const w of worlds){w.talk.dispose();for(const p of w.people)p.dispose();w.contacts.dispose();w.sun.shadow.dispose();w.scene.clear();w.people.length=0}
-  resources.dispose();floorGeometry.dispose();floorMaterial.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();worlds=[];
+  resources.dispose();floorGeometry.dispose();floorMaterial.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();
+  if(headerCanvas){headerCanvas.width=headerCanvas.height=1;headerCanvas.remove()}worlds=[];
  }
  return {resize,render,snapshot,syncHeader,dispose};
 }

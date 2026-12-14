@@ -6,6 +6,9 @@
  const eligible=matchMedia('(min-width:1360px) and (prefers-reduced-motion:no-preference)');
  const key='cb-crowd-paused',period=1000/24;
  const layer=sides[0].parentElement;
+ const headerHost=document.querySelector('header .header-inner'),headerLayer=document.createElement('div');
+ headerLayer.className='crowd-header-layer';headerLayer.setAttribute('aria-hidden','true');
+ headerHost?.prepend(headerLayer);
  let paused=false,alive=true,frame=0,last=0,worlds=[],threeWorld=null,threeModule=null,loading=false,failed=false;
  try{paused=localStorage.getItem(key)==='1'}catch{}
  const stateKey='cb-crowd-state-v1',headerStateKey='cb-crowd-header-v1';
@@ -40,11 +43,12 @@
  }
  const random=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  // Only the unobstructed space on either side of the logo is a walking
- // area. Rectangles are in viewport coordinates, like the fixed canvas.
+ // area. Rectangles are relative to the document-scrolling header layer,
+ // never the fixed viewport. Scrolling cannot change their local geometry.
  function headerRegions(){
   const header=document.querySelector('header'),brand=header?.querySelector('.brand'),account=header?.querySelector('.account'),nav=header?.querySelector('nav');
-  if(!brand||!account||!nav)return [];
-  const frame=header.getBoundingClientRect(),logo=brand.getBoundingClientRect(),controls=account.getBoundingClientRect(),menu=nav.getBoundingClientRect(),bounds=layer.getBoundingClientRect();
+  if(!headerHost||!brand||!account||!nav)return [];
+  const frame=header.getBoundingClientRect(),logo=brand.getBoundingClientRect(),controls=account.getBoundingClientRect(),menu=nav.getBoundingClientRect(),bounds=headerLayer.getBoundingClientRect();
   const y=Math.ceil(Math.max(frame.top,logo.top+4)-bounds.top),bottom=Math.floor(Math.min(logo.bottom-4,menu.top-8)-bounds.top);
   const h=Math.max(0,bottom-y);
   const region=(left,right)=>{const x=Math.ceil(left-bounds.left),w=Math.max(0,Math.floor(right-bounds.left)-x);return {x,y,w,h}};
@@ -85,7 +89,7 @@
    for(let i=0;i<3;i++)b.appendChild(document.createElement('span'));
    area.appendChild(b);return b;
   });
-  layer.appendChild(area);
+  (header?headerLayer:layer).appendChild(area);
   const cooldown=new WeakMap(),headings=new Map(),groups=[];
   let clock=0;
   const distance=(a,b)=>Math.hypot(a.x-b.x,(a.y-b.y)*1.25);
@@ -287,19 +291,18 @@
   return headerRegions().flatMap((r,i)=>{
    if(r.w<100||r.h<88)return [];
    const canvas=document.createElement('canvas');canvas.dataset.crowdHeader=String(i);canvas.setAttribute('aria-hidden','true');
-   positionHeader(canvas,r);layer.appendChild(canvas);
+   positionHeader(canvas,r);headerLayer.appendChild(canvas);
    const world=createWorld(canvas,i+2);if(!world){canvas.remove();return []}
-   world.visible=r.y+r.h>0&&r.y<innerHeight;world.talk.position(r,world.visible&&world.people.length>1);return [world];
+   const rect=canvas.getBoundingClientRect();world.visible=rect.bottom>0&&rect.top<innerHeight;
+   world.region=r;world.talk.position(r,world.visible&&world.people.length>1);return [world];
   });
  }
  function sync2dHeader(){
-  const regions=headerRegions();
   for(const w of worlds){
    if(w.side<2)continue;
-   const r=regions[w.side-2];
-   if(!r||r.w!==w.w||r.h!==w.h){refresh();return}
-   positionHeader(w.canvas,r);const wasVisible=w.visible;w.visible=r.y+r.h>0&&r.y<innerHeight;
-   w.talk.position(r,w.visible&&w.people.length>1);
+   const rect=w.canvas.getBoundingClientRect(),wasVisible=w.visible;
+   w.visible=rect.bottom>0&&rect.top<innerHeight;
+   if(w.visible!==wasVisible)w.talk.position(w.region,w.visible&&w.people.length>1);
    if(w.visible&&!wasVisible)advance(w,0);
   }
  }
@@ -349,10 +352,10 @@
  function fallback(){remember();failed=true;release3d();refresh()}
  function load3d(){
   if(loading)return;loading=true;
-  const modulePath='/crowd-3d.js?v=7';
+  const modulePath='/crowd-3d.js?v=8';
   // An older controller can still use the stable alias if its hashed
   // module disappeared during a deployment.
-  import(modulePath).catch(error=>modulePath.startsWith('/cb-static/')?import('/crowd-3d.js?v=7'):Promise.reject(error)).then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
+  import(modulePath).catch(error=>modulePath.startsWith('/cb-static/')?import('/crowd-3d.js?v=8'):Promise.reject(error)).then(module=>{threeModule=module}).catch(()=>{failed=true}).finally(()=>{loading=false;if(alive)refresh()});
  }
  function refresh(){
   stop();toggle.hidden=!eligible.matches;
@@ -362,7 +365,7 @@
   if(!failed){
    if(!threeModule){load3d();return}
    try{
-    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster,createTalk,separate,headerRegions);clear2d();layer.dataset.crowdRenderer='three'}
+    if(!threeWorld){threeWorld=threeModule.createCrowd3d(layer,fallback,roster,createTalk,separate,headerRegions,headerLayer);clear2d();layer.dataset.crowdRenderer='three'}
     threeWorld.resize();start();return;
    }catch{failed=true;release3d()}
   }
