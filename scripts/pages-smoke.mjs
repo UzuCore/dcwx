@@ -45,7 +45,7 @@ for(const file of ['style.css','admin.css','appearance.js','dcwx-brand.svg','cro
 }
 check('explicit favicon avoids missing default request',home.body.includes('<link rel="icon" type="image/svg+xml" href="'));
 const stale=await get('/cb-static/style-'+'0'.repeat(24)+'.css');
-check('stale public hash redirects safely without immutable caching',stale.status===302&&stale.headers.get('location')==='/style.css?v=console-38'&&stale.headers.get('cache-control')?.includes('no-store'));
+check('stale public hash redirects safely without immutable caching',stale.status===302&&stale.headers.get('location')==='/style.css?v=console-39'&&stale.headers.get('cache-control')?.includes('no-store'));
 for(const path of ['/editor.js','/upload.js','/site-popup.js','/appearance.js','/profile-photo.js','/raster-variant.js?v=3','/crowd.js?v=12','/crowd-3d.js?v=7']){const r=await get(path);check('static '+path,r.status===200&&/javascript/.test(r.headers.get('content-type')||''));}
 const controller=await get('/crowd.js?v=12'),fingerprint=controller.body.match(/\/cb-static\/crowd-3d-([a-f0-9]{24})\.js/);
 check('crowd controller references content-addressed module',!!fingerprint);
