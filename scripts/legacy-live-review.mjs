@@ -40,6 +40,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0061_bulk_post_move.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0062_bulk_full_page.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0063_chronological_covering_index.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0064_online_presence.sql',import.meta.url),'utf8'));
  const oldPublic=new Map(posts.map(p=>[p.id,db.prepare(archivePublicPresentationSql).all(1,p.slug,p.id)]));
  db.prepare('INSERT INTO legacy_live_releases(source,actor_id) VALUES(?,?)').run('dcwx-org-selected',1);
  checkCurrentSchema(db);verifyDatabase(db);

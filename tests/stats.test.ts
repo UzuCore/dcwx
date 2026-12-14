@@ -3,14 +3,72 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {visitEvent,recordVisit,pruneVisits,loadStats,loadDashboardTrend,DASHBOARD_LIMIT,activitySql,boardActivitySql,VISIT_CAP,VISIT_RETENTION,visitBucket,dayStart,kstDay,statsDays,ACTIVITY_LIMIT,classifyVisit,currentActivity} from '../src/stats.ts';
+import {presenceIp,presencePage,presenceEvent,presenceStamp,recordPresence,loadPresence,prunePresence,presenceListSql,PRESENCE_CAP} from '../src/online-presence.ts';
+import {presenceMarkup} from '../src/presence-views.ts';
 function fixture(){
  const sql=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
- const stmt=(query:string,args:any[]=[])=>({query,args,bind(...a:any[]){return stmt(query,a)},async run(){return {meta:sql.prepare(query).run(...args)}},async first(){return sql.prepare(query).get(...args)}});
+ const stmt=(query:string,args:any[]=[])=>({query,args,bind(...a:any[]){return stmt(query,a)},async run(){return {meta:sql.prepare(query).run(...args)}},async first(){return sql.prepare(query).get(...args)},async all(){return {results:sql.prepare(query).all(...args)}}});
  const db={prepare:stmt,batch:async(stmts:any[])=>stmts.map(s=>({results:sql.prepare(s.query).all(...s.args)}))} as unknown as D1Database;
  return {sql,db};
 }
 const ts=dayStart(kstDay(1796973600))+900;
+test('presence accepts canonical IPs and only successful safe page paths; cookie dedup is short lived',async()=>{
+ assert.equal(presenceIp('192.0.2.15'),'192.0.2.15');
+ assert.equal(presenceIp('2001:0DB8:0:0:0:0:0:5'),'2001:db8::5');
+ for(const x of ['','999.1.1.1','127.0.0.1, 1.2.3.4','<script>','fe80::1%eth0','[::1]','1:2:3:4:5:6:7:8:9'])assert.equal(presenceIp(x),null);
+ const p=(path:string,member=false,method='GET',status=200,prefetch='')=>presencePage(method,path,status,prefetch,member);
+ assert.equal(p('/board/free/post/12'),'/board/free/post/12');
+ assert.equal(p('/account/messages/123',true),'/account');
+ assert.equal(p('/admin/users/5',true),'/admin');
+ assert.equal(p('/staff/boards/1',true),'/staff');
+ for(const path of ['/auth/google/callback','/password-reset','/login','/register','/download/1','/media/1','/account/messages/123','/search?q=secret','/board/free/post/1?token=a','/health'])assert.equal(p(path),null,path);
+ assert.equal(p('/login',true),null);assert.equal(p('/',false,'POST'),null);assert.equal(p('/',false,'GET',403),null);assert.equal(p('/',false,'GET',200,'prefetch'),null);
+ const a=presenceEvent('GET','/',200,'','192.0.2.15',null,ts)!;
+ assert.equal(a.visitorKey,'g:192.0.2.15');
+ const stamp=await presenceStamp(a,'');assert.match(stamp!,/^\d+\.[a-f0-9]{64}$/);
+ assert.equal(await presenceStamp({...a,ts:ts+59},stamp!),null);
+ assert.ok(await presenceStamp({...a,ts:ts+60},stamp!));
+ assert.ok(await presenceStamp({...a,pagePath:'/board/free'},stamp!));
+ assert.ok(await presenceStamp({...a,visitorKey:'m:1',userId:1},stamp!));
+ assert.ok(await presenceStamp(a,(ts+10)+'.'+stamp!.split('.')[1]));
+});
+test('presence storage is bounded, deduplicated, expires, honors settings and hides inactive users',async()=>{
+ const {sql,db}=fixture();try{
+  sql.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'fixture','fixture@example.invalid','<Member>','fixture','member',1),(2,'other','other@example.invalid','Other','fixture','member',1)");
+  const event=(ip:string,path='/',uid:number|null=null,t=ts)=>presenceEvent('GET',path,200,'',ip,uid,t)!;
+  const g=event('192.0.2.1'),m=event('192.0.2.1','/board/free',1);
+  await recordPresence(db,g);assert.equal((await loadPresence(db,ts)).length,0);
+  sql.exec("UPDATE settings SET value='1' WHERE key='visit_stats_enabled'");
+  await Promise.all([recordPresence(db,g),recordPresence(db,m),recordPresence(db,g)]);
+  let rows=await loadPresence(db,ts);assert.equal(rows.length,2);assert.ok(rows.some(r=>r.user_id===null&&r.ip===g.ip));assert.ok(rows.some(r=>r.user_id===1&&r.display_name==='<Member>'));
+  await recordPresence(db,event('192.0.2.1','/board/free/post/2',1,ts+1));
+  await recordPresence(db,event('192.0.2.1','/',1,ts));
+  rows=await loadPresence(db,ts+1);assert.equal(rows[0].page_path,'/board/free/post/2');
+  await recordPresence(db,event('2001:db8::5','/search',1,ts+2));rows=await loadPresence(db,ts+2);assert.equal(rows[0].ip,'2001:db8::5');assert.equal(rows.length,2);
+  await recordPresence(db,event('192.0.2.2','/',2,ts+3));sql.exec('UPDATE users SET active=0 WHERE id=2');
+  assert.equal((await loadPresence(db,ts+3)).length,2);
+  for(let i=3;i<70;i++)await recordPresence(db,event('192.0.2.'+i,'/',null,ts+5));
+  assert.equal(sql.prepare('SELECT writes FROM online_presence_budget').get()!.writes,PRESENCE_CAP);
+  assert.ok(Number(sql.prepare('SELECT COUNT(*) AS n FROM online_presence').get()!.n)<=PRESENCE_CAP);
+  assert.match(sql.prepare('EXPLAIN QUERY PLAN '+presenceListSql).all(ts-300,ts).map(x=>x.detail).join(' '),/online_presence_recent_idx/);
+  assert.equal((await loadPresence(db,ts+305)).length,0);
+  await recordPresence(db,event('192.0.2.99','/board/free',null,ts+305));
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM online_presence').get()!.n,1);
+  assert.equal((await loadPresence(db,ts+305)).length,1);
+  await prunePresence(db,ts+605);assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM online_presence').get()!.n,0);
+  await recordPresence(db,event('192.0.2.99','/',null,ts+606));
+  sql.exec("UPDATE settings SET value='0' WHERE key='visit_stats_enabled'");
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM online_presence').get()!.n,0);
+  await recordPresence(db,event('192.0.2.99','/',null,ts+607));
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM online_presence').get()!.n,0);
+ }finally{sql.close()}
+});
+test('presence table escapes names and page data, with no session or query details',()=>{
+ const html=presenceMarkup([{user_id:1,display_name:'<img onerror=x>',ip:'192.0.2.1',page_path:'/board/free/post/12',last_seen:ts},{user_id:null,display_name:null,ip:'2001:db8::5',page_path:'/search',last_seen:ts}]);
+ assert.match(html,/최근 접속자 목록/);assert.match(html,/&lt;img onerror=x&gt;/);assert.ok(!html.includes('<img onerror=x>'));
+ for(const x of ['닉네임','IP 주소','접속 페이지','마지막 활동 (KST)','192.0.2.1','2001:db8::5','/board/free/post/12','비회원'])assert.ok(html.includes(x));
+});
 test('coarse browser and operating system aggregates share the original visit cap and retention',async()=>{
  const {sql,db}=fixture();
  try{

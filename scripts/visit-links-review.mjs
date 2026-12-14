@@ -48,6 +48,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0061_bulk_post_move.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0062_bulk_full_page.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0063_chronological_covering_index.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0064_online_presence.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);check('existing tables and original columns preserved',JSON.stringify(fingerprint())===JSON.stringify(before));
  db.exec("UPDATE settings SET value='0' WHERE key IN('post_views_enabled','download_counts_enabled','points_enabled');UPDATE settings SET value='1' WHERE key='visit_stats_enabled';DELETE FROM visit_buckets");
  const create=name=>db.prepare("INSERT INTO users(username,email,display_name,password_hash,role,level,email_verified_at) VALUES(?,?,?,'!fixture','member',2,unixepoch()) RETURNING id").get(name,name+'@invalid.test',name).id;

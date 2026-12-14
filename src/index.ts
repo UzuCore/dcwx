@@ -29,6 +29,8 @@ import {pageAssets} from './page-assets';
 import {guestAllowed,guestGate,guestName,guestPassword,guestCredentials,guestAuthorLabel,GUEST_AUTHOR,type GuestFields} from './guest-writing';
 import {currentActivity,visitEvent, recordVisit, statsDays, loadStats, dashboardTrendStatements, dashboardTrendResult, dayStart, DASHBOARD_LIMIT, type OperationStatus} from './stats';
 import {statsMarkup, backupMarkup} from './stats-views';
+import {presenceEvent,presenceStamp,recordPresence,loadPresence,PRESENCE_INTERVAL} from './online-presence';
+import {presenceMarkup,presenceNotice} from './presence-views';
 import {contentPolicy,policyGuard,reportReason,reportState,reportTargetSql,targetArgs,reportContent,blockAuthor,reviewReport,reportListSql,literalTerm,moderationFailure,type ReportTarget,type ReportRow,type Policy} from './moderation';
 import {reportLinks,reportForm,reportTable,reportLabels,policyMarkup} from './moderation-views';
 import {bulkAction,selectedPosts,decodeSnapshot,previewBulk,bulkDestinations,executeBulk,bulkFailure,permissionLevel,signBulkReview,validBulkReview,type PermissionBoard} from './admin-bulk';
@@ -124,7 +126,14 @@ async function page(c:C,title:string,body:string,status:200|400|403|404|409|429|
   const event=visitEvent(c.req.method,c.req.path,status,now(),getCookie(c,'cb_visit_bucket')||'',(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''),!!viewer(c));
   if(event){cookie(c,'cb_visit_bucket',String(event.bucket),172800);c.executionCtx.waitUntil(recordVisit(c.env.DB,event,c.req.header('User-Agent')||'').catch(()=>console.warn('CloudBoard visit aggregation failed')));}
  }
- return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1',menus,pageAssets(c.env.PAGES_ASSET_MAP)),status);
+ if(s.visit_stats_enabled==='1'){
+  const event=presenceEvent(c.req.method,c.req.path,status,(c.req.header('Sec-Purpose')||'')+' '+(c.req.header('Purpose')||''),c.req.header('CF-Connecting-IP')||'',viewer(c)?.id??null,now());
+  if(event){
+   const stamp=await presenceStamp(event,getCookie(c,'cb_presence')||'');
+   if(stamp){cookie(c,'cb_presence',stamp,PRESENCE_INTERVAL);c.executionCtx.waitUntil(recordPresence(c.env.DB,event).catch(()=>console.warn('CloudBoard online presence failed')));}
+  }
+ }
+ return c.html(layout(title,body,viewer(c),token(c),s.site_name||'CloudBoard',boards,admin,c.req.path,c.req.query('trash')==='1',menus,pageAssets(c.env.PAGES_ASSET_MAP),s.visit_stats_enabled==='1'),status);
 }
 const error=(c:C,msg:string,status:400|403|404|409|429|500=400)=>page(c,'안내','<p class="error">'+e(msg)+'</p>'+link('/','홈으로','btn secondary'),status);
 const audit=(c:C,action:string,target:string)=>run(c,'INSERT INTO audit_log(actor_id,action,target) VALUES (?,?,?)',viewer(c)!.id,action,target);
@@ -647,16 +656,16 @@ app.post('/board/:slug/write',async c=>{
  }
  return success(row.id);
 });
-async function onlineActivity(c:C,title:string){
+async function onlineActivity(c:C,title:string,details=false){
  const s=await settings(c);
  if(s.visit_stats_enabled!=='1')return page(c,title,'<p class="muted">방문 집계가 중지되어 현재 활동을 표시할 수 없습니다.</p>');
- const r=await currentActivity(c.env.DB,now());
- return page(c,title,'<div class="metrics"><div class="metric">현재 5분 구간 활동<strong>'+e(r.guests+r.members)+'</strong></div><div class="metric">비회원 활동<strong>'+e(r.guests)+'</strong></div><div class="metric">회원 활동<strong>'+e(r.members)+'</strong></div></div><p class="muted">5분 구간에 성공한 방문 집계입니다. 실시간 동시 접속자 또는 고유 인원 수가 아니며, 쿠키·자동화·수집 실패에 따라 차이가 있습니다. '+(r.capped?'집계 상한에 도달했습니다.':'')+'</p>');
+ const ts=now(),[r,rows]=await Promise.all([currentActivity(c.env.DB,ts),details?loadPresence(c.env.DB,ts):Promise.resolve([])]);
+ return page(c,title,'<div class="metrics"><div class="metric">현재 5분 구간 활동<strong>'+e(r.guests+r.members)+'</strong></div><div class="metric">비회원 활동<strong>'+e(r.guests)+'</strong></div><div class="metric">회원 활동<strong>'+e(r.members)+'</strong></div></div><p class="muted">5분 구간에 성공한 방문 집계입니다. 실시간 동시 접속자 또는 고유 인원 수가 아니며, 쿠키·자동화·수집 실패에 따라 차이가 있습니다. '+(r.capped?'집계 상한에 도달했습니다.':'')+'</p>'+(details?presenceMarkup(rows):presenceNotice));
 }
 app.get('/online',c=>onlineActivity(c,'접속 현황'));
 app.get('/account/online',c=>{
  if(!isAdmin(c))return error(c,'관리자만 접속자 현황을 확인할 수 있습니다.',403);
- return onlineActivity(c,'접속자 현황');
+ return onlineActivity(c,'접속자 현황',true);
 });
 app.get('/board/:slug/post/:id',async c=>{
  const slug=c.req.param('slug'),postId=idOf(c.req.param('id')),actor=viewer(c)?.id??0,admin=isAdmin(c),lvl=level(c);

@@ -35,12 +35,12 @@ check('stats admin view no-store',initial.status===200&&initial.cache?.includes(
 check('enable visits',(await req(admin,'/admin/stats',{enabled:'1'})).status===303);
 try{
  const pref=new Map();
- check('prefetch not counted',(await req(pref,'/',undefined,{headers:{'Sec-Purpose':'prefetch'}})).status===200&&!pref.has('cb_visit_bucket'));
+ check('prefetch not counted',(await req(pref,'/',undefined,{headers:{'Sec-Purpose':'prefetch','CF-Connecting-IP':'192.0.2.200'}})).status===200&&!pref.has('cb_visit_bucket')&&!pref.has('cb_presence'));
  check('health not counted',(await req(pref,'/health')).status===200&&!pref.has('cb_visit_bucket'));
- check('guest visit cookie',(await req(guest,'/')).status===200&&/^\d+$/.test(guest.get('cb_visit_bucket')||''));
+ check('guest visit cookie',(await req(guest,'/',undefined,{headers:{'CF-Connecting-IP':'192.0.2.10'}})).status===200&&/^\d+$/.test(guest.get('cb_visit_bucket')||''));
  const bucket=guest.get('cb_visit_bucket');
- check('dedup within bucket',(await req(guest,'/board/free')).status===200&&guest.get('cb_visit_bucket')===bucket);
- check('member visit cookie',(await req(member,'/')).status===200&&/^\d+$/.test(member.get('cb_visit_bucket')||''));
+ check('dedup within bucket',(await req(guest,'/board/free',undefined,{headers:{'CF-Connecting-IP':'192.0.2.10'}})).status===200&&guest.get('cb_visit_bucket')===bucket);
+ check('member visit cookie',(await req(member,'/',undefined,{headers:{'CF-Connecting-IP':'2001:db8::10'}})).status===200&&/^\d+$/.test(member.get('cb_visit_bucket')||''));
  let data='';
  for(let i=0;i<12;i++){
   data=(await req(admin,'/admin/stats?days=30')).body;
@@ -59,10 +59,22 @@ try{
   const guests=Number(guest.get('cb_visit_bucket')===beforeBucket),members=Number(member.get('cb_visit_bucket')===beforeBucket);
   assert.deepEqual(counts,[guests+members,guests,members].map(String));
  }
+ check('public online page never shows private presence table',!publicOnline.body.includes('id="online-presence-title"')&&!publicOnline.body.includes('192.0.2.10')&&!publicOnline.body.includes('2001:db8::10'));
+ const memberPage=await req(member,'/search?q=qa-private-query-marker',undefined,{headers:{'CF-Connecting-IP':'2001:db8::10'}});
+ check('member presence cookie stored for page change',memberPage.status===200&&/^\d+\.[a-f0-9]{64}$/.test(member.get('cb_presence')||''));
+ await req(guest,'/board/free',undefined,{headers:{'CF-Connecting-IP':'192.0.2.10'}});
+ let presence='';
+ for(let i=0;i<12;i++){
+  presence=(await req(admin,'/account/online')).body;
+  if(presence.includes('<td>/search</td>')&&presence.includes('<td>/board/free</td>'))break;
+  await delay(150);
+ }
+ check('admin list displays recorded member and guest pages and IP column',presence.includes('id="online-presence-title"')&&presence.includes('<th>IP 주소</th>')&&presence.includes('<td>/search</td>')&&presence.includes('<td>/board/free</td>')&&presence.includes('<td>비회원</td>')&&presence.includes('<td>qa_access_reader</td>')&&!presence.includes('qa-private-query-marker')&&!presence.includes('192.0.2.200'));
  check('30 day and board activity view',data.includes('게시판별 생성 기록')&&data.includes('가입'));
  check('toggle audited',(await req(admin,'/admin/audit?action=stats.toggle')).body.includes('stats.toggle'));
 }finally{check('disable visits',(await req(admin,'/admin/stats',{enabled:'0'})).status===303);}
 const stopped=new Map();check('disabled again does not collect',(await req(stopped,'/')).status===200&&!stopped.has('cb_visit_bucket'));
+check('disabled presence list unavailable and no tracking cookie',!(await req(admin,'/account/online')).body.includes('id="online-presence-title"')&&!stopped.has('cb_presence'));
 const backup=await req(admin,'/admin/backup');
 check('backup view has maintenance and recovery status',backup.status===200&&backup.cache?.includes('no-store')&&backup.body.includes('D1 자동 시점 복구')&&backup.body.includes('자동 정리 마지막 성공')&&backup.body.includes('pnpm backup:verify'));
 check('web restore endpoint absent',(await req(admin,'/admin/backup/restore',{enabled:'1'})).status===404);

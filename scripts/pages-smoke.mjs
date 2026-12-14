@@ -21,6 +21,7 @@ check('recent posts default tab',recent.status===200&&recent.body.includes('href
 check('recent comments tab and old URL',comments.status===200&&comments.body.includes('href="/latest-comments" class="active" aria-current="page">최근댓글')&&comments.body.includes('href="/latest">최근글'));
 check('poll page',(await get('/polls')).status===200);
 const online=await get('/online');check('online activity page remains available',online.status===200);
+check('public activity response has no personal presence table',!online.body.includes('id="online-presence-title"')&&!online.body.includes('<th>IP 주소</th>'));
 check('administrator account online activity denied to guest',(await get('/account/online')).status===403);
 for(const [name,html] of [['home',home.body],['online',online.body]]){
  const nav=html.match(/<div class="public-nav">([\s\S]*?)<\/div><\/nav>/)?.[1]??'';
