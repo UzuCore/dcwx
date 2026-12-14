@@ -24,11 +24,13 @@ export async function buildCrowd(output){
  mkdirSync(directory,{recursive:true});
  writeFileSync(join(directory,name),bytes);
  for(const f of readdirSync(directory))if(/^crowd-3d-[a-f0-9]{24}\.js$/.test(f)&&f!==name)unlinkSync(join(directory,f));
- const controller=join(output,'crowd.js'),source=readFileSync(controller,'utf8');
- const marker="const modulePath='/crowd-3d.js?v=8';";
- if(!source.includes(marker))throw Error('Crowd immutable-module marker missing');
+ const marker="const modulePath='/crowd-3d.js?v=9';";
  const asset='cb-static/'+name;
- writeFileSync(controller,source.replace(marker,"const modulePath='/"+asset+"';"));
- console.log('Three.js crowd '+packageInfo.version+': '+bytes.length+' bytes / '+gzipSync(bytes).length+' gzip');
+ for(const file of ['crowd.js','appearance.js']){
+  const controller=join(output,file),source=readFileSync(controller,'utf8');
+  if(source.split(marker).length!==2)throw Error('Shared Three.js immutable-module marker missing: '+file);
+  writeFileSync(controller,source.replace(marker,"const modulePath='/"+asset+"';"));
+ }
+ console.log('Three.js shared crowd and brand '+packageInfo.version+': '+bytes.length+' bytes / '+gzipSync(bytes).length+' gzip');
  return asset;
 }

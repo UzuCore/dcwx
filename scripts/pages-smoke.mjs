@@ -45,12 +45,17 @@ for(const file of ['style.css','admin.css','appearance.js','dcwx-brand.svg','cro
 }
 check('explicit favicon avoids missing default request',home.body.includes('<link rel="icon" type="image/svg+xml" href="'));
 const stale=await get('/cb-static/style-'+'0'.repeat(24)+'.css');
-check('stale public hash redirects safely without immutable caching',stale.status===302&&stale.headers.get('location')==='/style.css?v=console-40'&&stale.headers.get('cache-control')?.includes('no-store'));
+check('stale public hash redirects safely without immutable caching',stale.status===302&&stale.headers.get('location')==='/style.css?v=console-41'&&stale.headers.get('cache-control')?.includes('no-store'));
 for(const path of ['/editor.js','/upload.js','/site-popup.js','/appearance.js','/profile-photo.js','/raster-variant.js?v=3','/crowd.js?v=12','/crowd-3d.js?v=7']){const r=await get(path);check('static '+path,r.status===200&&/javascript/.test(r.headers.get('content-type')||''));}
 const controller=await get('/crowd.js?v=12'),fingerprint=controller.body.match(/\/cb-static\/crowd-3d-([a-f0-9]{24})\.js/);
 check('crowd controller references content-addressed module',!!fingerprint);
+const appearance=await get('/appearance.js?v=8');
+check('brand and crowd reference one shared immutable Three.js module',appearance.status===200&&appearance.body.includes(fingerprint[0])&&appearance.body.includes('createRelayScene'));
+const staleThree=await get('/cb-static/crowd-3d-'+'0'.repeat(24)+'.js');
+check('stale shared Three.js asset redirects to compatible alias',staleThree.status===302&&staleThree.headers.get('location')==='/crowd-3d.js?v=9'&&staleThree.headers.get('cache-control')?.includes('no-store'));
 const immutable=await get(fingerprint[0]),alias=await get('/crowd-3d.js?v=7');
 check('immutable module is exact hashed copy with one-year caching',immutable.status===200&&immutable.body===alias.body&&createHash('sha256').update(immutable.body).digest('hex').slice(0,24)===fingerprint[1]&&immutable.headers.get('cache-control')?.includes('immutable')&&immutable.headers.get('cache-control')?.includes('max-age=31536000'));
+check('shared 3D module exports selected relay scene',immutable.body.includes('createRelayScene'));
 const login=await get('/login');check('login cookie',login.status===200&&login.headers.getSetCookie().some(s=>s.startsWith('cb_csrf=')&&/HttpOnly/i.test(s)&&/SameSite=Lax/i.test(s)&&(!remote||/; Secure/i.test(s))));check('login CSP',login.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
 check('login form is free of crowd script',!login.body.includes('/crowd.js')&&!hashed('crowd','js').test(login.body)&&!login.body.includes('data-crowd-side'));
 check('unauthenticated admin denied',(await get('/admin')).status===403);

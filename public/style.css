@@ -871,6 +871,17 @@ html[data-ui="public"] footer{border-top:2px solid var(--cb-outline);font-weight
    rather than the midpoint of the complete brain-and-letter artwork. */
 html[data-ui="public"] .brand:has(.dcwx-brand){width:min(324px,100%);padding:12px 0;min-width:0;transform:translateX(-17.83088235%)}
 html[data-ui="public"] .dcwx-brand{display:block;width:100%;height:auto;max-width:100%;min-width:0;aspect-ratio:544/179}
+.brand-art{display:block;position:relative;width:100%;min-width:0;flex:0 1 100%}
+.brand-art>.dcwx-relay{position:absolute;inset:0 auto auto 0;display:block;width:35.4779411765%;height:100%;pointer-events:none}
+.brand-art[data-brand-state="ready"]>.dcwx-brand{clip-path:inset(0 0 0 35.4779411765%)}
+.brand-motion-toggle{padding:3px 7px;margin-inline-start:10px;border:1px solid var(--cb-line);background:transparent;color:var(--cb-muted);font-size:11px;font-weight:500}
+.brand-motion-toggle:hover{background:var(--cb-hover);color:var(--cb-text)}
+.brand-motion-toggle[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){
+ .brand-art>.dcwx-relay{display:none}
+ .brand-art[data-brand-state="ready"]>.dcwx-brand{clip-path:none}
+ .brand-motion-toggle{display:none}
+}
 @media(max-width:850px){
  html[data-ui="public"] .brand:has(.dcwx-brand){width:min(264px,73.5%);padding:8px 0 12px}
 }

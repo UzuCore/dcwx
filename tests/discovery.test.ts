@@ -26,13 +26,14 @@ test('signed-in header embeds only the validated own avatar with stable dimensio
 
 test('selected DCWX logo preserves the site-name setting and admin layout',()=>{
  const home=layout('Home','',null,'token','DCWX',[]);
- assert.ok(home.includes('<a href="/" class="brand"><img class="dcwx-brand" src="/dcwx-brand.svg?v=1"'));
+ assert.ok(home.includes('<a href="/" class="brand"><span class="brand-art" data-brand-relay><img class="dcwx-brand" src="/dcwx-brand.svg?v=1"'));
+ assert.ok(home.includes('data-brand-motion-toggle hidden')&&!home.includes('<canvas class="dcwx-relay"'));
  assert.ok(home.includes('alt="DCWX"'));
  assert.ok(!home.includes('class="header-search"')&&home.includes('href="/search"'));
  const other=layout('Home','',null,'token','Other & Name',[]);
- assert.ok(!other.includes('class="dcwx-brand"')&&other.includes('Other &amp; Name'));
+ assert.ok(!other.includes('class="dcwx-brand"')&&!other.includes('data-brand-motion-toggle')&&other.includes('Other &amp; Name'));
  const admin=layout('Admin','',null,'token','DCWX',[],true,'/admin');
- assert.ok(!admin.includes('class="dcwx-brand"')&&admin.includes('class="brand-mark"'));
+ assert.ok(!admin.includes('class="dcwx-brand"')&&!admin.includes('data-brand-motion-toggle')&&admin.includes('class="brand-mark"'));
 });
 test('immutable asset manifest accepts only exact same-origin public fingerprints',()=>{
  const h='1'.repeat(24),paths={style:'/cb-static/style-'+h+'.css',admin:'/cb-static/admin-'+h+'.css',appearance:'/cb-static/appearance-'+h+'.js',brand:'/cb-static/dcwx-brand-'+h+'.svg',crowd:'/cb-static/crowd-'+h+'.js'};

@@ -1,5 +1,7 @@
 import {WebGLRenderer,Scene,OrthographicCamera,AmbientLight,DirectionalLight,Mesh,PlaneGeometry,ShadowMaterial,PCFShadowMap,Vector3,InstancedMesh,Matrix4,DynamicDrawUsage} from 'three';
 import {createModelResources,createPerson,posePerson,walkerShirt} from './crowd-model.js';
+// The header and background share a single content-addressed Three.js module.
+export {createRelayScene} from './brand-relay-scene.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),random=(a,b)=>a+Math.random()*(b-a);
 const turn=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
