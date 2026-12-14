@@ -59,11 +59,11 @@ try{
  check('public RSS includes new post',(await request('/rss')).body.includes('QA draft published'));
  check('public board RSS returns XML',(await request('/board/'+post.slug+'/rss')).type?.includes('application/rss+xml'));
  check('member-only RSS denied even admin',(await request('/board/membership/rss',admin)).status===404);
- check('public post share tools',(await request(base)).body.includes('data-copy-link'));
+ const shared=(await request(base)).body;check('public post has share only',shared.includes('data-share>공유')&&!shared.includes('data-copy-link'));
  check('original file initially downloadable',(await request(archive)).status===200);
  check('other member cannot edit original file',(await request(archive+'/description',other,{description:'QA unauthorized'})).status===403);
  check('owner changes original description',[302,303].includes((await request(archive+'/description',owner,{description:'QA original file description'})).status));
- check('description visible in public detail',(await request(base)).body.includes('QA original file description'));
+ const attachmentDetail=(await request(base)).body;check('saved legacy descriptions and edit controls omitted from detail',!attachmentDetail.includes('QA original file description')&&!attachmentDetail.includes('설명 수정'));
  check('owner removes original file',[302,303].includes((await request(archive+'/delete',owner,{})).status));
  gets=0;check('hidden archive file direct URL denied',(await request(archive)).status===404&&gets===0);
  check('hidden description absent in guest view',!(await request(base)).body.includes('QA original file description'));

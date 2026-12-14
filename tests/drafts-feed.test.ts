@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {draftId,draftPayload,draftRevision,draftInsertSql,draftUpdateSql,draftLoadSql,draftListSql,draftDeleteSql,draftPruneSql} from '../src/drafts.ts';
-import {rssBoardSql,rssPostsSql,renderRss,type FeedPost} from '../src/community-feed.ts';
+import {rssBoardSql,rssPostsSql,renderRss,shareTools,type FeedPost} from '../src/community-feed.ts';
 function fixture(){
  const db=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -38,6 +38,11 @@ test('draft ownership, board, reply context, revision, quota and expiry are isol
   assert.equal(db.prepare(draftPruneSql).run(now+5).changes,1);
   assert.equal(db.prepare('SELECT used_bytes FROM draft_storage').get()?.used_bytes,0);
  }finally{db.close()}
+});
+test('share exposes a single action with status and updated fallback script',()=>{
+ const html=shareTools('/board/free/post/1');
+ assert.ok(html.includes('data-share>공유')&&html.includes('data-share-status')&&html.includes('/share.js?v=3'));
+ assert.ok(!html.includes('data-copy-link')&&!html.includes('주소 복사'));
 });
 test('RSS public-only gates and XML/HTML escaping',()=>{
  const db=fixture();

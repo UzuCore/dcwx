@@ -106,6 +106,7 @@ try{
  const post=await ev('location.pathname');assert.match(post,/^\/board\/free\/post\/\d+$/);
  check('published rich formatting',await ev("document.querySelector('.post-body strong')?.textContent==='QA browser formatted text'"));
  const shareUrl=base+post;
+ check('share is the only address action',await ev("document.querySelectorAll('[data-share]').length===1&&!document.querySelector('[data-copy-link]')"));
  await ev("window.__shares=[];window.__copies=[];Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__shares.push(data)}});Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.__copies.push(value)}}});document.querySelector('[data-share]').click()");
  await wait('window.__shares.length===1');
  check('share invokes native API contract with canonical URL',await ev('window.__shares[0].url==='+JSON.stringify(shareUrl)+'&&window.__copies.length===0'));
@@ -113,7 +114,7 @@ try{
  check('cancelled share does not copy',await ev('window.__copies.length===0'));
  await ev("Object.defineProperty(navigator,'share',{configurable:true,value:undefined});document.querySelector('[data-share]').click()");await wait('window.__copies.length===1');
  check('share without native API copies canonical URL',await ev('window.__copies[0]==='+JSON.stringify(shareUrl)));
- await ev("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('blocked')}}});document.querySelector('[data-copy-link]').click();document.querySelector('[data-copy-link]').click()");
+ await ev("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('blocked')}}});document.querySelector('[data-share]').click();document.querySelector('[data-share]').click()");
  await wait("!!document.querySelector('[data-share-fallback]')");
  check('clipboard denied reuses one selected address',await ev("document.querySelectorAll('[data-share-fallback]').length===1&&document.activeElement===document.querySelector('[data-share-fallback]')&&document.activeElement.value==="+JSON.stringify(shareUrl)));
  await nav(post+'/edit');await wait(ready);

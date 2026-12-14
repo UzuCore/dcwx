@@ -9,7 +9,7 @@
    input.value=url;input.focus();input.select();status.textContent='선택된 주소를 복사하세요.';
   }
  }
- box.querySelector('[data-copy-link]').addEventListener('click',copy);
+ // One share action: native sharing, with clipboard/manual fallback.
  box.querySelector('[data-share]').addEventListener('click',async()=>{
   if(navigator.share){try{await navigator.share({title:document.title,url});status.textContent='공유했습니다.';return}catch(err){if(err.name==='AbortError')return}}
   await copy();

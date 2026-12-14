@@ -58,7 +58,7 @@ try{
  const neighbors=()=>ev("Array.from(document.querySelectorAll('.post-neighbors a')).map(a=>[a.rel,a.textContent,a.getAttribute('href')])");
  const expected=[['prev','이전글',detailPaths[4]],['next','다음글',detailPaths[6]]];
  check('post view has both adjacent buttons in list order',JSON.stringify(await neighbors())===JSON.stringify(expected));
- const consistent=()=>ev("(()=>{const r=document.querySelector('.post-recommend'),s=document.querySelector('.post-interactions form[action$=\"/scrap\"] button'),b=document.querySelector('[data-copy-link]');if(!r||!s||!b)return false;const keys=['borderTopWidth','borderRadius','fontSize','fontWeight','boxShadow','paddingTop','paddingBottom','minHeight'];return keys.every(k=>[r,s].every(e=>getComputedStyle(e)[k]===getComputedStyle(b)[k]))&&getComputedStyle(r).backgroundColor!==getComputedStyle(b).backgroundColor&&getComputedStyle(s).backgroundColor===getComputedStyle(b).backgroundColor})()");
+ const consistent=()=>ev("(()=>{const r=document.querySelector('.post-recommend'),s=document.querySelector('.post-interactions form[action$=\"/scrap\"] button'),b=document.querySelector('[data-share]');if(!r||!s||!b||document.querySelector('[data-copy-link]'))return false;const keys=['borderTopWidth','borderRadius','fontSize','fontWeight','boxShadow','paddingTop','paddingBottom','minHeight'];return keys.every(k=>[r,s].every(e=>getComputedStyle(e)[k]===getComputedStyle(b)[k]))&&getComputedStyle(r).backgroundColor!==getComputedStyle(b).backgroundColor&&getComputedStyle(s).backgroundColor===getComputedStyle(b).backgroundColor})()");
  check('recommend button retains shape but has distinct color',await consistent());
  if(!await ev("document.querySelector('.comment-body')?.textContent==='Batch 237 QA comment'"))await ev("(()=>{const f=document.querySelector('.post-discussion>form');f.elements.body.value='Batch 237 QA comment';f.requestSubmit()})()");
  await wait("document.querySelector('.comment-body')?.textContent==='Batch 237 QA comment'");
@@ -86,7 +86,7 @@ try{
  await ev("document.querySelector('.post-neighbors a[rel=next]').click()");
  await wait("location.pathname==="+JSON.stringify(detailPaths[6])+"&&document.readyState==='complete'");
  check('next link navigates and previous returns to same post',await ev("document.querySelector('.post-neighbors a[rel=prev]').getAttribute('href')==="+JSON.stringify(detailPaths[5])));
- check('own-post recommendation is noninteractive with distinct color',await ev("(()=>{const r=document.querySelector('.post-interaction-status.post-recommend'),b=document.querySelector('[data-copy-link]');return r&&b&&r.tagName==='SPAN'&&getComputedStyle(r).cursor==='default'&&getComputedStyle(r).borderRadius===getComputedStyle(b).borderRadius&&getComputedStyle(r).backgroundColor!==getComputedStyle(b).backgroundColor})()"));
+ check('own-post recommendation is noninteractive with distinct color',await ev("(()=>{const r=document.querySelector('.post-interaction-status.post-recommend'),b=document.querySelector('[data-share]');return r&&b&&!document.querySelector('[data-copy-link]')&&r.tagName==='SPAN'&&getComputedStyle(r).cursor==='default'&&getComputedStyle(r).borderRadius===getComputedStyle(b).borderRadius&&getComputedStyle(r).backgroundColor!==getComputedStyle(b).backgroundColor})()"));
  await width(1366);await wait('innerWidth===1366');
  await nav('/board/qa-bulk-full');
  await toggle();await verify(50);const selected=await ids();
