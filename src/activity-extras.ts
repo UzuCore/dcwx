@@ -4,6 +4,11 @@ import {publishedArchivePostGate} from './legacy-archive.ts';
 import {link,table,fmtDate} from './views.ts';
 import {commentCount} from './post-list-markup.ts';
 export const VIEW_CAP=1000;
+// Keep display and sort eligibility aligned with the actual write guard.
+// Restricted and paid boards must not look like tracked zero-view boards.
+export function publicViewBoard(b:{enabled:number;group_public?:number;list_level:number;read_level:number;read_cost:number},s:Record<string,string>){
+ return s.post_views_enabled==='1'&&b.enabled===1&&b.group_public===1&&b.list_level===0&&b.read_level===0&&(b.read_cost===0||s.points_enabled!=='1');
+}
 // One coarse, short-lived last-view cookie, not a browser identifier.
 export function viewEvent(post:number,ts:number,previous:string,purpose:string){
  if(!Number.isSafeInteger(post)||post<=0||!Number.isSafeInteger(ts)||ts<0||/prefetch|prerender/i.test(purpose))return null;

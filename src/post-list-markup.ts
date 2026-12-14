@@ -3,6 +3,7 @@ import {uiIcon} from './ui-icons.ts';
 export const commentCount=(count:number|undefined)=>count?' <span class="comment-count" aria-label="댓글 '+e(count)+'개">+'+e(count)+'</span>':'';
 export const pinMark=()=>'<span class="board-pin" role="img" aria-label="고정 공지" title="고정 공지">'+uiIcon('pin')+'</span>';
 export const recommendationCount=(count:number,pinned=false)=>pinned?pinMark():'<span class="recommend-count'+(count>0?' positive':'')+'">'+e(count)+'</span>';
+export const boardViewCount=(count:number,allowed:boolean)=>'<span class="board-view-count"'+(allowed?'':' title="조회수 집계 대상 아님"')+'><span class="board-view-label">조회 </span>'+ (allowed?e(count.toLocaleString('ko-KR')):'—')+'</span>';
 export const feedTitle=(url:string,title:string,count:number)=>'<a class="feed-title" href="'+e(url)+'"><span class="feed-title-text">'+e(title)+'</span>'+commentCount(count)+'</a>';
 export function postBottom(slug:string,previous?:number|null,next?:number|null){
  const url='/board/'+slug;

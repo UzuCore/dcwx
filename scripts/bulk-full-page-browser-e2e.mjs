@@ -44,11 +44,13 @@ try{
  check('list has 50 eligible rows',await total()===50);
  check('list selection label is compact and limit hint hidden',await compact());
  check('board header shows total, not just current page',await ev("document.querySelector('.board-total strong')?.textContent==='55'&&!document.querySelector('.board-description')"));
+ check('independent view column is present',await ev("document.querySelector('.community-table th:last-child').textContent==='조회수'&&[...document.querySelectorAll('.community-table td[data-column=\"4\"]')].length===50"));
  const centered=()=>ev("(()=>{const m=document.querySelector('.board-search-panel'),f=m.querySelector('form'),a=f.querySelector('.search-actions'),r=f.getBoundingClientRect(),p=m.getBoundingClientRect(),s=a.getBoundingClientRect();return Math.abs((r.left+r.right-p.left-p.right)/2)<2&&Math.abs((s.left+s.right-p.left-p.right)/2)<2&&document.documentElement.scrollWidth<=innerWidth+1})()");
  check('search panel and controls centered at desktop',await centered());
  check('sort controls use consistent buttons with selected state',await ev("(()=>{const a=[...document.querySelectorAll('.board-sort a')];return a.length>=3&&a.every(x=>x.classList.contains('btn')&&parseFloat(getComputedStyle(x).borderTopWidth)>0)&&a.filter(x=>x.getAttribute('aria-current')==='page').length===1})()"));
  check('member without photo has a local silhouette',await ev("!!document.querySelector('.community-table .anonymous-avatar')"));
  await width(320);await wait('innerWidth===320');check('search remains centered at 320px',await centered());
+ check('view count remains readable at 320px',await ev("(()=>{const e=document.querySelector('.community-table td[data-column=\"4\"] .board-view-count'),r=e.getBoundingClientRect(),label=e.querySelector('.board-view-label');return r.width>0&&r.left>=0&&r.right<=innerWidth&&getComputedStyle(label).display!=='none'})()"));
  await width(1366);await wait('innerWidth===1366');
  const detailPaths=await ev("Array.from(document.querySelectorAll('.community-table tbody tr')).map(r=>r.querySelector('a[href^=\"/board/qa-bulk-full/post/\"]').getAttribute('href'))");
  await nav(detailPaths[5]); // QA Full Page 53, authored by a different member
@@ -106,6 +108,7 @@ try{
  await apply();await nav('/board/qa-bulk-full');check('only five unselected posts remain',await total()===5);
  await nav('/board/qa-bulk-destination');check('50 posts moved to destination gallery',await total()===50);
  check('gallery selection label is compact and limit hint hidden',await compact());
+ check('gallery includes a view count on each card',await ev("document.querySelectorAll('.gallery-item .gallery-view-meta .board-view-count').length===50"));
  const plainGallery=()=>ev("(()=>{const boxes=[...document.querySelectorAll('.gallery-bulk-pick')];return boxes.length===50&&boxes.every(b=>{const s=getComputedStyle(b),i=b.querySelector('input[type=checkbox]'),r=i.getBoundingClientRect(),p=b.getBoundingClientRect(),c=b.closest('.gallery-item').getBoundingClientRect();return s.backgroundColor==='rgba(0, 0, 0, 0)'&&parseFloat(s.paddingTop)===0&&parseFloat(s.paddingLeft)===0&&parseFloat(s.borderTopWidth)===0&&p.width===r.width&&p.height===r.height&&r.width>=16&&r.left>=c.left&&r.right<=c.right&&r.top>=c.top&&r.bottom<=c.bottom})})()");
  check('gallery checkboxes have no surrounding box',await plainGallery());
  await width(390);await wait('innerWidth===390');check('mobile gallery checkboxes remain bare and inside cards',await plainGallery()&&await ev("document.documentElement.scrollWidth<=innerWidth+1"));

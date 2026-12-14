@@ -83,7 +83,7 @@ export function boardPageSnapshotQuery(slug:string,level:number,admin:boolean,ui
  };
  let picked:string,order:string;
  if(o.order!=='latest'){
-  const allowed='body_allowed=1'+(o.order==='views'?" AND list_level=0 AND read_level=0 AND (SELECT value FROM settings WHERE key='post_views_enabled')='1'":"");
+  const allowed='body_allowed=1'+(o.order==='views'?" AND enabled=1 AND group_public=1 AND list_level=0 AND read_level=0 AND (read_cost=0 OR "+points+"<>'1') AND (SELECT value FROM settings WHERE key='post_views_enabled')='1'":"");
   ctes.push("candidates AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_board_recent_idx WHERE board_id=(SELECT id FROM target WHERE "+allowed+") AND deleted=0 ORDER BY id DESC LIMIT "+DISCOVERY_WINDOW+")");
   order='p.pinned DESC,'+rankedOrderSql(o.order);
   ctes.push("picked AS MATERIALIZED ("+base(allowed,order,take,pageOffset,'',[],true)+")");picked='SELECT id FROM picked';

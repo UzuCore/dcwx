@@ -76,5 +76,18 @@ check('board policy batch success',(await req(admin,'/admin/board-policy/batch',
 const csv=await req(admin,'/admin/members-export',{before:''});check('member csv bounded non-secret fields',csv.status===200&&csv.type.includes('text/csv')&&csv.body.includes('qa_service_staff')&&!csv.body.includes('@example.invalid')&&!csv.body.includes('QA-service-test-1234'));
 check('reset activation denied without mail',(await req(admin,'/admin/password-reset',{enabled:'1'})).status===400);
 check('view settings save',(await req(admin,'/admin/views',{enabled:'1',downloads:'1'})).status===303);
+const viewedList='/board/free?mode=title&q='+encodeURIComponent('QA service pin target');
+const viewCount=async()=> (await req(guest,viewedList)).body.match(/class="board-view-count"[^>]*><span class="board-view-label">조회 <\/span>([\d,]+|—)<\/span>/)?.[1];
+const firstViews=await req(guest,viewedList);
+check('list view count column and sorting enabled',firstViews.body.includes('scope="col">조회수</th>')&&firstViews.body.includes('sort=views'));
+check('unvisited post shows zero',await viewCount()==='0');
+check('public detail visit succeeds',(await req(guest,post.location)).status===200);
+let counted;
+for(let i=0;i<30;i++){counted=await viewCount();if(counted==='1')break;await new Promise(resolve=>setTimeout(resolve,100))}
+check('list reflects actual visit',counted==='1');
+await req(guest,post.location);await new Promise(resolve=>setTimeout(resolve,150));
+check('repeat visit within cookie window not double counted',await viewCount()==='1');
+check('view ranking remains available',(await req(guest,viewedList+'&sort=views')).status===200);
 check('views disable',(await req(admin,'/admin/views',{enabled:'0',downloads:'0'})).status===303);
+check('disabled view count not misrepresented as zero',await viewCount()==='—');
 console.log('Community services E2E '+count+' passed');

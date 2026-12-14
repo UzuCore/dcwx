@@ -207,7 +207,7 @@ test('filtered and deep board snapshots preserve ranked candidates, permission g
    const b=db.prepare('SELECT * FROM boards WHERE id=2').get() as any;
    const s=db.prepare("SELECT value FROM settings WHERE key='points_enabled'").get()?.value==='1',bodyAllowed=lvl>=b.read_level&&(admin||b.read_cost===0||!s);
    const group=db.prepare("SELECT members_only FROM board_groups WHERE id=1").get()?.members_only===1;
-   if(lvl<b.list_level||(!admin&&(!b.enabled||(group&&!db.prepare('SELECT 1 FROM group_members WHERE group_id=1 AND user_id=?').get(uid))))||options.order!=='latest'&&(!bodyAllowed||(options.order==='views'&&(b.list_level!==0||b.read_level!==0||db.prepare("SELECT value FROM settings WHERE key='post_views_enabled'").get()?.value!=='1')))){assert.deepEqual(actual,[]);return}
+   if(lvl<b.list_level||(!admin&&(!b.enabled||(group&&!db.prepare('SELECT 1 FROM group_members WHERE group_id=1 AND user_id=?').get(uid))))||options.order!=='latest'&&(!bodyAllowed||(options.order==='views'&&(!b.enabled||group||b.list_level!==0||b.read_level!==0||(s&&b.read_cost!==0)||db.prepare("SELECT value FROM settings WHERE key='post_views_enabled'").get()?.value!=='1')))){assert.deepEqual(actual,[]);return}
    const scope=boardListScope(2,admin,uid);
    if(options.category){scope.where.push('p.category=?');scope.args.push(options.category)}
    if(options.q){const m=boardSearchClause(options.mode,bodyAllowed),pat='%'+escapeLike(options.q)+'%';scope.where.push(m.sql);scope.args.push(...Array(m.patterns).fill(pat))}

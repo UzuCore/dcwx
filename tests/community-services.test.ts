@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {grantInput,staffBoardListSql,staffPostListSql,staffPinSql,inquiryAnswerSql,inquiryDetail,pollInput,pollVoteSql,pollCounts,authorPolicy,defaultAuthorPolicy,type Poll} from '../src/community-services.ts';
-import {recordViewSql,recordDownloadSql,viewEvent,latestCommentsSql,latestPostsSql,latestActivityPage,memberPostsSql,memberCsv,type ActivityItem} from '../src/activity-extras.ts';
+import {recordViewSql,recordDownloadSql,viewEvent,latestCommentsSql,latestPostsSql,latestActivityPage,memberPostsSql,memberCsv,type ActivityItem,publicViewBoard} from '../src/activity-extras.ts';
+import {boardViewCount} from '../src/post-list-markup.ts';
 import {issuePasswordReset,completePasswordReset,prunePasswordResets} from '../src/password-reset.ts';
 import {digest,verifyPassword} from '../src/security.ts';
 import {searchQuery} from '../src/search.ts';
@@ -70,6 +71,17 @@ test('author policy validates ranges and search excludes opted-out boards for me
  assert.deepEqual(sql.prepare(q.sql).all(...q.args).map(x=>x.id),[3]);
  const a=searchQuery({uid:1,admin:true,level:10},'Owner','author',501);
  assert.deepEqual(sql.prepare(a.sql).all(...a.args).map(x=>x.id),[3,2,1]);sql.close();
+});
+test('board view column distinguishes zero, real counts and excluded posts; display guard matches collection',()=>{
+ const b={enabled:1,group_public:1,list_level:0,read_level:0,read_cost:0},s={post_views_enabled:'1',points_enabled:'1'};
+ assert.equal(publicViewBoard(b,s),true);
+ for(const changed of [{enabled:0},{group_public:0},{list_level:1},{read_level:1},{read_cost:1}])assert.equal(publicViewBoard({...b,...changed},s),false);
+ assert.equal(publicViewBoard({...b,read_cost:1},{...s,points_enabled:'0'}),true);
+ assert.equal(publicViewBoard(b,{...s,post_views_enabled:'0'}),false);
+ assert.match(boardViewCount(0,true),/<\/span>0<\/span>/);
+ assert.match(boardViewCount(12345,true),/<\/span>12,345<\/span>/);
+ assert.match(boardViewCount(999,false),/title="조회수 집계 대상 아님".*<\/span>—<\/span>/);
+ assert.ok(!boardViewCount(999,false).includes('999'));
 });
 test('view and delivery counters are default off, public-only, capped and independent of post revision',()=>{
  const {sql}=fixture(),view=sql.prepare(recordViewSql);

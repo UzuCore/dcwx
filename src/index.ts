@@ -35,7 +35,7 @@ import {contentPolicy,policyGuard,reportReason,reportState,reportTargetSql,targe
 import {reportLinks,reportForm,reportTable,reportLabels,policyMarkup} from './moderation-views';
 import {bulkAction,selectedPosts,decodeSnapshot,previewBulk,bulkDestinations,executeBulk,bulkFailure,permissionLevel,signBulkReview,validBulkReview,type PermissionBoard} from './admin-bulk';
 import {bulkLabels,bulkCheckbox,bulkControls,boardBulkControls,bulkDestinationForm,bulkReview,permissionMarkup} from './admin-bulk-views';
-import {commentCount,recommendationCount,pinMark,postBottom} from './post-list-markup';
+import {commentCount,recommendationCount,pinMark,postBottom,boardViewCount} from './post-list-markup';
 import {activitySeries,trendChart,storageGauge,operationMeter} from './admin-charts';
 import {uiIcon} from './ui-icons';
 import {ENGINE_VERSION} from './version';
@@ -57,7 +57,7 @@ import {photoMarkup,avatarMarkup,anonymousAvatar,authorPhotoKindSql} from './pro
 import {groupGate,publicGroup,sameGroupPolicy} from './group-access';
 import {decodeThumbnail,thumbnailReadSql,thumbnailPutSql,thumbnailPath,publicGalleryEnabled,THUMBNAIL_COUNT,THUMBNAIL_BYTES} from './thumbnails';
 import {expiryDays,balanceSql,balanceMarkup,type PointBalance} from './point-expiry';
-import {recordView,recordDownloadSql,viewEvent,latestCommentsSql,latestPostsSql,latestActivityPage,memberPostsSql,activityTable,type ActivityItem,memberCsv,type ExportMember,VIEW_CAP} from './activity-extras';
+import {recordView,recordDownloadSql,viewEvent,latestCommentsSql,latestPostsSql,latestActivityPage,memberPostsSql,activityTable,type ActivityItem,memberCsv,type ExportMember,VIEW_CAP,publicViewBoard} from './activity-extras';
 import {reportQueue,reportSummary,openReasonSql} from './report-insights';
 import {REPORT_REASONS} from './moderation';
 import {issuePasswordReset,completePasswordReset} from './password-reset';
@@ -408,7 +408,7 @@ async function publishedArchiveList(c:C){
  const pattern='%'+escapeLike(q)+'%';
  const [rows,total]=await Promise.all([all<{id:number;title:string;pinned:number;created_at:number;comment_count:number;good_count:number;display_name:string}>(c,archivePostListQuery(mode as ArchiveListMode,sort as 'latest'|'comments'),archiveLevel(c),b.id,q,pattern,...(mode==='all'?[pattern]:[]),size+1,(n-1)*size),one<{total:number}>(c,archivePostTotalSql,archiveLevel(c),b.id)]);
  const url='/board/'+b.slug,qlink=(p:number)=>url+'?'+new URLSearchParams({page:String(p),q,mode,sort});
- const list=table(['추천','제목','작성자','날짜'],rows.slice(0,size).map(r=>[recommendationCount(r.good_count,!!r.pinned),link(url+'/post/'+r.id,r.title)+commentCount(r.comment_count),archiveAuthor(r.display_name),fmtDate(r.created_at)]),'board',rows.slice(0,size).map(r=>!!r.pinned));
+ const list=table(['추천','제목','작성자','날짜','조회수'],rows.slice(0,size).map(r=>[recommendationCount(r.good_count,!!r.pinned),link(url+'/post/'+r.id,r.title)+commentCount(r.comment_count),archiveAuthor(r.display_name),fmtDate(r.created_at),boardViewCount(0,false)]),'board',rows.slice(0,size).map(r=>!!r.pinned));
  const sorting='<div class="board-list-bar"><nav class="board-sort" aria-label="게시글 정렬">'+[['latest','최신순'],['comments','댓글순']].map(([value,label])=>'<a href="'+e(url+'?'+new URLSearchParams({q,mode,sort:value}))+'"'+(sort===value?' class="btn active" aria-current="page"':' class="btn secondary"')+'>'+e(label)+'</a>').join('')+'</nav></div>';
  return page(c,b.name,boardTotalMarkup(total?.total??0)+'<p class="notice">이전 자료 · 읽기 전용</p>'+sorting+list+'<div class="pagination">'+(n>1?link(qlink(n-1),'이전'):'')+(rows.length>size?link(qlink(n+1),'다음'):'')+'</div><section class="board-search-panel" aria-label="게시판 검색"><form method="get" action="'+e(url)+'" class="board-search-form"><input type="hidden" name="sort" value="'+e(sort)+'"><div class="form-grid">'+input('검색어','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문'],['author','작성자']],mode)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form></section>');
 }
@@ -443,7 +443,7 @@ app.get('/board/:slug',async c=>{
  if(cursorRaw&&(!cursor||order!=='latest'))return error(c,'페이지 이동 정보가 올바르지 않습니다.');
  const p=intRange(c.req.query('page'),1,order==='latest'?(cursor?1000000:500):Math.ceil(DISCOVERY_WINDOW/b.page_size),1),q=cut(c.req.query('q')||'',80),cat=cut(c.req.query('category')||'',50);
  const bodyAllowed=allow(c,b.read_level)&&(isAdmin(c)||b.read_cost===0||(await settings(c)).points_enabled!=='1');
- const showViews=(await settings(c)).post_views_enabled==='1'&&b.list_level===0&&b.read_level===0&&bodyAllowed;
+ const showViews=bodyAllowed&&publicViewBoard(b,await settings(c));
  if(order==='views'&&!showViews)return error(c,'조회수 정렬을 사용할 수 없습니다.',403);
  if(order!=='latest'&&!bodyAllowed)return error(c,'이 게시판의 인기·댓글 정렬은 열람 권한이 있는 경우에만 이용할 수 있습니다.',403);
  // All valid normal-board list shapes were resolved in the frame snapshot.
@@ -457,12 +457,13 @@ app.get('/board/:slug',async c=>{
  const url='/board/'+b.slug;
  const firstLink=url+'?'+new URLSearchParams({q,category:cat,sort:order,mode});
  const qlink=(n:number,direction:'n'|'p',x:Post)=>url+'?'+new URLSearchParams({page:String(Math.max(1,n)),q,category:cat,sort:order,mode,...(order==='latest'?{cursor:direction+'.'+x.pinned+'.'+(live?x.created_at+'.':'')+x.id}:{})});
- const title=(x:Post)=>(x.secret?'<span class="notice board-secret">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+commentCount(x.comment_count)+(showViews&&!x.secret?' <span class="muted">조회 '+e(x.view_count)+'</span>':'');
+ const title=(x:Post)=>(x.secret?'<span class="notice board-secret">비밀글</span> ':'')+link(url+'/post/'+x.id,x.title)+commentCount(x.comment_count);
+ const views=(x:Post)=>boardViewCount(x.view_count,showViews&&!x.secret);
  const preview=(x:Post)=>{const img=x.gallery_preview_json?JSON.parse(x.gallery_preview_json) as {id:number;thumbnail:number}:null,href=url+'/post/'+x.id;return '<a class="gallery-cover" href="'+e(href)+'" aria-label="'+e(x.title)+'">'+(img?'<img class="gallery-preview" width="384" height="384" loading="lazy" decoding="async" src="'+e(img.thumbnail?thumbnailPath(x.id,img.id):mediaPath(x.id,img.id))+'" alt="">':'<span class="gallery-placeholder" aria-hidden="true">'+(x.secret?'비밀글':'이미지 없음')+'</span>')+'</a>';};
  const selectable=isAdmin(c)&&rows.length>0;
  const pick=(x:Post)=>selectable?'<span class="board-row-select">'+bulkCheckbox(x.id,true):'';
  const endPick=selectable?'</span>':'';
- const list=b.skin==='gallery'?(rows.length?'<div class="cards gallery-list">'+rows.map(x=>'<article class="card gallery-item">'+(selectable?'<span class="gallery-bulk-pick">'+bulkCheckbox(x.id,true)+'</span>':'')+preview(x)+'<div class="gallery-card-info">'+(x.pinned?pinMark():'')+'<strong>'+title(x)+'</strong><span class="gallery-meta muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span></div></article>').join('')+'</div>':'<p class="empty">게시글이 없습니다.</p>'):table(['추천','제목','작성자','날짜'],rows.map(x=>[pick(x)+recommendationCount(x.good_count,!!x.pinned)+endPick,(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at)]),'board',rows.map(x=>!!x.pinned));
+ const list=b.skin==='gallery'?(rows.length?'<div class="cards gallery-list">'+rows.map(x=>'<article class="card gallery-item">'+(selectable?'<span class="gallery-bulk-pick">'+bulkCheckbox(x.id,true)+'</span>':'')+preview(x)+'<div class="gallery-card-info">'+(x.pinned?pinMark():'')+'<strong>'+title(x)+'</strong><span class="gallery-meta muted">'+authorLink(x)+' · '+fmtDate(x.created_at)+'</span><span class="gallery-view-meta">'+views(x)+'</span></div></article>').join('')+'</div>':'<p class="empty">게시글이 없습니다.</p>'):table(['추천','제목','작성자','날짜','조회수'],rows.map(x=>[pick(x)+recommendationCount(x.good_count,!!x.pinned)+endPick,(x.category?'<span class="muted">['+e(x.category)+']</span> ':'')+title(x),authorLink(x),fmtDate(x.created_at),views(x)]),'board',rows.map(x=>!!x.pinned));
  const categories=b.categories.split(',').map(s=>s.trim()).filter(Boolean);
  const search='<form method="get" action="'+e(url)+'" class="board-search-form"><input type="hidden" name="category" value="'+e(cat)+'"><input type="hidden" name="sort" value="'+e(order)+'"><div class="form-grid">'+input('검색','q',q,'search','maxlength="80"')+radioOptions('검색 범위','mode',[['all','제목 + 본문'],['title','제목'],['body','본문']],mode)+'</div><div class="search-actions">'+link(url,'초기화','btn secondary')+button('검색')+'</div></form>';
  const canWrite=(allow(c,b.read_level)&&allow(c,b.write_level)&&viewer(c))||(!viewer(c)&&guestAllowed(b,'write',(await settings(c)).points_enabled==='1')&&b.group_public===1);
@@ -683,7 +684,7 @@ app.get('/board/:slug/post/:id',async c=>{
  const p=rows<Post & {previous_id:number|null;next_id:number|null}>('post')[0];if(!p||p.board_id!==b.id){const moved=await one<{slug:string;id:number}>(c,liveMovedPostSql,...liveArchiveArgs(c),b.slug,postId);if(moved&&moved.slug!==b.slug)return c.redirect('/board/'+moved.slug+'/post/'+moved.id,302);return error(c,'게시글이 없습니다.',404);}
  if(!p.read_unlocked)return page(c,p.title,purchaseForm(c,'/board/'+b.slug+'/post/'+p.id,'read',p.read_cost)+link('/board/'+b.slug,'목록','btn secondary'));
  const url='/board/'+b.slug+'/post/'+p.id;
- const showViews=(await settings(c)).post_views_enabled==='1'&&!p.secret&&b.list_level===0&&b.read_level===0&&(!b.read_cost||(await settings(c)).points_enabled!=='1');
+ const showViews=!p.secret&&publicViewBoard(b,await settings(c));
  const heldAdmin=b.enabled===0&&admin;
  const commentRows=rows<Comment>('comments'),files=rows<AttachmentListRow>('files'),interactions=rows<{reaction:number|null;saved:number}>('interactions'),archiveMedia=rows<ArchiveMediaRow>(heldAdmin?'heldMedia':'media'),sources=rows<LegacySourceBody>(heldAdmin?'heldSource':'source');
  const interaction=interactions[0]??null,archiveSource=sources[0]??null;
