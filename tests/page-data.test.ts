@@ -183,7 +183,7 @@ test('detail child rows use exact read policy and match comment, file, interacti
    return execute(q.comments);
   };
   for(const [uid,admin,lvl] of [[0,false,0],[1,true,10],[2,false,2],[3,false,2]] as const)for(const id of [1,2,99])for(const [after,before] of [[0,0],[25,0],[0,70]])compare('free',id,uid,admin,lvl,after,before);
-  assert.equal(compare('free',1,0,false,0).length,31);
+  assert.equal(compare('free',1,0,false,0).length,60);
   assert.ok(compare('free',1,0,false,0).every(x=>x.secret===0));
   assert.ok(compare('free',2,3,false,2).length===0);assert.equal(compare('free',2,2,false,2).length,1);
   assert.deepEqual(compare('notice',1,1,true,10),[]);

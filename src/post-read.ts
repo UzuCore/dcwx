@@ -2,6 +2,7 @@ import {accessGate} from './access-points.ts';
 import {groupGate} from './group-access.ts';
 import {authorPhotoKindSql} from './profile-photo.ts';
 import {commentVisible} from './comment-privacy.ts';
+import {commentPageLimitSql} from './comment-paging.ts';
 import {attachmentListSql} from './storage.ts';
 import {archiveMediaListSql,archiveAdminSourceSql,liveArchivePresentationSql,liveArchiveSourceSql} from './legacy-archive.ts';
 import {neighborIdSql} from './post-neighbors.ts';
@@ -21,7 +22,7 @@ export function postReadSql(selector:'id'|'slug',allowLocked=false,neighbors=fal
 }
 
 export function detailCommentSql(after:number,before:number){
- return actor+"SELECT c.id,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind='comment' AND lr.post_id=c.post_id AND lr.target_id=c.id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases live WHERE live.source=lr.source)) AS legacy_original,c.author_id,c.body,c.secret,c.created_at,c.parent_id,c.edited_at,CASE WHEN c.author_id=-1 THEN c.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,"+authorPhotoKindSql+" FROM comments c JOIN users u ON u.id=c.author_id JOIN posts p ON p.id=c.post_id CROSS JOIN actor WHERE c.post_id=? AND c.deleted=0 AND "+commentVisible()+(after?' AND c.id>?':before?' AND c.id<?':'')+" ORDER BY c.id "+(before?'DESC':'ASC')+" LIMIT 31";
+ return actor+"SELECT c.id,EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind='comment' AND lr.post_id=c.post_id AND lr.target_id=c.id AND NOT EXISTS(SELECT 1 FROM legacy_live_releases live WHERE live.source=lr.source)) AS legacy_original,c.author_id,c.body,c.secret,c.created_at,c.parent_id,c.edited_at,CASE WHEN c.author_id=-1 THEN c.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,"+authorPhotoKindSql+" FROM comments c JOIN users u ON u.id=c.author_id JOIN posts p ON p.id=c.post_id CROSS JOIN actor WHERE c.post_id=? AND c.deleted=0 AND "+commentVisible()+(after?' AND c.id>?':before?' AND c.id<?':'')+" ORDER BY c.id "+(before?'DESC':'ASC')+" LIMIT "+commentPageLimitSql;
 }
 export const detailInteractionSql='SELECT (SELECT kind FROM post_reactions WHERE post_id=? AND user_id=?) AS reaction,EXISTS(SELECT 1 FROM scraps WHERE post_id=? AND user_id=?) AS saved';
 export type DetailQuery={sql:string;args:(number|string)[]};
