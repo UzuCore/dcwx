@@ -27,7 +27,8 @@
   const ed=editor();if(ed?.initialized){const matches=[...ed.getBody().querySelectorAll('img')].filter(x=>x.getAttribute('src')===imagePath(n));if(matches.length){ed.undoManager.transact(()=>matches.forEach(x=>x.remove()));ed.save();ed.fire('change')}}
  }
  async function removeItem(x){
-  if(busy||saving||!confirm('첨부파일과 본문에 삽입한 해당 이미지를 제거하시겠습니까?'))return;
+  if(busy||saving||!await (window.cbConfirmDelete?.('첨부파일과 본문에 삽입한 해당 이미지를 제거하시겠습니까?')??Promise.resolve(confirm('첨부파일과 본문에 삽입한 해당 이미지를 제거하시겠습니까?'))))return;
+  if(busy||saving||!items.some(i=>i.id===x.id))return;
   busy=true;render();
   try{
    if(!x.missing){

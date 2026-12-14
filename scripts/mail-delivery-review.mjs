@@ -32,6 +32,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0062_bulk_full_page.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0063_chronological_covering_index.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0064_online_presence.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0065_board_counts_nickname.sql',import.meta.url),'utf8'));
  checkCurrentSchema(db);verifyDatabase(db);assert.deepEqual(fingerprints(),before);
  check('all '+tables.length+' existing tables unchanged by migration',true);
  // Changes below are to the in-memory copy only.

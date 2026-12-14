@@ -155,6 +155,8 @@ try{
  await evalJS("document.querySelector('form[data-profile-photo]').requestSubmit()");
  await waitFor("location.pathname==='/account/photo'&&document.querySelector('img[src^=\"/profile-photo/\"]')?.naturalWidth===128");
  await evalJS("document.querySelector('form[action=\"/account/photo/delete\"]').requestSubmit()");
+ await waitFor("document.querySelector('dialog.delete-confirm[open]')");
+ await evalJS("document.querySelector('dialog.delete-confirm button[value=delete]').click()");
  await waitFor("location.pathname==='/account/photo'&&document.readyState==='complete'&&!document.querySelector('img[src^=\"/profile-photo/\"]')");
  console.log('PASS actual browser crop, WebP save, load and deletion');
  await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
@@ -195,6 +197,7 @@ try{
   assert.equal(await evalJS("document.querySelector('input[name=confirm]').checked"),false);
   assert.equal(await evalJS("JSON.parse(document.querySelector('input[name=snapshot]').value)[0][0]"),bulkId);
   await evalJS("(()=>{const f=document.querySelector('form[action=\"/admin/posts/bulk/apply\"]');f.querySelector('input[name=confirm]').checked=true;f.requestSubmit();return true;})()");
+  if(action==='trash'){await waitFor("document.querySelector('dialog.delete-confirm[open]')");await evalJS("document.querySelector('dialog.delete-confirm button[value=delete]').click()")}
   await waitFor("location.pathname==='/admin/posts/bulk/apply'&&document.readyState==='complete'&&document.querySelector('h1')?.textContent==='일괄 작업 완료'");
   console.log('PASS browser bulk '+action);
  }

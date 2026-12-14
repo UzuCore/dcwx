@@ -85,7 +85,7 @@ check('deleted attachment hidden',(await req(member,post+'/attachments/'+winner.
 const again=await upload(member,post,'z'.repeat(15),'z.txt');check('released quota can be reused',again.status===201);
 
 check('post edit',(await req(member,post+'/edit','POST',{title:'QA edited',body:'edited body',category:'QA'})).status===303);
-await req(other,'/register');check('second register',(await req(other,'/register','POST',{username:'qa_other',email:'other@example.invalid',display_name:'Other QA',password,confirm:password})).status===303);
+await req(other,'/register');check('second register',(await req(other,'/register','POST',{username:'qa_other',email:'other@example.invalid',display_name:'QA Other',password,confirm:password})).status===303);
 check('other edit blocked',(await req(other,post+'/edit')).status===403);
 check('other user upload blocked',(await upload(other,post,'x','x.txt')).status===403);
 check('other user deletion blocked',(await req(other,file+'/delete','POST')).status===403);
@@ -98,6 +98,8 @@ check('new password works',(await req(other,'/login','POST',{account:'qa_other',
 // Community features: all sessions and records are isolated local QA fixtures.
 const profile=await req(member,'/account');check('member profile page',profile.status===200&&profile.body.includes('profile_public'));
 check('guest member settings denied',(await req(guest,'/account')).status===403);
+check('new member nickname is locked',profile.body.includes('nickname-limit')&&profile.body.includes('readonly'));
+check('direct nickname change during cooldown denied',(await req(member,'/account','POST',{display_name:'Forbidden rename',bio:'unchanged',profile_public:'1'})).status===409);
 check('profile update',(await req(member,'/account','POST',{display_name:'QA Member',bio:'<script>private test</script>',profile_public:'1'})).status===303);
 const profilePage=await req(member,'/account');
 const profileUrl=profilePage.body.match(/href="(\/member\/\d+)"/)?.[1];

@@ -40,7 +40,8 @@ export const photoReadSql="SELECT p.data_base64,p.bytes,p.mime FROM profile_phot
 export function photoMarkup(id:number){return '<img class="profile-photo" width="96" height="96" src="/profile-photo/'+e(id)+'" alt="프로필 사진" decoding="async">';}
 export const authorPhotoKindSql="COALESCE((SELECT kind FROM public_author_photos f WHERE f.user_id=u.id),0) AS photo_kind";
 export const historicalIconSql="SELECT p.icon_base64 AS data_base64,p.icon_bytes AS bytes,'image/webp' AS mime FROM legacy_profile_photos p JOIN public_author_photos f ON f.user_id=p.user_id AND f.kind=2 WHERE p.user_id=?";
-export function avatarMarkup(id:number,kind:number,size=20){return kind===1||kind===2?'<img class="author-avatar" width="'+size+'" height="'+size+'" src="'+(kind===2?'/legacy-author-photo/':'/profile-photo/')+e(id)+'" alt="" decoding="async"'+(size===20?' loading="lazy"':'')+'>':'';}
+export const anonymousAvatar=(size=20)=>'<svg class="author-avatar anonymous-avatar" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8.1" r="4" fill="currentColor"/><path d="M3.5 22v-2a8.5 8.5 0 0 1 17 0v2Z" fill="currentColor"/></svg>';
+export function avatarMarkup(id:number,kind:number,size=20){return id>0&&(kind===1||kind===2)?'<img class="author-avatar" width="'+size+'" height="'+size+'" src="'+(kind===2?'/legacy-author-photo/':'/profile-photo/')+e(id)+'" alt="" decoding="async"'+(size===20?' loading="lazy"':'')+'>':anonymousAvatar(size);}
 export function decodeStoredPhoto(value:string,mime:string){
  // The legacy read path intentionally permits validated static raster images
  // up to 256px. A valid strict 128px WebP is a subset, so decode only once.

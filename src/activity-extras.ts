@@ -2,6 +2,7 @@ import {escapeHtml as e} from './security.ts';
 import {publicGroup} from './group-access.ts';
 import {publishedArchivePostGate} from './legacy-archive.ts';
 import {link,table,fmtDate} from './views.ts';
+import {commentCount} from './post-list-markup.ts';
 export const VIEW_CAP=1000;
 // One coarse, short-lived last-view cookie, not a browser identifier.
 export function viewEvent(post:number,ts:number,previous:string,purpose:string){
@@ -22,7 +23,7 @@ export function latestActivitySql(comments:boolean,seek=false){
  const table=comments?'comments':'posts',alias=comments?'x':'p',index=comments?'comments_public_recent_idx':'posts_moderation_idx';
  const candidate="SELECT id FROM "+table+" INDEXED BY "+index+" WHERE deleted=0"+(comments?" AND secret=0":"");
  const actor=", actor AS (SELECT CAST(? AS INTEGER) list_lvl,CAST(? AS INTEGER) read_lvl) ";
- const projection=comments?"x.id,p.id AS post_id,p.title,b.slug,b.name AS board_name,x.created_at":"p.id,p.title,b.slug,b.name AS board_name,p.created_at";
+ const projection=comments?"x.id,p.id AS post_id,p.title,b.slug,b.name AS board_name,x.created_at":"p.id,p.title,b.slug,b.name AS board_name,p.created_at,p.comment_count";
  const from=(comments?" CROSS JOIN posts p ON p.id=x.post_id":"")+" CROSS JOIN boards b ON b.id=p.board_id CROSS JOIN actor";
  const gate=(comments?"x.deleted=0 AND x.secret=0 AND ":"")+publicActivityGate;
  const suffix=" ORDER BY "+alias+".id DESC LIMIT 21";
@@ -31,10 +32,10 @@ export function latestActivitySql(comments:boolean,seek=false){
 }
 export const latestCommentsSql=latestActivitySql(true,true);
 export const latestPostsSql=latestActivitySql(false,true);
-export const memberPostsSql="WITH recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_author_idx WHERE author_id=? AND id<? ORDER BY id DESC LIMIT 500) SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at FROM recent r CROSS JOIN posts p ON p.id=r.id CROSS JOIN boards b ON b.id=p.board_id WHERE "+publicGate+" ORDER BY p.id DESC LIMIT 21";
-export type ActivityItem={id:number;post_id?:number;title:string;slug:string;board_name:string;created_at:number};
+export const memberPostsSql="WITH recent AS MATERIALIZED (SELECT id FROM posts INDEXED BY posts_author_idx WHERE author_id=? AND id<? ORDER BY id DESC LIMIT 500) SELECT p.id,p.title,b.slug,b.name AS board_name,p.created_at,p.comment_count FROM recent r CROSS JOIN posts p ON p.id=r.id CROSS JOIN boards b ON b.id=p.board_id WHERE "+publicGate+" ORDER BY p.id DESC LIMIT 21";
+export type ActivityItem={id:number;post_id?:number;title:string;slug:string;board_name:string;created_at:number;comment_count?:number};
 export function activityTable(rows:ActivityItem[]){
- return table(['게시판','게시글','날짜'],rows.map(r=>[e(r.board_name),link('/board/'+r.slug+'/post/'+(r.post_id??r.id)+(r.post_id?'?comments_after='+Math.max(0,r.id-1)+'#comment-'+r.id:''),r.title),fmtDate(r.created_at)]),'activity');
+ return table(['게시판','게시글','날짜'],rows.map(r=>[e(r.board_name),link('/board/'+r.slug+'/post/'+(r.post_id??r.id)+(r.post_id?'?comments_after='+Math.max(0,r.id-1)+'#comment-'+r.id:''),r.title)+commentCount(r.comment_count),fmtDate(r.created_at)]),'activity');
 }
 export function latestActivityPage(rows:ActivityItem[],comments:boolean){
  const tabs='<nav class="board-categories" aria-label="최근 활동">'+[['/latest','최근글'],['/latest-comments','최근댓글']].map(([url,label],i)=>'<a href="'+url+'"'+(comments===(i===1)?' class="active" aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>';

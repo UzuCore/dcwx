@@ -89,8 +89,11 @@
   }catch(err){message(err.message)}finally{busy(false)}
  });
  tools.querySelector('[data-draft-delete]').addEventListener('click',async()=>{
-  if(!select.value||pending||action||submitting||!confirm('이 임시글을 삭제하시겠습니까?'))return;
-  const requested=select.value,requestedRevision=select.selectedOptions[0].dataset.revision;busy(true);
+  if(!select.value||pending||action||submitting)return;
+  const requested=select.value,requestedRevision=select.selectedOptions[0].dataset.revision;
+  if(!await (window.cbConfirmDelete?.('이 임시글을 삭제하시겠습니까?')??Promise.resolve(confirm('이 임시글을 삭제하시겠습니까?'))))return;
+  if(pending||action||submitting||select.value!==requested||select.selectedOptions[0]?.dataset.revision!==requestedRevision)return;
+  busy(true);
   try{
    await request('POST',{op:'delete',id:requested,revision:requestedRevision});
    if(id.value===requested){id.value=crypto.randomUUID().replaceAll('-','');revision.value='0';last='';cancelTimer()}

@@ -69,4 +69,65 @@
   event.preventDefault();
  },true);
  addEventListener('pagehide',()=>{for(const menu of openMenus())menu.open=false});
+ // A single native modal for destructive browser actions. Keep CSRF,
+ // permission checks and the original submitter/validation on the server.
+ let confirmPending=false;
+ const confirmDelete=(message='선택한 항목을 삭제하시겠습니까?',label='삭제')=>{
+  if(confirmPending)return Promise.resolve(false);
+  if(!document.body||typeof HTMLDialogElement==='undefined'||!('showModal' in HTMLDialogElement.prototype))return Promise.resolve(window.confirm(message));
+  for(const menu of openMenus())menu.open=false;
+  confirmPending=true;
+  return new Promise(resolve=>{
+   const dialog=document.createElement('dialog');
+   dialog.className='delete-confirm';
+   dialog.setAttribute('aria-labelledby','cb-delete-title');
+   dialog.setAttribute('aria-describedby','cb-delete-message');
+   const title=document.createElement('h2'),body=document.createElement('p'),actions=document.createElement('form'),cancel=document.createElement('button'),accept=document.createElement('button');
+   title.id='cb-delete-title';title.textContent=label==='탈퇴'?'회원 탈퇴 확인':'삭제 확인';
+   body.id='cb-delete-message';body.textContent=message;
+   actions.method='dialog';actions.className='delete-confirm-actions';
+   cancel.type='submit';cancel.value='cancel';cancel.className='btn secondary';cancel.textContent='취소';cancel.autofocus=true;
+   accept.type='submit';accept.value='delete';accept.className='btn delete-confirm-accept';accept.textContent=label;
+   actions.append(cancel,accept);dialog.append(title,body,actions);
+   const previous=document.activeElement;
+   dialog.addEventListener('close',()=>{
+    const accepted=dialog.returnValue==='delete';
+    dialog.remove();confirmPending=false;
+    if(previous instanceof HTMLElement&&previous.isConnected)previous.focus({preventScroll:true});
+    resolve(accepted);
+   },{once:true});
+   document.body.append(dialog);
+   try{dialog.showModal();cancel.focus({preventScroll:true});}catch{dialog.remove();confirmPending=false;resolve(window.confirm(message))}
+  });
+ };
+ window.cbConfirmDelete=confirmDelete;
+ const approved=new WeakSet();
+ function deletion(form,submitter){
+  // Named fields (notably name="action" in bulk forms) can shadow native
+  // HTMLFormElement properties; use the attributes rather than form.action.
+  const method=(submitter?.getAttribute('formmethod')||form.getAttribute('method')||'get').toLowerCase();
+  if(method!=='post')return null;
+  let path;
+  try{const url=new URL(submitter?.getAttribute('formaction')||form.getAttribute('action')||location.href,location.href);if(url.origin!==location.origin)return null;path=url.pathname;}catch{return null}
+  if(path.endsWith('/bulk/preview'))return null; // existing selection review, not a deletion
+  const val=name=>submitter?.name===name?submitter.value:form.elements.namedItem(name)?.value;
+  const action=val('action'),op=val('op');
+  if(path.endsWith('/withdraw'))return ['계정을 탈퇴하시겠습니까? 기존 안내와 확인 사항을 다시 확인하세요.','탈퇴'];
+  if(path.endsWith('/bulk/apply')&&action==='trash')return ['선택한 게시글을 휴지통으로 이동하시겠습니까?','삭제'];
+  if(/\/(?:delete|trash|remove|purge|clear|empty)$/.test(path)||['delete','trash','purge','remove'].includes(action)||['delete','remove'].includes(op))return ['선택한 항목을 삭제하시겠습니까?','삭제'];
+  return null;
+ }
+ document.addEventListener('submit',event=>{
+  const form=event.target;
+  if(!(form instanceof HTMLFormElement)||event.defaultPrevented)return;
+  if(approved.delete(form))return;
+  const submitter=event.submitter,request=deletion(form,submitter);
+  if(!request)return;
+  event.preventDefault();event.stopImmediatePropagation();
+  confirmDelete(...request).then(ok=>{
+   if(!ok||!form.isConnected||(submitter&&!submitter.isConnected))return;
+   approved.add(form);
+   try{HTMLFormElement.prototype.requestSubmit.call(form,submitter||undefined);}finally{approved.delete(form)}
+  });
+ },true);
 })();

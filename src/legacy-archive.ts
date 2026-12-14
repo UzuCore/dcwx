@@ -33,6 +33,9 @@ export const publishedArchivePostGate=(postAlias:string,boardAlias:string,levelS
 const actor="WITH actor AS (SELECT ? AS lvl) ";
 export const archiveBoardReadSql=actor+"SELECT b.id,b.slug,b.name,b.skin,b.page_size,"+policy('bo_download_level')+" AS download_level,"+policy('bo_download_point')+" AS download_cost FROM boards b "+publicationJoin+" CROSS JOIN actor WHERE b.slug=? AND "+readGate('actor.lvl');
 const archiveListPrefix=actor+"SELECT p.id,p.title,p.pinned,p.created_at,p.comment_count,p.good_count,u.display_name FROM boards b "+publicationJoin+publishedPostJoin+"CROSS JOIN actor WHERE b.id=? AND "+postGate;
+// The held read-only archive has its own publication gates, including
+// original secret comments. Never reuse the broader live-board counters.
+export const archivePostTotalSql=actor+"SELECT COUNT(*) AS total FROM boards b "+publicationJoin+publishedPostJoin+"CROSS JOIN actor WHERE b.id=? AND "+postGate;
 const archiveNoticeOrder="p.pinned DESC,CASE WHEN p.pinned=1 THEN COALESCE((SELECT CAST(j.key AS INTEGER) FROM json_each(bp.notice_json) j WHERE j.value=pr.external_id),2147483647) ELSE 0 END,";
 // Gnuboard's thread number is negative for newer posts; preserve its original
 // ordering and reply path rather than the lexicographically assigned import ID.

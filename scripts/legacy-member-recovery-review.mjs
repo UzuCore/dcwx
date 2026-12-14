@@ -66,6 +66,7 @@ try{
  db.exec(readFileSync(new URL('../migrations/0062_bulk_full_page.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0063_chronological_covering_index.sql',import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0064_online_presence.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0065_board_counts_nickname.sql',import.meta.url),'utf8'));
  const insert=db.prepare('INSERT INTO legacy_member_recovery_keys(source,source_id,email_key,google_key,state) VALUES(?,?,?,?,?)');
  for(const e of entries)insert.run(source,e.source_id,e.emailKey,e.googleKey,e.state);
  checkCurrentSchema(db);verifyDatabase(db);

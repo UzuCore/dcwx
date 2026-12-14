@@ -6,6 +6,10 @@ import {escapeLike,intRange} from './security.ts';
 import {DISCOVERY_WINDOW,rankedOrderSql,type BoardOrder} from './discovery.ts';
 
 export const boardListFields='p.id,p.title,p.category,p.pinned,p.created_at,p.author_id,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,'+authorPhotoKindSql+',p.comment_count,p.secret,p.good_count,p.bad_count,p.view_count';
+export function boardTotalQuery(slug:string,level:number,admin:boolean,uid:number){
+ const scope=admin?-2:0;
+ return {sql:"WITH target AS MATERIALIZED (SELECT id FROM ("+boardSql+") WHERE list_level<=?) SELECT COALESCE((SELECT total FROM board_post_totals WHERE board_id=target.id AND scope_id=?),0)"+(!admin&&uid>0?"+COALESCE((SELECT total FROM board_post_totals WHERE board_id=target.id AND scope_id=?),0)":"")+" AS total FROM target",args:[slug,admin?1:0,admin?1:0,uid,level,scope,...(!admin&&uid>0?[uid]:[])]};
+}
 
 // First unfiltered page only. Resolve the same accessible board by slug
 // and use its current size/order in SQL, so the page frame can batch it.
