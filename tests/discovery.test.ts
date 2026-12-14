@@ -93,6 +93,26 @@ test('public layout scopes navigation, board breadcrumbs and compact tables to c
  assert.ok(!table(['제목'],[['Title']]).includes('community-table'));
 });
 
+test('only administrators get the online activity link in both account menus',()=>{
+ const member={id:2,username:'reader',display_name:'Reader',role:'member' as const,level:10,active:1},admin={...member,role:'admin' as const};
+ for(const viewer of [null,member,admin]){
+  const isAdmin=viewer?.role==='admin';
+  for(const path of ['/','/account','/account/online']){
+   const html=layout('Fixture','',viewer,'csrf','Fixture',[],false,path);
+   const dropdown=html.match(/<div class="account-panel">([\s\S]*?)<\/details>/)?.[1]??'';
+   const side=html.match(/<nav class="member-navigation"[^>]*>([\s\S]*?)<\/nav>/)?.[1]??'';
+   assert.equal(dropdown.includes('href="/account/online"'),isAdmin);
+   assert.equal(side.includes('href="/account/online"'),isAdmin&&path.startsWith('/account'));
+   if(isAdmin&&path==='/account/online'){
+    assert.match(dropdown,/href="\/account\/online" class="active" aria-current="page"/);
+    assert.match(side,/href="\/account\/online" class="active" aria-current="page"/);
+   }
+  }
+ }
+ const console=layout('Admin','',admin,'csrf','Fixture',[],true,'/admin');
+ assert.ok(console.includes('href="/account/online"'));
+});
+
 test('public main navigation omits home, polls and online while preserving logo, boards and admin access',()=>{
  const boards=[{slug:'notice',name:'공지사항'},{slug:'free',name:'자유게시판'}],member={id:2,username:'reader',display_name:'Reader',role:'member' as const,level:2,active:1},admin={...member,role:'admin' as const};
  for(const viewer of [null,member,admin]){

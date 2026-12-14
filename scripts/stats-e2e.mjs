@@ -16,10 +16,15 @@ async function login(j,account,password){await req(j,'/login');return req(j,'/lo
 const creds=JSON.parse(readFileSync('.wrangler/e2e/private/initial-admin.json','utf8'));
 check('stats QA administrator login',(await login(admin,creds.username,creds.password)).status===303);
 check('stats QA member login',(await login(member,'qa_access_reader','QA-access-test-1234')).status===303);
-for(const path of ['/admin/stats','/admin/backup']){
+for(const path of ['/admin/stats','/admin/backup','/account/online']){
  check('guest denied '+path,(await req(guest,path)).status===403);
  check('member denied '+path,(await req(member,path)).status===403);
 }
+const account=await req(admin,'/account');
+check('admin account dropdown and my page both link to online activity',account.status===200&&(account.body.match(/href="\/account\/online"/g)||[]).length===2);
+check('member account menus hide online activity',!(await req(member,'/account')).body.includes('href="/account/online"'));
+const offline=await req(admin,'/account/online');
+check('admin online activity respects disabled collection and private cache',offline.status===200&&offline.cache?.includes('no-store')&&offline.body.includes('방문 집계가 중지되어'));
 check('disabled visits have no additional cookie',(await req(guest,'/')).status===200&&!guest.has('cb_visit_bucket'));
 check('stats toggle invalid value',(await req(admin,'/admin/stats',{enabled:'bad'})).status===400);
 check('stats toggle CSRF',(await req(admin,'/admin/stats',{enabled:'1'},{noCsrf:true})).status===403);
@@ -44,6 +49,16 @@ try{
  }
  check('observed two first visits',data.includes('오늘 첫 방문 브라우저(근사)<strong>2</strong>'));
  check('observed member and guest activity',data.includes('최근 비회원 / 회원 활동<strong>1 / 1</strong>'));
+ const activityBucket=()=>String(Math.floor(Date.now()/300000)*300);
+ const beforeBucket=activityBucket(),online=await req(admin,'/account/online'),publicOnline=await req(guest,'/online');
+ const metrics=html=>['현재 5분 구간 활동','비회원 활동','회원 활동'].map(label=>html.match(new RegExp('>'+label+'<strong>(\\d+)</strong>'))?.[1]);
+ const counts=metrics(online.body);
+ check('admin online activity reuses public aggregate and keeps my page navigation',online.status===200&&publicOnline.status===200&&online.cache?.includes('no-store')&&online.body.includes('class="member-navigation"')&&counts.every(v=>v!==undefined)&&Number(counts[0])===Number(counts[1])+Number(counts[2]));
+ if(beforeBucket===activityBucket()){
+  assert.deepEqual(counts,metrics(publicOnline.body));
+  const guests=Number(guest.get('cb_visit_bucket')===beforeBucket),members=Number(member.get('cb_visit_bucket')===beforeBucket);
+  assert.deepEqual(counts,[guests+members,guests,members].map(String));
+ }
  check('30 day and board activity view',data.includes('게시판별 생성 기록')&&data.includes('가입'));
  check('toggle audited',(await req(admin,'/admin/audit?action=stats.toggle')).body.includes('stats.toggle'));
 }finally{check('disable visits',(await req(admin,'/admin/stats',{enabled:'0'})).status===303);}

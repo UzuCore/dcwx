@@ -647,11 +647,16 @@ app.post('/board/:slug/write',async c=>{
  }
  return success(row.id);
 });
-app.get('/online',async c=>{
+async function onlineActivity(c:C,title:string){
  const s=await settings(c);
- if(s.visit_stats_enabled!=='1')return page(c,'접속 현황','<p class="muted">방문 집계가 중지되어 현재 활동을 표시할 수 없습니다.</p>');
+ if(s.visit_stats_enabled!=='1')return page(c,title,'<p class="muted">방문 집계가 중지되어 현재 활동을 표시할 수 없습니다.</p>');
  const r=await currentActivity(c.env.DB,now());
- return page(c,'접속 현황','<div class="metrics"><div class="metric">현재 5분 구간 활동<strong>'+e(r.guests+r.members)+'</strong></div><div class="metric">비회원 활동<strong>'+e(r.guests)+'</strong></div><div class="metric">회원 활동<strong>'+e(r.members)+'</strong></div></div><p class="muted">5분 구간에 성공한 방문 집계입니다. 실시간 동시 접속자 또는 고유 인원 수가 아니며, 쿠키·자동화·수집 실패에 따라 차이가 있습니다. '+(r.capped?'집계 상한에 도달했습니다.':'')+'</p>');
+ return page(c,title,'<div class="metrics"><div class="metric">현재 5분 구간 활동<strong>'+e(r.guests+r.members)+'</strong></div><div class="metric">비회원 활동<strong>'+e(r.guests)+'</strong></div><div class="metric">회원 활동<strong>'+e(r.members)+'</strong></div></div><p class="muted">5분 구간에 성공한 방문 집계입니다. 실시간 동시 접속자 또는 고유 인원 수가 아니며, 쿠키·자동화·수집 실패에 따라 차이가 있습니다. '+(r.capped?'집계 상한에 도달했습니다.':'')+'</p>');
+}
+app.get('/online',c=>onlineActivity(c,'접속 현황'));
+app.get('/account/online',c=>{
+ if(!isAdmin(c))return error(c,'관리자만 접속자 현황을 확인할 수 있습니다.',403);
+ return onlineActivity(c,'접속자 현황');
 });
 app.get('/board/:slug/post/:id',async c=>{
  const slug=c.req.param('slug'),postId=idOf(c.req.param('id')),actor=viewer(c)?.id??0,admin=isAdmin(c),lvl=level(c);
