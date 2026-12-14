@@ -50,7 +50,8 @@ check('explicit confirmation required',(await req(writer,edit,{...update,confirm
 check('display write CSRF and Origin protected',(await req(writer,edit,update,{noCsrf:true})).status===403&&(await req(writer,edit,update,{origin:'https://example.invalid'})).status===403);
 check('bounds validated',(await req(writer,edit,{...update,page_size:'51'})).status===400&&(await req(writer,edit,{...update,description:'x'.repeat(501)})).status===400);
 check('write exact display settings ignoring unrelated fields',(await req(writer,edit,{...update,name:'Not allowed',read_level:'10',read_cost:'1000',enabled:'0',group_id:'1',skin:'gallery'})).status===303);
-const pub=await req(guest,'/board/qa-display');check('public board stays visible and text escaped',pub.status===200&&pub.body.includes('Updated &lt;b&gt;display&lt;/b&gt;')&&!pub.body.includes('Updated <b>display</b>')&&pub.body.includes('QA Display Board'));
+const pub=await req(guest,'/board/qa-display');check('public board stays visible with total instead of description',pub.status===200&&pub.body.includes('class="board-total muted"')&&!pub.body.includes('class="board-description')&&!pub.body.includes('Updated <b>display</b>')&&pub.body.includes('QA Display Board'));
+check('stored description remains escaped in delegated editor',(await req(writer,edit)).body.includes('Updated &lt;b&gt;display&lt;/b&gt;'));
 check('revision increment and new page size',(await req(writer,edit)).body.includes('목록 수: 30 · 수정 번호 1'));
 check('stale edit blocked',(await req(writer,edit,update)).status===409);
 check('admin retains board policy access',(await req(writer,'/admin/boards/'+bid)).status===403);
@@ -65,5 +66,6 @@ check('group restriction revokes both grants',(await req(writer,edit)).status===
 check('restricted board cannot grant',(await req(admin,adminPath,write)).status===409);
 check('reopen group without restoring grants',(await req(admin,group,{previous:'1',members_only:'0',confirm:'1'})).status===303&&(await req(writer,edit)).status===403);
 check('leave one exact read grant for restore',(await req(admin,adminPath,read)).status===303&&(await req(reader,edit)).status===200);
-check('display public after reopen',(await req(guest,'/board/qa-display')).body.includes('Reviewed display'));
+const reopened=await req(guest,'/board/qa-display');check('display public after reopen',reopened.status===200&&reopened.body.includes('QA Display Board')&&reopened.body.includes('class="board-total muted"'));
+check('updated description preserved after reopen',(await req(reader,edit)).body.includes('Reviewed display'));
 console.log('Board display delegation E2E '+count+' passed');
