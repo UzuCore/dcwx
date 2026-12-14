@@ -13,6 +13,51 @@ import {galleryPageQuery,publicGalleryEnabled} from '../src/thumbnails.ts';
 import {attachmentListSql} from '../src/storage.ts';
 import {boardCandidatesSql,boardSearchClause,rankedOrderSql,DISCOVERY_WINDOW,type BoardOrder} from '../src/discovery.ts';
 import {escapeLike,intRange} from '../src/security.ts';
+import {postBottom} from '../src/post-list-markup.ts';
+test('post detail neighbors follow pinned newest order with no secret, deleted, locked or orphan links',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+  db.exec("INSERT INTO users(id,username,email,display_name,password_hash,role,level) VALUES(1,'owner','owner@invalid.test','Owner','fixture','admin',10),(2,'member','member@invalid.test','Member','fixture','member',2),(3,'reader','reader@invalid.test','Reader','fixture','member',2);INSERT INTO posts(id,board_id,author_id,title,body,pinned,secret,created_at) VALUES(10,2,2,'ten','body',0,0,300),(11,2,3,'eleven','body',0,0,100),(12,2,2,'twelve','body',0,1,500),(13,2,3,'thirteen','body',0,0,200),(14,2,2,'fourteen','body',0,0,400),(15,2,2,'fifteen','body',0,0,300),(16,2,3,'sixteen','body',0,0,600),(17,1,1,'other board','body',0,0,800);UPDATE posts SET pinned=1 WHERE id IN (11,14);UPDATE posts SET deleted=1 WHERE id=16");
+  const get=(id:number,uid:number,admin:boolean,level:number,slug='free')=>{
+   const q=detailQueries(slug,id,uid,admin,level).post;
+   return db.prepare(q.sql).get(...q.args);
+  };
+  const pair=(id:number,uid:number,admin:boolean,level:number)=>{const row=get(id,uid,admin,level);return row?[row.previous_id,row.next_id]:null};
+  function exercise(live:boolean){
+   for(const [uid,admin,lvl] of [[0,false,0],[1,true,10],[2,false,2],[3,false,2]] as const){
+    const order='p.pinned DESC,'+(live?'p.created_at DESC,':'')+'p.id DESC';
+    const all=db.prepare('SELECT p.id FROM posts p JOIN users u ON u.id=p.author_id WHERE p.board_id=2 AND p.deleted=0 AND (?=1 OR p.secret=0 OR p.author_id=?) ORDER BY '+order).all(admin?1:0,uid).map(r=>Number(r.id));
+    for(let i=0;i<all.length;i++)assert.deepEqual(pair(all[i],uid,admin,lvl),[all[i-1]??null,all[i+1]??null]);
+   }
+  }
+  exercise(false);
+  assert.deepEqual(pair(13,0,false,0),[15,10]);
+  assert.deepEqual(pair(15,0,false,0),[11,13]); // pin boundary
+  assert.equal(get(12,3,false,2),undefined);
+  assert.equal(get(16,1,true,10),undefined);
+  assert.equal(get(17,1,true,10),undefined);
+  assert.equal(get(13,1,true,10,'notice'),undefined);
+  db.exec("UPDATE settings SET value='1' WHERE key='points_enabled';UPDATE boards SET read_cost=5 WHERE id=2");
+  assert.deepEqual(pair(15,2,false,2),[14,12]);
+  assert.deepEqual(pair(13,2,false,2),[null,null]); // locked current post
+  assert.deepEqual(pair(13,0,false,0),[null,null]);
+  db.exec("UPDATE boards SET read_cost=0,read_level=3 WHERE id=2");
+  assert.equal(get(13,2,false,2),undefined);
+  db.exec("UPDATE boards SET read_level=0 WHERE id=2;UPDATE board_groups SET members_only=1 WHERE id=1");
+  assert.equal(get(13,2,false,2),undefined);
+  db.exec("INSERT INTO group_members(group_id,user_id) VALUES(1,2)");
+  assert.deepEqual(pair(15,2,false,2),[11,13]);
+  db.exec("UPDATE board_groups SET members_only=0 WHERE id=1;PRAGMA foreign_keys=OFF;DROP TRIGGER legacy_live_release_guard;DROP TRIGGER legacy_live_release_activate;DROP TRIGGER legacy_service_board_policy_guard;INSERT INTO legacy_service_board_policies(source,source_board,board_id,visibility,policy_json,notice_json) VALUES('fixture','free',2,'public','{}','[]');INSERT INTO legacy_live_releases(source,actor_id) VALUES('fixture',1);UPDATE posts SET author_id=999999 WHERE id=15");
+  exercise(true);
+  assert.deepEqual(pair(10,0,false,0),[11,13]);
+  const q=detailQueries('free',10,0,false,0).post;
+  const plan=db.prepare('EXPLAIN QUERY PLAN '+q.sql).all(...q.args).map(x=>String(x.detail)).join('\n');
+  assert.match(plan,/posts_board_idx/);assert.match(plan,/posts_board_chrono_idx/);assert.ok(!/USE TEMP B-TREE FOR ORDER BY/.test(plan),plan);
+  const links=postBottom('free',11,13);assert.ok(links.includes('rel="prev" href="/board/free/post/11">이전글')&&links.includes('rel="next" href="/board/free/post/13">다음글'));
+  assert.ok(!postBottom('free',null,null).includes('post-neighbors'));
+ }finally{db.close()}
+});
 test('page frame batches current settings, level-filtered navigation, groups and exact board',async()=>{
  const sql=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));

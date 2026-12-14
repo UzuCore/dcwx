@@ -250,7 +250,7 @@ test('complete offline archive maps every original post and comment, preserves s
  assert.ok(target.prepare(navSql).all(0,0,0).some(b=>b.slug==='patch'));
  assert.ok(target.prepare(groupsSql).all(0,0,0).some(g=>g.id===target.prepare('SELECT group_id FROM boards WHERE id=?').get(board.id).group_id));
  const publicPosts=target.prepare(archivePostListSql).all(1,board.id,'','%',20,0);assert.equal(publicPosts.length,1);
- const pub=target.prepare(archivePostReadSql).get(1,'patch',publicPosts[0].id);assert.ok(pub);
+ const pub=target.prepare(archivePostReadSql).get(1,'patch',publicPosts[0].id);assert.ok(pub);assert.equal(pub.previous_id,null);assert.equal(pub.next_id,null);
  assert.equal(await renderArchivePresentation(pub,[],pub),'<p>Safe <strong>notice</strong></p>');
  assert.equal(target.prepare(archivePostListQuery('body','comments')).all(1,board.id,'Safe','%Safe%',20,0).length,1);
  const guest={uid:0,admin:false,level:0};

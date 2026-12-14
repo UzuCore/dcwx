@@ -39,8 +39,25 @@ try{
  const total=()=>ev("document.querySelectorAll("+JSON.stringify(sel)+").length");
  const toggle=()=>ev("document.querySelector('[data-bulk-all]').click();true");
  const verify=async(n)=>check('all '+n+' visible posts selected and counted',(await ids()).length===n&&await ev("document.querySelector('[data-bulk-all]').checked&&document.querySelector('[data-bulk-count]').textContent.startsWith('"+n+" / "+n+"')"));
+ const compact=()=>ev("(()=>{const f=document.querySelector('[data-bulk-select]'),l=f.querySelector('.bulk-select-all');return l.textContent.trim()==='전체선택'&&f.dataset.bulkLimit==='50'&&!f.textContent.includes('최대 50개')&&!f.textContent.includes('현재 페이지 전체 선택')})()");
  await nav('/board/qa-bulk-full');
  check('list has 50 eligible rows',await total()===50);
+ check('list selection label is compact and limit hint hidden',await compact());
+ const detailPaths=await ev("Array.from(document.querySelectorAll('.community-table tbody tr')).map(r=>r.querySelector('a[href^=\"/board/qa-bulk-full/post/\"]').getAttribute('href'))");
+ await nav(detailPaths[5]); // QA Full Page 53, authored by a different member
+ const neighbors=()=>ev("Array.from(document.querySelectorAll('.post-neighbors a')).map(a=>[a.rel,a.textContent,a.getAttribute('href')])");
+ const expected=[['prev','이전글',detailPaths[4]],['next','다음글',detailPaths[6]]];
+ check('post view has both adjacent buttons in list order',JSON.stringify(await neighbors())===JSON.stringify(expected));
+ const consistent=()=>ev("(()=>{const r=document.querySelector('.post-interactions form[action$=\"/reaction\"] button'),s=document.querySelector('.post-interactions form[action$=\"/scrap\"] button'),b=document.querySelector('[data-copy-link]');if(!r||!s||!b)return false;const keys=['borderTopWidth','borderTopColor','borderRadius','backgroundColor','color','fontSize','fontWeight','boxShadow','paddingTop','paddingBottom','minHeight'];return keys.every(k=>[r,s].every(e=>getComputedStyle(e)[k]===getComputedStyle(b)[k]))})()");
+ check('recommend, scrap and copy buttons share the same design',await consistent());
+ await width(390);await wait('innerWidth===390');
+ check('mobile detail navigation and reaction design',await consistent()&&await ev("(()=>{const n=document.querySelector('.post-neighbors'),r=n.getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth+1&&r.left>=0&&r.right<=innerWidth&&[...n.querySelectorAll('a')].every(a=>a.getBoundingClientRect().right<=innerWidth)})()"));
+ await ev("document.querySelector('.post-neighbors a[rel=next]').click()");
+ await wait("location.pathname==="+JSON.stringify(detailPaths[6])+"&&document.readyState==='complete'");
+ check('next link navigates and previous returns to same post',await ev("document.querySelector('.post-neighbors a[rel=prev]').getAttribute('href')==="+JSON.stringify(detailPaths[5])));
+ check('own-post recommendation is a noninteractive count in standard secondary style',await ev("(()=>{const r=document.querySelector('.post-interaction-status'),b=document.querySelector('[data-copy-link]');return r&&b&&r.tagName==='SPAN'&&getComputedStyle(r).cursor==='default'&&getComputedStyle(r).borderRadius===getComputedStyle(b).borderRadius&&getComputedStyle(r).backgroundColor===getComputedStyle(b).backgroundColor})()"));
+ await width(1366);await wait('innerWidth===1366');
+ await nav('/board/qa-bulk-full');
  await toggle();await verify(50);const selected=await ids();
  await ev("document.querySelector("+JSON.stringify(sel)+").click();true");
  check('partial selection reflects 49 of 50',await ev("document.querySelector('[data-bulk-all]').indeterminate&&document.querySelector('[data-bulk-count]').textContent.startsWith('49 / 50')"));
@@ -60,6 +77,11 @@ try{
  const apply=async()=>{await ev("(()=>{const f=document.querySelector('form[action=\"/admin/posts/bulk/apply\"]');f.elements.confirm.checked=true;f.requestSubmit();return true})()");await wait("location.pathname==='/admin/posts/bulk/apply'&&document.querySelector('h1')?.textContent==='일괄 작업 완료'")};
  await apply();await nav('/board/qa-bulk-full');check('only five unselected posts remain',await total()===5);
  await nav('/board/qa-bulk-destination');check('50 posts moved to destination gallery',await total()===50);
+ check('gallery selection label is compact and limit hint hidden',await compact());
+ const plainGallery=()=>ev("(()=>{const boxes=[...document.querySelectorAll('.gallery-bulk-pick')];return boxes.length===50&&boxes.every(b=>{const s=getComputedStyle(b),i=b.querySelector('input[type=checkbox]'),r=i.getBoundingClientRect(),p=b.getBoundingClientRect(),c=b.closest('.gallery-item').getBoundingClientRect();return s.backgroundColor==='rgba(0, 0, 0, 0)'&&parseFloat(s.paddingTop)===0&&parseFloat(s.paddingLeft)===0&&parseFloat(s.borderTopWidth)===0&&p.width===r.width&&p.height===r.height&&r.width>=16&&r.left>=c.left&&r.right<=c.right&&r.top>=c.top&&r.bottom<=c.bottom})})()");
+ check('gallery checkboxes have no surrounding box',await plainGallery());
+ await width(390);await wait('innerWidth===390');check('mobile gallery checkboxes remain bare and inside cards',await plainGallery()&&await ev("document.documentElement.scrollWidth<=innerWidth+1"));
+ await width(1366);await wait('innerWidth===1366');
  await toggle();await verify(50);assert.deepEqual(await ids(),selected);
  await ev("document.querySelector('button[name=action][value=trash]').click();true");await wait("document.querySelector('form[action=\"/admin/posts/bulk/apply\"]')");
  check('trash review includes all 50',await ev("JSON.parse(document.querySelector('input[name=snapshot]').value).length===50"));await apply();

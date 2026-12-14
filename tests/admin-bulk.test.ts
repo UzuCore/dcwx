@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {selectedPosts,decodeSnapshot,bulkAction,signBulkReview,validBulkReview,previewBulk,bulkDestinations,executeBulk,pruneBulk,BULK_RETENTION,BULK_LIMIT,BULK_SNAPSHOT_BYTES,boardPermissions,permissionLevel,type BulkSnapshot,type PermissionBoard} from '../src/admin-bulk.ts';
+import {boardBulkControls,bulkControls,bulkCheckbox} from '../src/admin-bulk-views.ts';
+test('bulk list labels remain compact without removing the enforced selection limit',()=>{
+ for(const html of [boardBulkControls(bulkCheckbox(1,true),'fixture'),bulkControls(bulkCheckbox(1,true),'fixture',false),bulkControls(bulkCheckbox(1,true),'fixture',true)]){
+  assert.match(html,/> 전체선택<\/label>/);assert.match(html,/data-bulk-limit="50"/);
+  assert.ok(!html.includes('현재 페이지 전체 선택')&&!html.includes('최대 50개')&&!html.includes('한 번에 최대'));
+  assert.match(html,/data-bulk-count/);assert.match(html,/name="bulk_1"/);
+ }
+});
 const ts=()=>Math.floor(Date.now()/1000);
 const key=(n:number)=>n.toString(16).padStart(64,'0');
 function fixture(last='0062_bulk_full_page.sql'){

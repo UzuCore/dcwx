@@ -4,6 +4,7 @@ import {rasterMime} from './images.ts';
 import {restoreLegacyPresentation,type LegacySourceBody} from './legacy-presentation.ts';
 import {groupGate} from './group-access.ts';
 import {accessGate} from './access-points.ts';
+import {neighborIdSql} from './post-neighbors.ts';
 // Complete historical media are intentionally available only to a current
 // administrator, on a still-held archive. Never accept a user-provided R2 key.
 export const archiveMediaGate="JOIN legacy_complete_receipts r ON r.source=m.source JOIN legacy_import_batches x ON x.source=r.source JOIN legacy_review_service_stages s ON s.source=x.source JOIN posts p ON p.id=m.post_id JOIN boards b ON b.id=p.board_id JOIN board_groups g ON g.id=b.group_id AND g.id=x.group_id JOIN users actor ON actor.id=? AND actor.active=1 AND actor.role='admin' AND actor.withdrawn_at IS NULL WHERE x.complete_archive=1 AND p.deleted=0 AND b.enabled=0 AND b.list_level=10 AND b.read_level=10 AND b.download_level=10 AND b.upload_count=0 AND b.search_enabled=0 AND g.members_only=1 AND NOT EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id) AND EXISTS(SELECT 1 FROM legacy_import_items i WHERE i.source=x.source AND i.kind='post' AND i.external_id=m.source_post AND i.target_id=p.id)";
@@ -43,7 +44,8 @@ export function archivePostListQuery(mode:ArchiveListMode='title',order:'latest'
  return archiveListPrefix+" AND (?='' OR "+match+") ORDER BY "+archiveNoticeOrder+(order==='comments'?'p.comment_count DESC,':'')+archiveRecentOrder+" LIMIT ? OFFSET ?";
 }
 export const archivePostListSql=archivePostListQuery();
-export const archivePostReadSql=actor+"SELECT p.id,p.title,p.body,p.body_html,pr.source_body,json_extract(pr.metadata_json,'$.source_format') AS source_format,p.created_at,p.comment_count,u.display_name,CASE WHEN "+downloadGate('actor.lvl')+" THEN 1 ELSE 0 END AS download_allowed FROM boards b "+publicationJoin+publishedPostJoin+"CROSS JOIN actor WHERE b.slug=? AND p.id=? AND "+postGate;
+const archiveNeighborGate="n.secret=0 AND EXISTS(SELECT 1 FROM legacy_complete_records nr WHERE nr.source=bx.source AND nr.kind='post' AND nr.target_id=n.id AND nr.post_id=n.id AND nr.original_secret=0) AND NOT EXISTS(SELECT 1 FROM legacy_complete_records nr WHERE nr.source=bx.source AND nr.post_id=n.id AND nr.original_secret=1)";
+export const archivePostReadSql=actor+"SELECT p.id,p.title,p.body,p.body_html,pr.source_body,json_extract(pr.metadata_json,'$.source_format') AS source_format,p.created_at,p.comment_count,u.display_name,CASE WHEN "+downloadGate('actor.lvl')+" THEN 1 ELSE 0 END AS download_allowed,"+neighborIdSql(true,true,archiveNeighborGate)+" AS previous_id,"+neighborIdSql(false,true,archiveNeighborGate)+" AS next_id FROM boards b "+publicationJoin+publishedPostJoin+"CROSS JOIN actor WHERE b.slug=? AND p.id=? AND "+postGate;
 export const archiveAdminSourceSql="SELECT r.source_body,json_extract(r.metadata_json,'$.source_format') AS source_format FROM legacy_complete_records r JOIN legacy_import_batches x ON x.source=r.source AND x.complete_archive=1 JOIN legacy_complete_receipts cr ON cr.source=x.source JOIN posts p ON p.id=r.post_id AND p.id=r.target_id JOIN boards b ON b.id=p.board_id AND b.group_id=x.group_id JOIN board_groups g ON g.id=b.group_id AND g.members_only=1 JOIN users a ON a.id=? AND a.active=1 AND a.role='admin' AND a.withdrawn_at IS NULL WHERE r.kind='post' AND p.id=? AND p.deleted=0 AND b.enabled=0 AND b.list_level=10 AND b.read_level=10 AND b.upload_count=0";
 export const archiveSourceBoardSql=actor+"SELECT b.slug FROM boards b "+publicationJoin+" CROSS JOIN actor WHERE bp.source_board=? AND bp.source='dcwx-org-selected' AND "+readGate('actor.lvl');
 export const archiveSourcePostSql=actor+"SELECT b.slug,p.id FROM boards b "+publicationJoin+publishedPostJoin+"CROSS JOIN actor WHERE bp.source_board=? AND bp.source='dcwx-org-selected' AND pr.external_id=? AND "+postGate;
@@ -105,4 +107,4 @@ export async function renderArchivePresentation(post:{id:number;body:string;body
  return restored??renderArchiveBody(post,rows);
 }
 export type PublishedArchiveBoard={id:number;slug:string;name:string;skin:string;page_size:number;download_level:number;download_cost:number};
-export type PublishedArchivePost=LegacySourceBody & {id:number;title:string;body:string;body_html:string|null;created_at:number;comment_count:number;display_name:string;download_allowed:number};
+export type PublishedArchivePost=LegacySourceBody & {id:number;title:string;body:string;body_html:string|null;created_at:number;comment_count:number;display_name:string;download_allowed:number;previous_id:number|null;next_id:number|null};

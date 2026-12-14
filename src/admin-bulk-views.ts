@@ -5,15 +5,15 @@ export const bulkLabels:Record<BulkAction,string>={trash:'휴지통 이동',rest
 export const bulkCheckbox=(id:number,allowed:boolean)=>allowed?'<input type="checkbox" name="bulk_'+e(id)+'" value="1" aria-label="게시글 '+e(id)+' 선택">':'—';
 export function bulkControls(markup:string,csrf:string,trash:boolean){
  const actions=trash?[['restore',bulkLabels.restore]]:([['','작업 선택'],['trash',bulkLabels.trash],['pin',bulkLabels.pin],['unpin',bulkLabels.unpin],['move',bulkLabels.move]]);
- return selectionForm(csrf,markup+'<div class="toolbar">'+select('선택한 글 일괄 작업','action',actions as [string,string][],trash?'restore':'')+button('선택 항목 확인')+'</div><p class="muted">한 번에 최대 '+BULK_LIMIT+'개. 확인 화면을 거쳐 모두 적용하거나 모두 취소합니다. 영구 삭제는 제공하지 않습니다.</p>',false);
+ return selectionForm(csrf,markup+'<div class="toolbar">'+select('선택한 글 일괄 작업','action',actions as [string,string][],trash?'restore':'')+button('선택 항목 확인')+'</div>',false);
 }
 const hidden=(name:string,value:unknown)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
-const selectionBar='<div class="bulk-select-bar"><label class="bulk-select-all"><input type="checkbox" data-bulk-all> 현재 페이지 전체 선택</label><span data-bulk-count aria-live="polite">0개 선택</span></div>';
+const selectionBar='<div class="bulk-select-bar"><label class="bulk-select-all"><input type="checkbox" data-bulk-all aria-label="현재 페이지 전체선택"> 전체선택</label><span data-bulk-count aria-live="polite">0개 선택</span></div>';
 function selectionForm(csrf:string,markup:string,board:boolean){
  return '<form method="post" action="/admin/posts/bulk/preview" data-bulk-select data-bulk-limit="'+BULK_LIMIT+'">'+hidden('csrf',csrf)+(board?hidden('return_board',1):'')+selectionBar+markup+'</form><script src="/board-bulk.js?v=2" defer></script>';
 }
 export function boardBulkControls(markup:string,csrf:string){
- return selectionForm(csrf,markup+'<div class="board-bulk-actions"><span class="muted">최대 '+BULK_LIMIT+'개 선택</span><button type="submit" name="action" value="trash" class="btn secondary">선택 삭제</button><button type="submit" name="action" value="move" class="btn secondary">선택 이동</button></div>',true);
+ return selectionForm(csrf,markup+'<div class="board-bulk-actions"><button type="submit" name="action" value="trash" class="btn secondary">선택 삭제</button><button type="submit" name="action" value="move" class="btn secondary">선택 이동</button></div>',true);
 }
 export function bulkDestinationForm(rows:BulkRow[],destinations:{id:number;name:string}[],csrf:string,back:string,returnBoard:boolean){
  return '<p class="muted">선택한 '+e(rows.length)+'개 게시글을 이동할 게시판을 선택하세요. 원본·댓글·첨부파일은 보존합니다.</p>'+table(['게시판','제목'],rows.map(r=>[e(r.board_name),e(r.title)]))+

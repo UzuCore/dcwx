@@ -4,6 +4,7 @@ import {authorPhotoKindSql} from './profile-photo.ts';
 import {commentVisible} from './comment-privacy.ts';
 import {attachmentListSql} from './storage.ts';
 import {archiveMediaListSql,archiveAdminSourceSql,liveArchivePresentationSql,liveArchiveSourceSql} from './legacy-archive.ts';
+import {neighborIdSql} from './post-neighbors.ts';
 
 const original="EXISTS(SELECT 1 FROM legacy_complete_records lr WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id)";
 const actor="WITH actor AS (SELECT ? AS uid,? AS admin) ";
@@ -11,8 +12,12 @@ const selection=(selector:'id'|'slug',allowLocked:boolean)=>" FROM posts p JOIN 
 
 // A fixed selector lets the read-only detail route resolve the post and board
 // in one D1 batch. Mutation routes retain the existing board-ID predicate.
-export function postReadSql(selector:'id'|'slug',allowLocked=false){
- return actor+"SELECT p.*,"+original+" AS legacy_original,EXISTS(SELECT 1 FROM legacy_complete_records lr JOIN legacy_live_releases live ON live.source=lr.source WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_live,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,"+authorPhotoKindSql+",b.read_cost,b.download_cost,CASE WHEN "+accessGate('read')+" THEN 1 ELSE 0 END AS read_unlocked,CASE WHEN "+accessGate('download')+" THEN 1 ELSE 0 END AS download_unlocked"+selection(selector,allowLocked);
+export function postReadSql(selector:'id'|'slug',allowLocked=false,neighbors=false){
+ const eligibility="(actor.admin=1 OR n.secret=0 OR n.author_id=actor.uid) AND "+accessGate('read','actor.uid','actor.admin=1','n');
+ const live="EXISTS(SELECT 1 FROM legacy_service_board_policies bp JOIN legacy_live_releases lr ON lr.source=bp.source WHERE bp.board_id=b.id)";
+ const neighbor=(previous:boolean)=>"CASE WHEN "+accessGate('read')+" THEN CASE WHEN "+live+" THEN "+neighborIdSql(previous,true,eligibility)+" ELSE "+neighborIdSql(previous,false,eligibility)+" END END";
+ const adjacent=neighbors?", "+neighbor(true)+" AS previous_id, "+neighbor(false)+" AS next_id":"";
+ return actor+"SELECT p.*,"+original+" AS legacy_original,EXISTS(SELECT 1 FROM legacy_complete_records lr JOIN legacy_live_releases live ON live.source=lr.source WHERE lr.kind='post' AND lr.post_id=p.id AND lr.target_id=p.id) AS legacy_live,CASE WHEN p.author_id=-1 THEN p.guest_name ELSE u.display_name END AS display_name,u.profile_public*u.active AS profile_public,"+authorPhotoKindSql+",b.read_cost,b.download_cost,CASE WHEN "+accessGate('read')+" THEN 1 ELSE 0 END AS read_unlocked,CASE WHEN "+accessGate('download')+" THEN 1 ELSE 0 END AS download_unlocked"+adjacent+selection(selector,allowLocked);
 }
 
 export function detailCommentSql(after:number,before:number){
@@ -27,7 +32,7 @@ export function detailQueries(slug:string,id:number,uid:number,admin:boolean,lev
  const args=[uid,admin?1:0,id,slug,level,level];
  const target=actor+"SELECT p.id,b.enabled,"+original+" AS legacy_original"+selection('slug',false)+" AND b.list_level<=? AND b.read_level<=?";
  const guard=(sql:string,params:(number|string)[],condition='1',order=''):DetailQuery=>({sql:"WITH detail_target AS MATERIALIZED ("+target+") SELECT child.* FROM detail_target t CROSS JOIN ("+sql+") child WHERE "+condition+(order?' ORDER BY '+order:''),args:[...args,level,level,...params]});
- const post={sql:postReadSql('slug',true),args};
+ const post={sql:postReadSql('slug',true,true),args};
  const comments=guard(detailCommentSql(after,before),[uid,admin?1:0,id,...(after||before?[after||before]:[])],'1','child.id '+(before?'DESC':'ASC'));
  const files=guard(attachmentListSql,[id],'1','child.id');
  const interactions=uid?guard(detailInteractionSql,[id,uid,id,uid]):null;

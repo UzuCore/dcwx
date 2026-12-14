@@ -35,7 +35,7 @@ import {contentPolicy,policyGuard,reportReason,reportState,reportTargetSql,targe
 import {reportLinks,reportForm,reportTable,reportLabels,policyMarkup} from './moderation-views';
 import {bulkAction,selectedPosts,decodeSnapshot,previewBulk,bulkDestinations,executeBulk,bulkFailure,permissionLevel,signBulkReview,validBulkReview,type PermissionBoard} from './admin-bulk';
 import {bulkLabels,bulkCheckbox,bulkControls,boardBulkControls,bulkDestinationForm,bulkReview,permissionMarkup} from './admin-bulk-views';
-import {commentCount,recommendationCount,pinMark} from './post-list-markup';
+import {commentCount,recommendationCount,pinMark,postBottom} from './post-list-markup';
 import {activitySeries,trendChart,storageGauge,operationMeter} from './admin-charts';
 import {uiIcon} from './ui-icons';
 import {ENGINE_VERSION} from './version';
@@ -423,7 +423,7 @@ async function publishedArchiveDetail(c:C){
  const commentPage=comments.slice(0,30);if(before)commentPage.reverse();
  const list=commentPage.map(r=>'<div id="comment-'+r.id+'" class="comment'+(r.parent_id?' reply':'')+'">'+(r.parent_id?'<p class="muted">답글 · 댓글 #'+e(r.parent_id)+'</p>':'')+'<strong>'+e(r.display_name)+'</strong> <span class="muted">'+fmtDate(r.created_at)+'</span><div class="comment-body">'+e(r.body)+'</div></div>').join('');
  const nav='<div class="pagination">'+(commentPage.length&&(before?comments.length>30:!!after)?link(url+'?comments_before='+commentPage[0].id+'#comments','이전 댓글'):'')+(commentPage.length&&(before||comments.length>30)?link(url+'?comments_after='+commentPage[commentPage.length-1].id+'#comments','다음 댓글'):'')+'</div>';
- return page(c,p.title,'<p class="notice">이전 자료 · 읽기 전용</p><div class="post-meta"><strong>'+e(p.display_name)+'</strong><span class="post-date">'+fmtDate(p.created_at)+'</span></div><div class="post-body'+(p.source_format!=='text'?' rich-body':'')+'">'+await renderArchivePresentation(p,media,p)+'</div>'+fileList+'<section class="post-discussion"><h2 id="comments">댓글 ('+p.comment_count+')</h2>'+list+nav+'</section><div class="post-bottom">'+link('/board/'+c.req.param('slug'),'목록','btn secondary')+'</div>');
+ return page(c,p.title,'<p class="notice">이전 자료 · 읽기 전용</p><div class="post-meta"><strong>'+e(p.display_name)+'</strong><span class="post-date">'+fmtDate(p.created_at)+'</span></div><div class="post-body'+(p.source_format!=='text'?' rich-body':'')+'">'+await renderArchivePresentation(p,media,p)+'</div>'+fileList+'<section class="post-discussion"><h2 id="comments">댓글 ('+p.comment_count+')</h2>'+list+nav+'</section>'+postBottom(c.req.param('slug')!,p.previous_id,p.next_id));
 }
 app.get('/board/:slug',async c=>{
  const slug=c.req.param('slug'),first=!c.req.query('cursor')&&!c.req.query('q')&&!c.req.query('category')&&(c.req.query('sort')||'latest')==='latest'&&['all','title','body'].includes(c.req.query('mode')||'all')&&intRange(c.req.query('page'),1,500,1)===1;
@@ -676,7 +676,7 @@ app.get('/board/:slug/post/:id',async c=>{
  const rows=<T>(key:keyof typeof queries)=>(frame.extra[active.indexOf(key)]?.results??[]) as T[];
  rememberFrame(c,frame);
  const b=frame.board;if(!b)return publishedArchiveDetail(c);if(!allow(c,b.list_level)||!allow(c,b.read_level))return error(c,'읽기 권한이 없습니다.',403);
- const p=rows<Post>('post')[0];if(!p||p.board_id!==b.id){const moved=await one<{slug:string;id:number}>(c,liveMovedPostSql,...liveArchiveArgs(c),b.slug,postId);if(moved&&moved.slug!==b.slug)return c.redirect('/board/'+moved.slug+'/post/'+moved.id,302);return error(c,'게시글이 없습니다.',404);}
+ const p=rows<Post & {previous_id:number|null;next_id:number|null}>('post')[0];if(!p||p.board_id!==b.id){const moved=await one<{slug:string;id:number}>(c,liveMovedPostSql,...liveArchiveArgs(c),b.slug,postId);if(moved&&moved.slug!==b.slug)return c.redirect('/board/'+moved.slug+'/post/'+moved.id,302);return error(c,'게시글이 없습니다.',404);}
  if(!p.read_unlocked)return page(c,p.title,purchaseForm(c,'/board/'+b.slug+'/post/'+p.id,'read',p.read_cost)+link('/board/'+b.slug,'목록','btn secondary'));
  const url='/board/'+b.slug+'/post/'+p.id;
  const showViews=(await settings(c)).post_views_enabled==='1'&&!p.secret&&b.list_level===0&&b.read_level===0&&(!b.read_cost||(await settings(c)).points_enabled!=='1');
@@ -697,7 +697,7 @@ app.get('/board/:slug/post/:id',async c=>{
  const tools=actions+(p.author_id===GUEST_AUTHOR&&!viewer(c)?'<div class="inline">'+link(url+'/guest/edit','비회원 수정','btn secondary')+link(url+'/guest/delete','비회원 삭제','btn secondary')+'</div>':'')+(!p.secret&&b.list_level===0&&b.read_level===0&&p.read_cost===0?shareTools(url):'')+reportLinks(url,p.author_id,viewer(c)?.id??0,isAdmin(c));
  const attachments=fileSection(c,b,p,url,files,originalFiles);
  const composer=canComment?form(url+'/comment',token(c),area('댓글 작성','body','','required maxlength="3000"')+privateCommentOption()+button('등록')):guestComment?form(url+'/comment',token(c),area('비회원 댓글 작성','body','','required maxlength="3000"')+guestCredentials()+challengeMarkup(c.env,'guest-comment')+button('등록')):'';
- return page(c,p.title,'<article class="post-article"><div class="post-meta"><strong>'+authorLink(p)+'</strong><span class="post-date">'+fmtDate(p.created_at)+'</span>'+(showViews?'<span>조회 '+e(p.view_count)+'</span>':'')+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+extraMarkup(p)+'<div class="post-body'+(p.body_html||archiveSource&&archiveSource.source_format!=='text'?' rich-body':'')+'">'+(archiveSource?await renderArchivePresentation(p,archiveMedia,archiveSource):renderBody(p,imageScope))+'</div>'+(attachments?'<section class="attachment-panel">'+attachments+'</section>':'')+interactionSection(c,b,p,url,interaction)+(tools?'<div class="post-actions">'+tools+'</div>':'')+'</article><section class="post-discussion"><h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+composer+'</section><div class="post-bottom">'+link('/board/'+b.slug,'목록','btn secondary')+'</div>');
+ return page(c,p.title,'<article class="post-article"><div class="post-meta"><strong>'+authorLink(p)+'</strong><span class="post-date">'+fmtDate(p.created_at)+'</span>'+(showViews?'<span>조회 '+e(p.view_count)+'</span>':'')+'</div>'+(p.secret?'<p class="notice">비밀글 · 작성자와 관리자만 열람</p>':'')+extraMarkup(p)+'<div class="post-body'+(p.body_html||archiveSource&&archiveSource.source_format!=='text'?' rich-body':'')+'">'+(archiveSource?await renderArchivePresentation(p,archiveMedia,archiveSource):renderBody(p,imageScope))+'</div>'+(attachments?'<section class="attachment-panel">'+attachments+'</section>':'')+interactionSection(c,b,p,url,interaction)+(tools?'<div class="post-actions">'+tools+'</div>':'')+'</article><section class="post-discussion"><h2 id="comments">댓글 ('+e(p.comment_count??0)+')</h2>'+list+commentNav+composer+'</section>'+postBottom(b.slug,p.previous_id,p.next_id));
 });
 async function historicalEdit(c:C,b:Board,p:Post){
  const [items,media,sources]=await readBundle<[PostImageRow,ArchiveMediaRow,LegacySourceBody]>(c,[
@@ -834,13 +834,15 @@ app.get('/account/points',async c=>{
 
 function interactionSection(c:C,b:Board,p:Post,url:string,state:{reaction:number|null;saved:number}|null){
  const v=viewer(c),eligible=!!v&&v.id!==p.author_id&&!p.secret;
+ const control=(label:string)=>'<button type="submit" class="btn secondary">'+e(label)+'</button>';
+ const status=(label:string)=>'<span class="btn secondary post-interaction-status">'+e(label)+'</span>';
  let body='';
  if(!p.secret){
-  if(b.good_enabled)body+=eligible&&!state?.reaction?form(url+'/reaction',token(c),'<input type="hidden" name="kind" value="1">'+button('추천 '+p.good_count)):'<span class="muted">추천 '+p.good_count+'</span>';
-  if(b.bad_enabled)body+=eligible&&!state?.reaction?form(url+'/reaction',token(c),'<input type="hidden" name="kind" value="-1">'+button('비추천 '+p.bad_count)):'<span class="muted">비추천 '+p.bad_count+'</span>';
+  if(b.good_enabled)body+=eligible&&!state?.reaction?form(url+'/reaction',token(c),'<input type="hidden" name="kind" value="1">'+control('추천 '+p.good_count)):status('추천 '+p.good_count);
+  if(b.bad_enabled)body+=eligible&&!state?.reaction?form(url+'/reaction',token(c),'<input type="hidden" name="kind" value="-1">'+control('비추천 '+p.bad_count)):status('비추천 '+p.bad_count);
   if(state?.reaction)body+='<span class="muted">'+(state.reaction===1?'추천 완료':'비추천 완료')+'</span>';
  }
- if(v&&(b.scrap_enabled||state?.saved))body+=form(url+'/scrap',token(c),'<input type="hidden" name="action" value="'+(state?.saved?'remove':'add')+'">'+button(state?.saved?'스크랩 해제':'스크랩'));
+ if(v&&(b.scrap_enabled||state?.saved))body+=form(url+'/scrap',token(c),'<input type="hidden" name="action" value="'+(state?.saved?'remove':'add')+'">'+control(state?.saved?'스크랩 해제':'스크랩'));
  return body?'<div class="inline post-interactions">'+body+'</div>':'';
 }
 app.post('/board/:slug/post/:id/reaction',async c=>{
