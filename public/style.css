@@ -480,9 +480,8 @@ html[data-ui="public"] .directory-item:hover{color:var(--cb-cyan);background:var
 .board-description{margin:-4px 0 14px;font-size:13px}
 .board-total{margin:-4px 0 14px;font-size:13px;font-variant-numeric:tabular-nums}
 .board-total strong{color:var(--cb-text);font-weight:750}
-.board-categories{display:flex;align-items:center;gap:5px;overflow-x:auto;scrollbar-width:thin;margin-bottom:12px;padding-bottom:3px}
-.board-categories a{display:block;flex:0 0 auto;border:1px solid var(--cb-line);border-radius:4px;padding:6px 13px;color:var(--cb-muted);font-size:13px}
-.board-categories a.active{color:var(--cb-cyan);border-color:var(--cb-accent);background:var(--cb-selected);font-weight:650}
+.board-categories{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px;padding-bottom:3px}
+.board-categories a.btn{white-space:nowrap}
 .board-list-bar{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;margin:8px 0}
 .board-sort{display:flex;align-items:center;gap:7px;flex-wrap:wrap;overflow:visible}
 .board-sort a.btn{white-space:nowrap}
@@ -617,9 +616,7 @@ html[data-ui="public"] [data-page-kind="auth"]>a.btn{margin:5px 4px 5px 0}
 .member-summary p{color:var(--cb-muted);font-size:12px;margin:4px 0}
 .member-summary a{font-size:12px}
 .message-navigation{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 14px;border-bottom:1px solid var(--cb-line)}
-.message-navigation nav{display:flex;gap:12px}
-.message-navigation nav a{color:var(--cb-muted);font-size:14px;padding:10px 2px;border-bottom:2px solid transparent;white-space:nowrap}
-.message-navigation nav a.active{color:var(--cb-cyan);border-color:var(--cb-cyan);font-weight:700}
+.message-navigation nav{display:flex;gap:7px}
 .auth-links{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 15px;margin:16px 0;font-size:13px}
 .auth-links a{color:var(--cb-muted)}
 .auth-links a:hover{color:var(--cb-cyan)}
@@ -787,8 +784,7 @@ html[data-ui="public"] .community-table .pinned-row td{background:color-mix(in s
  html[data-ui="public"] .community-table[data-table="board"] td[data-column="3"]{grid-column:2;grid-row:3;justify-self:start}
  html[data-ui="public"] .community-table[data-table="board"] td[data-column="4"]{grid-column:3;grid-row:3}
 }
-html[data-ui="public"] .board-categories a{border:1.5px solid var(--cb-line-strong);border-radius:10px;font-weight:650}
-html[data-ui="public"] .board-categories a.active,html[data-ui="public"] .pagination :is(strong,a.active){background:var(--cb-primary);color:var(--cb-primary-text);border-color:var(--cb-outline)}
+html[data-ui="public"] .pagination :is(strong,a.active){background:var(--cb-primary);color:var(--cb-primary-text);border-color:var(--cb-outline)}
 html[data-ui="public"] .pagination :is(a,strong){border-radius:8px}
 html[data-ui="public"] :is(.attachment-panel,.post-discussion>form,[data-draft-tools],.member-summary,.popular-search,[data-page-kind="search"]>form){border:1.5px solid var(--cb-line-strong);border-radius:12px}
 html[data-ui="public"] .compose-attachments{border:1.5px solid var(--cb-line-strong);border-radius:12px;padding:14px;background:var(--cb-card)}
@@ -912,7 +908,7 @@ html[data-ui="public"] .dcwx-brand{display:block;width:100%;height:auto;max-widt
  html[data-ui="public"] .community-table[data-table="board"] tr:has(.board-row-select) td[data-column="4"]{grid-column:4}
  html[data-ui="public"] .community-table[data-table="board"] td[colspan]{grid-column:1/-1}
  html[data-ui="public"] .board-categories{flex-wrap:wrap;overflow:visible;gap:6px}
- html[data-ui="public"] .board-categories a{padding:7px 10px}
+ html[data-ui="public"] .board-categories a.btn{min-height:40px;padding:7px 10px;font-size:12px}
  html[data-ui="public"] .board-list-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
  html[data-ui="public"] .board-sort{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;width:100%}
  html[data-ui="public"] .board-sort a.btn{min-width:0;min-height:40px;justify-content:center;padding-inline:4px;font-size:12px}
@@ -951,6 +947,22 @@ html[data-ui="public"] .dcwx-brand{display:block;width:100%;height:auto;max-widt
 .attachment-list td[data-attachment="manage"]{text-align:right}
 .attachment-list td[data-attachment="manage"] form{display:flex;justify-content:flex-end;margin:0;padding:0;border:0;background:none}
 .attachment-list td[data-attachment="manage"] button{font-size:12px;min-height:34px;padding:5px 10px;white-space:nowrap;margin:0}
+.social-signin-actions{display:grid;gap:9px;width:100%;margin:14px 0 0}
+.social-signin-actions>form{margin:0;padding:0;background:transparent;border:0;box-shadow:none}
+.social-signin-actions .btn{width:100%;min-height:42px}
+/* Standard Google brand colors and icon, intentionally independent of the
+   CloudBoard yellow button palette. No external fonts or SDK requests. */
+html[data-ui="public"] main .btn.google-signin:not(.tox *){
+ display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:42px;
+ padding:9px 12px;border:1px solid #747775;border-radius:10px;background:#fff;color:#1f1f1f;
+ font-family:"Google Sans","Segoe UI","Malgun Gothic",sans-serif;font-size:14px;font-weight:500;line-height:20px;box-shadow:none
+}
+html[data-ui="public"][data-mode="dark"] main .btn.google-signin:not(.tox *){background:#131314;color:#e3e3e3;border-color:#8e918f}
+html[data-ui="public"] main .btn.google-signin:hover{background:#f2f2f2}
+html[data-ui="public"][data-mode="dark"] main .btn.google-signin:hover{background:#252527}
+html[data-ui="public"] main .btn.google-signin:active:not(:disabled){box-shadow:none}
+.google-signin-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 22px;width:22px;height:22px;background:#fff;border-radius:3px}
+.google-signin-icon img{display:block;width:18px;height:18px;object-fit:contain}
 @media(max-width:640px){
  .attachment-panel{min-width:0;padding:10px}
  .table-wrap.attachment-list{overflow:visible}

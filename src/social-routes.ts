@@ -52,11 +52,19 @@ const guardArgs=(x:OAuthEntry)=>[oauthSettingKey(x.provider),x.stored??''];
 const signupCookie='cb_social_signup';
 const signupPath=(p:OAuthProvider)=>auth(p)+'/signup';
 const memberCookie=(c:C,token:string)=>{setCookie(c,'cb_session',token,safeCookie(c));setCookie(c,'cb_csrf',randomToken(),safeCookie(c));};
+// Google supplied standard gradient G; preserve the existing POST/CSRF and
+// challenge routes. The other providers retain the normal secondary style.
+export function socialSignInControl(provider:OAuthProvider,submit:boolean){
+ const label=e(OAUTH_LABELS[provider]+' 로그인'),google=provider==='google';
+ const content=(google?'<span class="google-signin-icon"><img src="/google-signin-g.png?v=1" width="18" height="18" alt="" aria-hidden="true"></span>':'')+'<span>'+label+'</span>';
+ const cls='btn '+(google?'google-signin':'secondary');
+ return submit?'<button type="submit" class="'+cls+'">'+content+'</button>':'<a class="'+cls+'" href="'+auth(provider)+'">'+content+'</a>';
+}
 export async function socialLoginLinks(c:C){
  if(uid(c))return '';
  const rows=await entries(c);
- const links=rows.filter(x=>x.mode==='ready').map(x=>challengeMode(c.env)==='off'?form(auth(x.provider),csrf(c),button(OAUTH_LABELS[x.provider]+' 로그인')):link(auth(x.provider),OAUTH_LABELS[x.provider]+' 로그인','btn secondary')).join('');
- return links?'<div class="inline">'+links+'</div>':'';
+ const links=rows.filter(x=>x.mode==='ready').map(x=>challengeMode(c.env)==='off'?form(auth(x.provider),csrf(c),socialSignInControl(x.provider,true)):socialSignInControl(x.provider,false)).join('');
+ return links?'<div class="social-signin-actions">'+links+'</div>':'';
 }
 export function oauthAdminCard(x:OAuthEntry,siteOrigin:string,csrfToken:string,keyReady:boolean){
  const p=x.provider,name=OAUTH_LABELS[p],idLabel=p==='kakao'?'REST API 키 (Client ID)':'Client ID';
@@ -148,7 +156,7 @@ export function mountSocialRoutes(app:Hono<{Bindings:Bindings;Variables:Vars}>,{
   app.get(path,async c=>{
    if(uid(c)||!await ready(c,p))return error(c,'소셜 로그인을 이용할 수 없습니다.',403);
    formHeaders(c);
-   return page(c,OAUTH_LABELS[p]+' 로그인',failureNotice(c,'로그인을 완료하지 못했습니다. 다시 시도해 주세요.')+form(path,csrf(c),challengeMarkup(c.env,'login')+button(OAUTH_LABELS[p]+' 로그인'))+link('/login','비밀번호 로그인','btn secondary'));
+   return page(c,OAUTH_LABELS[p]+' 로그인',failureNotice(c,'로그인을 완료하지 못했습니다. 다시 시도해 주세요.')+form(path,csrf(c),challengeMarkup(c.env,'login')+socialSignInControl(p,true))+link('/login','비밀번호 로그인','btn secondary'));
   });
   app.post(path,async c=>{
    const x=await ready(c,p);if(!x||uid(c))return error(c,'소셜 로그인을 이용할 수 없습니다.',403);

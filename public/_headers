@@ -4,6 +4,12 @@
 /dcwx-brand.svg
   Cache-Control: public, max-age=300, must-revalidate
   X-Content-Type-Options: nosniff
+/dcwx-brand-poster.svg
+  Cache-Control: public, max-age=300, must-revalidate
+  X-Content-Type-Options: nosniff
+/google-signin-g.png
+  Cache-Control: public, max-age=300, must-revalidate
+  X-Content-Type-Options: nosniff
 /admin.css
   Cache-Control: public, max-age=300, must-revalidate
   X-Content-Type-Options: nosniff

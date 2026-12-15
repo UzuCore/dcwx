@@ -10,7 +10,12 @@ export async function createRelayScene(svgText,scale=2){
  const xml=new XMLSerializer(),svg=new DOMParser().parseFromString(svgText,'image/svg+xml').documentElement;
  const nodes=[...svg.children].filter(n=>n.localName!=='title');
  if(svg.getAttribute('viewBox')!=='14 8 544 179'||nodes.length!==5)throw Error('Unexpected original SVG structure');
- const circuitArtwork=nodes.slice(1,3).map(n=>n.cloneNode(true));for(const n of circuitArtwork)n.querySelectorAll('rect').forEach(r=>r.remove());
+ // Preserve every original line, node, and chip as one continuous curved
+ // face. A single closed shell avoids doubled outlines and the old seam gap.
+ const seam=nodes[0].cloneNode(true);
+ seam.querySelector('path[fill="#fffaf2"]').remove();
+ seam.querySelector('path[fill="none"]').setAttribute('d','M109 48V170');
+ const circuitArtwork=[seam,...nodes.slice(1,3)];
 const XY=(x,y)=>[x-109,110-y],V=(x,y,z=0)=>new THREE.Vector3(...XY(x,y),z);
 const ink='#191815',cream='#fffaf2',gold='#ffda49';
 const inkMat=new THREE.MeshBasicMaterial({color:ink,toneMapped:false});
@@ -21,23 +26,20 @@ function illustratedMaterial(color,amount){
  return new THREE.ShaderMaterial({
   uniforms:{baseColor:{value:new THREE.Color(color)},shade:{value:amount}},
   vertexShader:'varying vec3 nView;void main(){nView=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader:'uniform vec3 baseColor;uniform float shade;varying vec3 nView;void main(){vec3 n=normalize(nView);float k=smoothstep(-.5,.95,dot(n,normalize(vec3(-.45,.65,1.))));vec3 tint=mix(vec3(1.,.97,.92),vec3(1.),k);gl_FragColor=vec4(baseColor*(1.-shade*(1.-k))*tint,1.); \n#include <colorspace_fragment>\n}',
+  fragmentShader:'uniform vec3 baseColor;uniform float shade;varying vec3 nView;void main(){vec3 n=normalize(nView);float face=smoothstep(.05,.96,n.z);float light=smoothstep(-.5,.85,dot(n,normalize(vec3(-.35,.5,1.))));float k=max(face,.68*light);gl_FragColor=vec4(baseColor*(1.-shade*(1.-k)),1.); \n#include <colorspace_fragment>\n}',
   toneMapped:false
  });
 }
-const goldMat=illustratedMaterial(gold,.28);
-const shellMat=illustratedMaterial(cream,.48);
-const lightMat=new THREE.MeshBasicMaterial({color:'#ffe367',toneMapped:false}),warmMat=new THREE.MeshBasicMaterial({color:'#ffb52e',toneMapped:false});
+const shellMat=illustratedMaterial(cream,.27);
+const lightMat=new THREE.MeshBasicMaterial({color:gold,toneMapped:false}),warmMat=new THREE.MeshBasicMaterial({color:'#fff2aa',toneMapped:false});
 
 function shape(start,curves){
  const s=new THREE.Shape();s.moveTo(...XY(...start));
  for(const c of curves){if(c.length===2)s.lineTo(...XY(...c));else s.bezierCurveTo(...XY(c[0],c[1]),...XY(c[2],c[3]),...XY(c[4],c[5]))}
  s.closePath();return s;
 }
-const leftShape=shape([109,48],[[94,31,70,35,56,52],[41,53,29,66,29,82],[17,92,14,111,24,127],[19,143,30,160,48,163],[60,185,91,188,109,170],[109,48]]);
-const rightShape=shape([109,48],[[109,170],[124,188,157,185,171,164],[190,158,201,141,194,126],[204,111,198,92,187,82],[187,66,175,53,162,52],[149,34,124,33,109,48]]);
-// Inflate the original left/right Bezier outlines, rather than extrude a flat badge.
-const profiles=[leftShape,rightShape].map((shape,i)=>({center:new THREE.Vector2(i?42:-42,0),outline:shape.getPoints(36),side:i}));
+const originalShape=shape([109,48],[[94,31,70,35,56,52],[41,53,29,66,29,82],[17,92,14,111,24,127],[19,143,30,160,48,163],[60,185,91,188,109,170],[124,188,157,185,171,164],[190,158,201,141,194,126],[204,111,198,92,187,82],[187,66,175,53,162,52],[149,34,124,33,109,48]]);
+const profile={center:new THREE.Vector2(0,0),outline:originalShape.getPoints(48)};
 function radiusAt(profile,a){
  const dx=cos(a),dy=sin(a),o=profile.center,p=profile.outline;let best=Infinity;
  for(let k=0;k<p.length;k++){
@@ -49,24 +51,26 @@ function radiusAt(profile,a){
  if(!Number.isFinite(best))throw Error('Original brain outline is not radially closed');
  return best;
 }
-function sculptDepth(a,r,y,front){
- // Broad, gentle lobes, no anatomical or photographic texture.
- return (front?46:39)*(1+r*(.055*cos(3*a+.5)+.07*cos((y+5)*.085)));
+function sculptDepth(x,r,y,front){
+ // A shallow longitudinal groove joins both rounded lobes; all original
+ // artwork is carried continuously across it, including the core bridge.
+ const groove=Math.exp(-Math.pow(x/15,2));
+ return (front?51:41)*(1-(front?.17:.12)*groove)*(1+.018*r*cos((y+5)*.085));
 }
-function surfaceZ(side,x,y){
- const profile=profiles[side],dx=x-profile.center.x,dy=y-profile.center.y,a=Math.atan2(dy,dx),r=clamp(Math.hypot(dx,dy)/radiusAt(profile,a),0,.999999);
- return Math.sqrt(Math.max(0,1-r*r))*sculptDepth(a,r,y,true);
+function surfaceZ(x,y){
+ const a=Math.atan2(y,x),r=clamp(Math.hypot(x,y)/radiusAt(profile,a),0,.999999);
+ return Math.sqrt(Math.max(0,1-r*r))*sculptDepth(x,r,y,true);
 }
-function volumeGeometry(side,frontOnly=false){
- const profile=profiles[side],o=profile.center,segments=100,half=28,steps=frontOnly?half:2*half,positions=[],uv=[],ix=[],radii=Array.from({length:segments},(_,k)=>radiusAt(profile,k*TAU/segments)),fx=side?109:14,fw=side?98:95;
- function vert(x,y,z){positions.push(x,y,z+(frontOnly?.65:0));uv.push((x+109-fx)/fw,(77+y)/179)}
- vert(o.x,o.y,46);
+function volumeGeometry(frontOnly=false){
+ const o=profile.center,segments=160,half=40,steps=frontOnly?half:2*half,positions=[],uv=[],ix=[],radii=Array.from({length:segments},(_,k)=>radiusAt(profile,k*TAU/segments));
+ function vert(x,y,z){positions.push(x,y,z+(frontOnly?.6:0));uv.push((x+95)/193,(77+y)/179)}
+ vert(o.x,o.y,sculptDepth(0,0,0,true));
  for(let j=1;j<=steps;j++){
   if(j===2*half)break;
   const theta=Math.PI*j/(2*half),r=sin(theta),c=cos(theta);
   for(let k=0;k<segments;k++){
-   const a=k*TAU/segments,x=o.x+r*radii[k]*cos(a),y=o.y+r*radii[k]*sin(a);
-   vert(x,y,c*sculptDepth(a,r,y,c>=0));
+   const a=k*TAU/segments,x=r*radii[k]*cos(a),y=r*radii[k]*sin(a);
+   vert(x,y,c*sculptDepth(x,r,y,c>=0));
   }
  }
  const ring=(j,k)=>1+(j-1)*segments+((k+segments)%segments);
@@ -76,22 +80,15 @@ function volumeGeometry(side,frontOnly=false){
   const a=ring(j,k),b=ring(j+1,k),c=ring(j+1,k+1),d=ring(j,k+1);ix.push(a,b,c,a,c,d);
  }
  if(!frontOnly){
-  const pole=positions.length/3;vert(o.x,o.y,-39);
+  const pole=positions.length/3;vert(o.x,o.y,-sculptDepth(0,0,0,false));
   for(let k=0;k<segments;k++)ix.push(ring(last,k),pole,ring(last,k+1));
  }
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(ix);g.computeVertexNormals();g.computeBoundingBox();return g;
 }
 function inkHull(g){
  const hull=g.clone(),pos=hull.attributes.position,n=hull.attributes.normal;
- for(let i=0;i<pos.count;i++)pos.setXYZ(i,pos.getX(i)+2.15*n.getX(i),pos.getY(i)+2.15*n.getY(i),pos.getZ(i)+2.15*n.getZ(i));
+ for(let i=0;i<pos.count;i++)pos.setXYZ(i,pos.getX(i)+2.5*n.getX(i),pos.getY(i)+2.5*n.getY(i),pos.getZ(i)+2.5*n.getZ(i));
  pos.needsUpdate=true;hull.computeBoundingBox();return hull;
-}
-function roundRect(w,h,r){
- const s=new THREE.Shape(),x=-w/2,y=-h/2;
- s.moveTo(x+r,y);s.lineTo(x+w-r,y);s.quadraticCurveTo(x+w,y,x+w,y+r);s.lineTo(x+w,y+h-r);s.quadraticCurveTo(x+w,y+h,x+w-r,y+h);s.lineTo(x+r,y+h);s.quadraticCurveTo(x,y+h,x,y+h-r);s.lineTo(x,y+r);s.quadraticCurveTo(x,y,x+r,y);return s;
-}
-function extruded(s,depth,bevel){
- return new THREE.ExtrudeGeometry(s,{depth,bevelEnabled:bevel>0,bevelThickness:bevel,bevelSize:bevel,bevelSegments:3,curveSegments:15,steps:1});
 }
 function mesh(geo,material,parent){const m=new THREE.Mesh(geo,material);if(parent)parent.add(m);return m}
 function texture(parts,x,y,w,h){
@@ -113,29 +110,13 @@ function joined(geos,material,parent){
  if(!geos.length)return null;const g=mergeGeometries(geos,false);for(const x of geos)x.dispose();if(!g)throw Error('3D geometry merge failed');return mesh(g,material,parent);
 }
 
-// Curved core faces follow the actual brain surface; the original chip dimensions and colors stay intact.
-function curvedChip(side,w,h,r,depth,bevel,cx,cy,baseZ,offset){
- const g=extruded(roundRect(w,h,r),depth,bevel),pos=g.attributes.position;
- for(let i=0;i<pos.count;i++){
-  const x=pos.getX(i),y=pos.getY(i);
-  pos.setZ(i,pos.getZ(i)+offset+surfaceZ(side,cx+x,cy+y)-baseZ);
- }
- pos.needsUpdate=true;g.computeVertexNormals();g.computeBoundingBox();return g;
-}
-function makeHalf(i,tex){
- const group=new THREE.Group();brain.add(group);
- const shell=new THREE.Group();group.add(shell);
- const geo=volumeGeometry(i),body=mesh(geo,shellMat,shell);body.name='rounded-original-hemisphere-'+i;
- mesh(inkHull(geo),outlineMat,shell);
- // Exact original circuit SVG, UV-mapped onto the curved surface, not a flat decal.
- const circuit=new THREE.Group();group.add(circuit);
- const circuitMesh=mesh(volumeGeometry(i,true),new THREE.MeshBasicMaterial({map:tex,transparent:true,alphaTest:.025,depthWrite:false,toneMapped:false}),circuit);circuitMesh.renderOrder=2;
- const core=new THREE.Group();group.add(core);
- const [cx,cy]=XY(i?133:86,111),baseZ=surfaceZ(i,cx,cy);
- const coreBase=new THREE.Vector3(cx,cy,baseZ);core.position.copy(coreBase);
- mesh(curvedChip(i,38.4,34.4,9.2,3.5,.65,cx,cy,baseZ,-.5),inkMat,core);
- const chip=mesh(curvedChip(i,31.8,27.8,6.2,1.1,.25,cx,cy,baseZ,3.5),goldMat,core);
- return {group,shell,body,circuit,core,coreBase,chip};
+function makeBrain(tex){
+ const geo=volumeGeometry(),body=mesh(geo,shellMat,brain);body.name='continuous-rounded-brain';
+ mesh(inkHull(geo),outlineMat,brain);
+ // Exact SVG artwork, including both gold core faces and the central bridge,
+ // mapped as a single image. No discontinuities between hemispheres.
+ const face=mesh(volumeGeometry(true),new THREE.MeshBasicMaterial({map:tex,transparent:true,alphaTest:.025,depthWrite:false,toneMapped:false}),brain);face.renderOrder=2;
+ return body;
 }
 function ray(a,b){
  const group=new THREE.Group(),pa=V(...a),pb=V(...b),center=pa.clone().add(pb).multiplyScalar(.5);group.position.copy(center);group.position.z=7;
@@ -143,7 +124,7 @@ function ray(a,b){
  joined([rod(a0,b0,2.4),sphereGeo(a0,2.4),sphereGeo(b0,2.4)],inkMat,group);brain.add(group);return {group,base:group.position.clone()};
 }
 function tracePoint(x,y,z=2.5){
- const side=x<109?0:1,[px,py]=XY(x,y);return new THREE.Vector3(px,py,surfaceZ(side,px,py)+z);
+ const [px,py]=XY(x,y);return new THREE.Vector3(px,py,surfaceZ(px,py)+z);
 }
 const relayTracks=[...blackPaths.filter(p=>p.length===2&&p.every(([x])=>(x<109)===(p[0][0]<109))),grayPaths[0],grayPaths[3]].slice(0,11).map(path=>{
  const pts=[];
@@ -155,7 +136,7 @@ const relayTracks=[...blackPaths.filter(p=>p.length===2&&p.every(([x])=>(x<109)=
 const jump=new THREE.QuadraticBezierCurve3(tracePoint(86,111,7),V(109,80,86),tracePoint(133,111,7));
 
 
- const [l,r]=await Promise.all([texture(circuitArtwork,14,8,95,179),texture(circuitArtwork,109,8,98,179)]);
+ const artwork=await texture(circuitArtwork,14,8,193,179);
  const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true,powerPreference:'low-power'});
  renderer.setClearColor(0,0);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.NoToneMapping;renderer.setPixelRatio(1);
  renderer.setSize(RELAY_VIEWBOX.width*scale,RELAY_VIEWBOX.height*scale,false);
@@ -164,7 +145,7 @@ const jump=new THREE.QuadraticBezierCurve3(tracePoint(86,111,7),V(109,80,86),tra
  // 193 source units are rendered; the yellow wordmark begins at x=207.
  const camera=new THREE.OrthographicCamera(-95,98,102,-77,.1,1000);camera.position.set(0,0,500);
  const brain=new THREE.Group();scene.add(brain);
- const halves=[makeHalf(0,l),makeHalf(1,r)];
+ const body=makeBrain(artwork);
  ray([101,29],[94,21]);ray([116,26],[116,13]);ray([131,29],[138,21]);
  const relay=[...relayTracks,jump].map((_,i)=>mesh(new THREE.SphereGeometry(i===relayTracks.length?3.7:2.65,12,8),i%3===0?warmMat:lightMat,brain));
  let disposed=false;
@@ -178,8 +159,9 @@ const jump=new THREE.QuadraticBezierCurve3(tracePoint(86,111,7),V(109,80,86),tra
  function draw(phase){
   if(disposed||renderer.getContext().isContextLost())throw Error('Logo graphics context lost');
   const p=((phase%1)+1)%1,a=TAU*p,b=sin(a);
-  // The original V4 neural relay motion, unchanged.
-  brain.rotation.set(.12*b,.18*sin(a+.5),0);
+  // Start straight on, matching the first-frame poster exactly. The subtle
+  // tilt and curved-surface signal travel preserve the selected relay motion.
+  brain.rotation.set(.12*b,.18*b,0);
   for(let j=0;j<relay.length;j++){
    const q=(p*2+j*.123)%1,curve=j===relayTracks.length?jump:relayTracks[j],m=relay[j];
    curve.getPoint(q,m.position);m.scale.setScalar(.25+.85*sin(Math.PI*q));if(j===relayTracks.length)m.scale.multiplyScalar(1.15);
@@ -193,7 +175,7 @@ const jump=new THREE.QuadraticBezierCurve3(tracePoint(86,111,7),V(109,80,86),tra
   scene.traverse(n=>{if(n.geometry)geometries.add(n.geometry);if(n.material)materials.add(n.material)});
   for(const g of geometries)g.dispose();
   for(const m of materials)m.dispose();
-  l.dispose();r.dispose();renderer.dispose();renderer.forceContextLoss();
+  artwork.dispose();renderer.dispose();renderer.forceContextLoss();
  }
- return {canvas:renderer.domElement,draw,resize,dispose,periodMs:RELAY_PERIOD_MS,revision:THREE.REVISION,depths:halves.map(h=>{const b=h.body.geometry.boundingBox;return b.max.z-b.min.z})};
+ return {canvas:renderer.domElement,draw,resize,dispose,periodMs:RELAY_PERIOD_MS,revision:THREE.REVISION,depths:[body.geometry.boundingBox.max.z-body.geometry.boundingBox.min.z]};
 }

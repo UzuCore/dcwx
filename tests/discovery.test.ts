@@ -26,7 +26,7 @@ test('signed-in header embeds only the validated own avatar with stable dimensio
 
 test('selected DCWX logo preserves the site-name setting and admin layout',()=>{
  const home=layout('Home','',null,'token','DCWX',[]);
- assert.ok(home.includes('<a href="/" class="brand"><span class="brand-art" data-brand-relay><img class="dcwx-brand" src="/dcwx-brand.svg?v=1"'));
+ assert.ok(home.includes('<a href="/" class="brand"><span class="brand-art" data-brand-relay data-brand-source="/dcwx-brand.svg?v=1"><img class="dcwx-brand" src="/dcwx-brand-poster.svg?v=1"'));
  assert.ok(home.includes('data-brand-motion-toggle hidden')&&!home.includes('<canvas class="dcwx-relay"'));
  assert.ok(home.includes('alt="DCWX"'));
  assert.ok(!home.includes('class="header-search"')&&home.includes('href="/search"'));
@@ -36,14 +36,14 @@ test('selected DCWX logo preserves the site-name setting and admin layout',()=>{
  assert.ok(!admin.includes('class="dcwx-brand"')&&!admin.includes('data-brand-motion-toggle')&&admin.includes('class="brand-mark"'));
 });
 test('immutable asset manifest accepts only exact same-origin public fingerprints',()=>{
- const h='1'.repeat(24),paths={style:'/cb-static/style-'+h+'.css',admin:'/cb-static/admin-'+h+'.css',appearance:'/cb-static/appearance-'+h+'.js',brand:'/cb-static/dcwx-brand-'+h+'.svg',crowd:'/cb-static/crowd-'+h+'.js'};
+ const h='1'.repeat(24),paths={style:'/cb-static/style-'+h+'.css',admin:'/cb-static/admin-'+h+'.css',appearance:'/cb-static/appearance-'+h+'.js',brand:'/cb-static/dcwx-brand-'+h+'.svg',poster:'/cb-static/dcwx-brand-poster-'+h+'.svg',crowd:'/cb-static/crowd-'+h+'.js'};
  assert.deepEqual(pageAssets(JSON.stringify(paths)),paths);
  for(const key of Object.keys(paths))assert.deepEqual(pageAssets(JSON.stringify({...paths,[key]:'https://example.invalid/x'})),pageAssetFallbacks);
  assert.deepEqual(pageAssets('null'),pageAssetFallbacks);assert.deepEqual(pageAssets('bad'),pageAssetFallbacks);
  for(const key of Object.keys(paths) as (keyof typeof paths)[])assert.equal(stalePageAsset(paths[key]),pageAssetFallbacks[key]);
  assert.equal(stalePageAsset('/cb-static/private-'+h+'.js'),null);assert.equal(stalePageAsset('/cb-static/style-'+h+'.css/evil'),null);
  const html=layout('Home','',null,'token','DCWX',[],false,'/',false,[],pageAssets(JSON.stringify(paths)));
- for(const key of ['style','appearance','brand','crowd'] as const)assert.ok(html.includes(paths[key]));
+ for(const key of ['style','appearance','brand','poster','crowd'] as const)assert.ok(html.includes(paths[key]));
  assert.ok(!html.includes(paths.admin)&&html.includes('rel="icon"'));
 });
 test('photo read uses canonical base64 only and preserves exact raster data',()=>{

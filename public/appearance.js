@@ -18,7 +18,8 @@
  };
  // Read before stylesheets and first paint.
  set(read());
- // The exact original SVG remains visible until the first successful frame.
+ // A static first-frame poster (same 3D geometry and palette) is visible
+ // from first paint, until the first successful identical WebGL frame.
  // The logo and background use one lazily loaded Three.js module.
  function brandRelay(){
   const art=document.querySelector('[data-brand-relay]'),image=art?.querySelector('.dcwx-brand'),control=document.querySelector('[data-brand-motion-toggle]');
@@ -29,7 +30,7 @@
   const eligible=()=>alive&&!failed&&!paused&&!motion.matches&&visible&&!document.hidden;
   const stop=()=>{if(frame)cancelAnimationFrame(frame);frame=0;lastTick=0;lastDraw=0};
   function release(){
-   generation++;stop();delete art.dataset.brandState;
+   generation++;stop();phase=0;delete art.dataset.brandState;
    if(scene){const old=scene;scene=null;old.canvas.removeEventListener('webglcontextlost',lost);old.canvas.remove();try{old.dispose()}catch{}}
   }
   function fail(){failed=true;release();control.hidden=true}
@@ -54,7 +55,7 @@
     // Rewritten at build time to the same immutable URL as crowd.js.
     const modulePath='/crowd-3d.js?v=9';
     modulePromise??=import(modulePath).catch(error=>modulePath.startsWith('/cb-static/')?import('/crowd-3d.js?v=9'):Promise.reject(error));
-    svgPromise??=fetch(image.src,{credentials:'same-origin',cache:'force-cache'}).then(async response=>{
+    svgPromise??=fetch(art.dataset.brandSource||image.src,{credentials:'same-origin',cache:'force-cache'}).then(async response=>{
      if(!response.ok||!response.headers.get('content-type')?.includes('image/svg+xml'))throw Error('Logo asset unavailable');
      const svg=await response.text();if(svg.length>16384)throw Error('Unexpected logo asset size');return svg;
     });
@@ -64,7 +65,7 @@
     if(ticket!==generation||!eligible()){created.dispose();return}
     scene=created;
     const canvas=scene.canvas;canvas.className='dcwx-relay';canvas.setAttribute('aria-hidden','true');canvas.addEventListener('webglcontextlost',lost);
-    resize();scene.draw(phase/scene.periodMs);
+    resize();scene.draw(0);
     art.append(canvas);art.dataset.brandState='ready';start();
    }catch{if(ticket===generation)fail()}
    finally{pending=false;if(!scene&&eligible())refresh()}

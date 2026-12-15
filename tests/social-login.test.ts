@@ -8,13 +8,27 @@ import {profilePhoto} from './fixtures/profile-photo.mjs';
 import {getCookie} from 'hono/cookie';
 import {encryptOAuthConfig,decryptOAuthConfig,oauthEntries,oauthSettingKey,saveOAuthConfigSql,credentialShape,type OAuthCredentials,type OAuthProvider} from '../src/oauth-config.ts';
 import {beginProvider,exchangeProvider,providerIdentity,providerClientHash} from '../src/oauth-providers.ts';
-import {oauthAdminCard,mountSocialRoutes} from '../src/social-routes.ts';
+import {oauthAdminCard,mountSocialRoutes,socialSignInControl} from '../src/social-routes.ts';
 import type {Bindings,Vars} from '../src/index.ts';
 import {settingsSql} from '../src/page-data.ts';
 import {adminGoogleEmailHash,adminIdentityHash,socialAdminSql,adminLinkStatusSql,adminLinkStartSql,consumeAdminLinkSql,createAdminLinkSql,adminSocialSessionSql,unlinkAdminSocialSql,type SocialAdmin} from '../src/social-login.ts';
 import {socialMode,socialClientHash,beginGoogle,flowSecrets,base64url,verifyGoogleToken,exchangeGoogle,socialMemberSql,identityHash,linkStartSql,loginStartSql,consumeSocialSql,createSocialLinkSql,socialSessionSql,socialLinkStatusSql,unlinkSocialSql,pruneSocialSql} from '../src/social-login.ts';
 
 const origin='http://127.0.0.1:8794',client='1234567890-fixture.apps.googleusercontent.com';
+test('Google sign-in preserves both submit and challenge link flows with a local brand icon',()=>{
+ const submit=socialSignInControl('google',true),link=socialSignInControl('google',false);
+ assert.match(submit,/^<button type="submit" class="btn google-signin">/);
+ assert.match(link,/^<a class="btn google-signin" href="\/auth\/google">/);
+ for(const html of [submit,link]){
+  assert.match(html,/src="\/google-signin-g\.png\?v=1" width="18" height="18" alt="" aria-hidden="true"/);
+  assert.match(html,/Google 로그인/);
+  assert.doesNotMatch(html,/https?:\/\//);
+ }
+ for(const p of ['naver','kakao'] as const){
+  assert.match(socialSignInControl(p,false),new RegExp('class="btn secondary" href="/auth/'+p+'"'));
+  assert.doesNotMatch(socialSignInControl(p,true),/google-signin/);
+ }
+});
 const config={GOOGLE_OAUTH_ENABLED:'1',GOOGLE_CLIENT_ID:client,GOOGLE_CLIENT_SECRET:'fixture-only-not-a-real-key',GOOGLE_OAUTH_ORIGIN:origin};
 const browser='a'.repeat(64),state='b'.repeat(64),clientHash='c'.repeat(64),session='d'.repeat(64),otherSession='e'.repeat(64),subject='f'.repeat(64);
 const time=()=>Math.floor(Date.now()/1000);

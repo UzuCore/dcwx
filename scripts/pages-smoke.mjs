@@ -38,18 +38,20 @@ check('bulk selection script served',(await get('/board-bulk.js?v=2')).status===
 check('public navigation centered with intrinsic scroll width',hashed('style','css').test(home.body)&&/\.public-nav\{[^}]*width:max-content;min-width:100%;[^}]*justify-content:center;/.test(css.body));
 const adminCss=await get('/admin.css?v=1');check('admin-only CSS served',adminCss.status===200&&adminCss.headers.get('content-type')?.includes('text/css')&&adminCss.headers.get('cache-control')?.includes('max-age=300'));
 const brandAsset=await get('/dcwx-brand.svg?v=1');check('selected DCWX brand served as local SVG',brandAsset.status===200&&brandAsset.headers.get('content-type')?.includes('image/svg+xml')&&brandAsset.body.includes('viewBox="14 8 544 179"')&&!brandAsset.body.includes('<script'));
-for(const file of ['style.css','admin.css','appearance.js','dcwx-brand.svg','crowd.js']){
+const poster=await get('/dcwx-brand-poster.svg?v=1');check('matching first-frame 3D poster is a local SVG',poster.status===200&&poster.headers.get('content-type')?.includes('image/svg+xml')&&poster.body.includes('viewBox="14 8 544 179"')&&poster.body.includes('data:image/png;base64,')&&!poster.body.includes('<script'));
+const googleIcon=await get('/google-signin-g.png?v=1');check('official local Google gradient G asset served',googleIcon.status===200&&googleIcon.headers.get('content-type')?.includes('image/png'));
+for(const file of ['style.css','admin.css','appearance.js','dcwx-brand.svg','dcwx-brand-poster.svg','crowd.js']){
  const alias=await get('/'+file),digest=createHash('sha256').update(alias.body).digest('hex').slice(0,24),path='/cb-static/'+file.replace(/\.(css|js|svg)$/,'-'+digest+'.$1'),immutable=await get(path);
  check('exact immutable bytes '+file,alias.status===200&&immutable.status===200&&immutable.body===alias.body&&immutable.headers.get('cache-control')?.includes('max-age=31536000')&&immutable.headers.get('cache-control')?.includes('immutable')&&!alias.headers.get('cache-control')?.includes('immutable'));
  if(['style.css','appearance.js','crowd.js'].includes(file))check('home references exact fingerprint '+file,home.body.includes(path));
 }
 check('explicit favicon avoids missing default request',home.body.includes('<link rel="icon" type="image/svg+xml" href="'));
 const stale=await get('/cb-static/style-'+'0'.repeat(24)+'.css');
-check('stale public hash redirects safely without immutable caching',stale.status===302&&stale.headers.get('location')==='/style.css?v=console-41'&&stale.headers.get('cache-control')?.includes('no-store'));
+check('stale public hash redirects safely without immutable caching',stale.status===302&&stale.headers.get('location')==='/style.css?v=console-42'&&stale.headers.get('cache-control')?.includes('no-store'));
 for(const path of ['/editor.js','/upload.js','/site-popup.js','/appearance.js','/profile-photo.js','/raster-variant.js?v=3','/crowd.js?v=12','/crowd-3d.js?v=7']){const r=await get(path);check('static '+path,r.status===200&&/javascript/.test(r.headers.get('content-type')||''));}
 const controller=await get('/crowd.js?v=12'),fingerprint=controller.body.match(/\/cb-static\/crowd-3d-([a-f0-9]{24})\.js/);
 check('crowd controller references content-addressed module',!!fingerprint);
-const appearance=await get('/appearance.js?v=8');
+const appearance=await get('/appearance.js?v=9');
 check('brand and crowd reference one shared immutable Three.js module',appearance.status===200&&appearance.body.includes(fingerprint[0])&&appearance.body.includes('createRelayScene'));
 const staleThree=await get('/cb-static/crowd-3d-'+'0'.repeat(24)+'.js');
 check('stale shared Three.js asset redirects to compatible alias',staleThree.status===302&&staleThree.headers.get('location')==='/crowd-3d.js?v=9'&&staleThree.headers.get('cache-control')?.includes('no-store'));

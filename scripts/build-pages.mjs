@@ -27,14 +27,14 @@ if(r.status!==0)throw Error('Worker bundle failed');
 const bundles=readdirSync(bundle).filter(f=>f.endsWith('.js'));
 if(bundles.length!==1)throw Error('Unexpected bundled modules: '+bundles.join(','));
 copyFileSync(join(bundle,bundles[0]),join(out,'_worker.js'));
-const assets=['style.css','upload.js','editor.js','compose-files.js','site-popup.js','appearance.js','admin.css','profile-photo.js','raster-variant.js','drafts.js','share.js','crowd.js','board-bulk.js','dcwx-brand.svg'];
+const assets=['style.css','upload.js','editor.js','compose-files.js','site-popup.js','appearance.js','admin.css','profile-photo.js','raster-variant.js','drafts.js','share.js','crowd.js','board-bulk.js','dcwx-brand.svg','dcwx-brand-poster.svg','google-signin-g.png'];
 for(const file of assets)copyFileSync(join('public',file),join(out,file));
 const crowdAsset=await buildCrowd(out);
 assets.push('crowd-3d.js',crowdAsset);
 // Hash final bytes (including the rewritten crowd controller). Do not give
 // immutable headers to mutable aliases or private editor files.
 const pageAssetMap={};
-for(const [key,file] of Object.entries({style:'style.css',admin:'admin.css',appearance:'appearance.js',brand:'dcwx-brand.svg',crowd:'crowd.js'})){
+for(const [key,file] of Object.entries({style:'style.css',admin:'admin.css',appearance:'appearance.js',brand:'dcwx-brand.svg',poster:'dcwx-brand-poster.svg',crowd:'crowd.js'})){
  const bytes=readFileSync(join(out,file)),hash=createHash('sha256').update(bytes).digest('hex').slice(0,24);
  const target='cb-static/'+file.replace(/\.(css|js|svg)$/,'-'+hash+'.$1');
  writeFileSync(join(out,target),bytes);assets.push(target);pageAssetMap[key]='/'+target;

@@ -43,7 +43,7 @@ export function activityTable(rows:ActivityItem[]){
  return table(['게시판','게시글','날짜'],rows.map(r=>[e(r.board_name),link('/board/'+r.slug+'/post/'+(r.post_id??r.id)+(r.post_id?'?comments_after='+Math.max(0,r.id-1)+'#comment-'+r.id:''),r.title)+commentCount(r.comment_count),fmtDate(r.created_at)]),'activity');
 }
 export function latestActivityPage(rows:ActivityItem[],comments:boolean){
- const tabs='<nav class="board-categories" aria-label="최근 활동">'+[['/latest','최근글'],['/latest-comments','최근댓글']].map(([url,label],i)=>'<a href="'+url+'"'+(comments===(i===1)?' class="active" aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>';
+ const tabs='<div class="board-list-bar"><nav class="board-sort" aria-label="최근 활동">'+[['/latest','최근글'],['/latest-comments','최근댓글']].map(([url,label],i)=>'<a href="'+url+'"'+(comments===(i===1)?' class="btn active" aria-current="page"':' class="btn secondary"')+'>'+label+'</a>').join('')+'</nav></div>';
  return tabs+(rows.length?activityTable(rows.slice(0,20)):'<p class="muted">표시할 '+(comments?'댓글':'게시글')+'이 없습니다.</p>');
 }
 // Export only non-secret administrative metadata, one bounded page, no emails or hashes.

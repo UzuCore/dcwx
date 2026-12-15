@@ -33,7 +33,7 @@ await call('Page.enable');await call('Runtime.enable');await call('Network.enabl
  const screenshot=async name=>{const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});if(!remote)writeFileSync('.wrangler/e2e/ui-brand-'+name+'.png',Buffer.from(shot.data,'base64'))};
  await motion('reduce');await width(390);await nav('/');
  await delay(350);
- check('reduced motion starts with original SVG and no 3D network request',await ev(staticLogo)&&sharedRequests().length===0);
+ check('reduced motion starts with the matching 3D poster and no 3D network request',await ev(staticLogo)&&sharedRequests().length===0&&await ev("document.querySelector('.dcwx-brand').complete&&document.querySelector('.dcwx-brand').naturalWidth===544&&document.querySelector('.dcwx-brand').src.includes('dcwx-brand-poster')"));
  check('original logo remains an accessible home link',await ev("document.querySelector('.dcwx-brand').alt==='DCWX'&&document.querySelector('.dcwx-brand').closest('a').getAttribute('href')==='/'"));
  await motion('no-preference');await wait(ready);
  check('real WebGL brain is playing',await ev("!!document.querySelector('.dcwx-relay').getContext('webgl2')"));
@@ -52,8 +52,9 @@ await call('Page.enable');await call('Runtime.enable');await call('Network.enabl
  await ev("document.querySelector('#cb-appearance').click()");await wait("document.documentElement.dataset.mode==='dark'");
  check('dark mode preserves active 3D logo',(await inspect()).ok);await screenshot('dark-390');
  // Deterministic comparison of actual selected geometry, not a CSS rotation.
- const sceneInfo=await ev("(async()=>{const path=performance.getEntriesByType('resource').find(r=>/\\/cb-static\\/crowd-3d-[a-f0-9]{24}\\.js/.test(r.name))?.name;if(!path)throw Error('Shared module not found');const mod=await import(path),svg=await (await fetch(document.querySelector('.dcwx-brand').src)).text(),s=await mod.createRelayScene(svg,2);try{const p0=s.draw(0).toDataURL(),p1=s.draw(.37).toDataURL(),end=s.draw(1).toDataURL();return {loop:p0===end,moves:p0!==p1,depths:s.depths,period:s.periodMs,revision:s.revision,dimensions:[s.canvas.width,s.canvas.height]}}finally{s.dispose()}})()");
+ const sceneInfo=await ev("(async()=>{const path=performance.getEntriesByType('resource').find(r=>/\\/cb-static\\/crowd-3d-[a-f0-9]{24}\\.js/.test(r.name))?.name;if(!path)throw Error('Shared module not found');const mod=await import(path),svg=await (await fetch(document.querySelector('[data-brand-relay]').dataset.brandSource)).text(),s=await mod.createRelayScene(svg,2);try{const p0=s.draw(0).toDataURL(),p1=s.draw(.37).toDataURL(),end=s.draw(1).toDataURL();const poster=await (await fetch(document.querySelector('.dcwx-brand').src)).text();const embedded=new DOMParser().parseFromString(poster,'image/svg+xml').querySelector('image').getAttribute('href');const image=new Image();image.src=embedded;await image.decode();const c=document.createElement('canvas');c.width=s.canvas.width;c.height=s.canvas.height;const ctx=c.getContext('2d');ctx.drawImage(image,0,0);const a=ctx.getImageData(0,0,c.width,c.height).data;ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(s.draw(0),0,0);const b=ctx.getImageData(0,0,c.width,c.height).data;let delta=0;for(let i=0;i<a.length;i++)delta+=Math.abs(a[i]-b[i]);return {loop:p0===end,moves:p0!==p1,depths:s.depths,period:s.periodMs,revision:s.revision,dimensions:[s.canvas.width,s.canvas.height],posterPixelMeanDifference:delta/a.length}}finally{s.dispose()}})()");
  check('selected 3.8s volumetric scene loops exactly '+JSON.stringify(sceneInfo),sceneInfo.loop&&sceneInfo.moves&&sceneInfo.period===3800&&sceneInfo.revision==='187'&&sceneInfo.depths.every(n=>n>80));
+ check('initial poster matches actual first frame',sceneInfo.posterPixelMeanDifference<.7);
  await ev("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))");
  await delay(100);const hidden=await imageHash();await delay(400);check('hidden tab stops rendering',hidden===await imageHash());
  await ev("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))");await delay(350);check('visible tab resumes animation',hidden!==await imageHash());
@@ -62,7 +63,7 @@ await call('Page.enable');await call('Runtime.enable');await call('Network.enabl
  check('offscreen logo stops rendering',offscreen===await imageHash());
  await ev("scrollTo(0,0)");await delay(400);check('scrolling back resumes rendering',offscreen!==await imageHash());
  await ev("document.querySelector('#brand-qa-spacer').remove();document.querySelector('[data-brand-motion-toggle]').click();scrollTo(0,0)");
- await wait(staticLogo);check('footer pause restores original SVG',await ev("localStorage.getItem('cloudboard.public.brand-motion')==='1'"));
+ await wait(staticLogo);check('footer pause restores matching static poster',await ev("localStorage.getItem('cloudboard.public.brand-motion')==='1'"));
  await nav('/board/free');await delay(350);check('pause persists across pages',await ev(staticLogo));
  await ev("document.querySelector('[data-brand-motion-toggle]').click();scrollTo(0,0)");await wait(ready);
  check('footer resume restores 3D motion',await ev(ready));

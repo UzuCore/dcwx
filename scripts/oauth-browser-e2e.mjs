@@ -39,6 +39,11 @@ try{
  const submit=async expression=>{await ev('window.__cbNavigating=true;'+expression);await wait("!window.__cbNavigating&&document.readyState==='complete'")};
  const check=(label,ok)=>{assert.ok(ok,label);console.log('PASS '+label);count++};
  await call('Page.enable');await call('Network.enable');await call('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
+ await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+ const width=n=>call('Emulation.setDeviceMetricsOverride',{width:n,height:900,deviceScaleFactor:1,mobile:false});
+ const setMode=async mode=>{if(!await ev("document.documentElement.dataset.mode==="+JSON.stringify(mode)))await ev("document.querySelector('#cb-appearance').click()");await wait("document.documentElement.dataset.mode==="+JSON.stringify(mode))};
+ const buttonStyle=selector=>ev("(()=>{const a=document.querySelector("+JSON.stringify(selector)+");if(!a)return null;const s=getComputedStyle(a);return {bg:s.backgroundColor,fg:s.color,radius:s.borderTopLeftRadius,border:s.borderTopWidth,borderColor:s.borderTopColor,weight:s.fontWeight,shadow:s.boxShadow}})()");
+ const fits=()=>ev("document.documentElement.scrollWidth<=innerWidth+1&&[...document.querySelectorAll('main .board-sort a.btn,main .board-categories a.btn,main .google-signin')].every(a=>{const r=a.getBoundingClientRect();return r.width>0&&r.left>=-1&&r.right<=innerWidth+1})");
  await nav('/login');
  await submit("(()=>{const f=document.querySelector('form[action=\"/login\"]');f.elements.account.value="+JSON.stringify(creds.username)+";f.elements.password.value="+JSON.stringify(creds.password)+";f.requestSubmit()})()");
  check('native admin login',await ev("location.pathname==='/admin'"));
@@ -52,6 +57,25 @@ try{
   check(p+' native save returns settings',await ev("location.pathname==='/admin/social'&&!!document.querySelector('form[action=\""+formPath+"\"]')"));
   check(p+' full secret visible in administrator form',await ev("document.querySelector('form[action=\""+formPath+"\"]').elements.client_secret.value==="+JSON.stringify(secret)));
  }
+ if(process.argv.includes('--public-controls')){
+  for(const mode of ['light','dark']){
+   for(const size of [320,390,1366]){
+    await width(size);await nav('/board/free');await setMode(mode);
+    const active=await buttonStyle('.board-sort a.active'),inactive=await buttonStyle('.board-sort a.secondary');
+    assert.ok(active&&inactive);
+    check('board categories share button style '+mode+' '+size,JSON.stringify(active)===JSON.stringify(await buttonStyle('.board-categories a.active'))&&JSON.stringify(inactive)===JSON.stringify(await buttonStyle('.board-categories a.secondary'))&&await fits());
+    await nav('/account/messages');
+    check('mailbox shares button style '+mode+' '+size,JSON.stringify(active)===JSON.stringify(await buttonStyle('.message-navigation a.active'))&&JSON.stringify(inactive)===JSON.stringify(await buttonStyle('.message-navigation nav a.secondary'))&&await fits());
+    for(const path of ['/latest','/latest-comments']){
+     await nav(path);
+     check(path+' shared buttons '+mode+' '+size,JSON.stringify(active)===JSON.stringify(await buttonStyle('main .board-sort a.active'))&&JSON.stringify(inactive)===JSON.stringify(await buttonStyle('main .board-sort a.secondary'))&&await fits());
+    }
+    await nav('/search');
+    const searchStyle=await buttonStyle('main form[action="/search"] button[type="submit"]'),searchFits=await fits();
+    check('search submit uses shared primary style '+mode+' '+size+' '+JSON.stringify({active,searchStyle,searchFits}),JSON.stringify(active)===JSON.stringify(searchStyle)&&searchFits);
+   }
+  }
+ }
  // An administrator must explicitly link the current local account, not
  // silently obtain a privileged session based on an email address.
  const adminLink='/admin/social/google/link';
@@ -63,6 +87,16 @@ try{
  check('admin link reaches intercepted Google authorization',outbound.slice(before).some(x=>x.origin===providers.google.host&&x.callback===base+'/auth/google/callback'&&!x.referer));
  // Clear only this isolated browser's cookies (not a user's profile).
  await call('Network.clearBrowserCookies');
+ if(process.argv.includes('--public-controls')){
+  for(const mode of ['light','dark'])for(const size of [320,390,1366]){
+   await width(size);
+   for(const path of ['/login','/auth/google']){
+    await nav(path);await setMode(mode);
+    const info=await ev("(()=>{const b=document.querySelector('main .google-signin'),i=b?.querySelector('img');if(!b||!i)return null;const s=getComputedStyle(b),r=b.getBoundingClientRect();return {background:s.backgroundColor,foreground:s.color,loaded:i.complete&&i.naturalWidth>0,local:new URL(i.src).origin===location.origin,width:i.width,height:i.height,buttonHeight:r.height,form:b.closest('form')?.getAttribute('action'),label:b.textContent.trim()}})()");
+    check(path+' Google colors, local logo and native form '+mode+' '+size,info&&info.background===(mode==='light'?'rgb(255, 255, 255)':'rgb(19, 19, 20)')&&info.foreground===(mode==='light'?'rgb(31, 31, 31)':'rgb(227, 227, 227)')&&info.loaded&&info.local&&info.width===18&&info.height===18&&info.buttonHeight>=42&&info.form==='/auth/google'&&info.label==='Google 로그인'&&await fits());
+   }
+  }
+ }
  for(const [p,c] of Object.entries(providers)){
   await nav('/login');
   const path='/auth/'+p;

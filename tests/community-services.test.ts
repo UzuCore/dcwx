@@ -101,8 +101,11 @@ test('latest activity excludes secret and inaccessible boards, CSV is spreadshee
  const {sql}=fixture();sql.exec("INSERT INTO comments(post_id,author_id,body) VALUES(1,3,'comment'),(2,2,'private comment'),(3,3,'other comment');UPDATE boards SET read_level=4 WHERE id=3");
  assert.deepEqual(sql.prepare(latestCommentsSql).all(999,2,2).map(r=>r.post_id),[1]);assert.deepEqual(sql.prepare(memberPostsSql).all(2,999,2,2).map(r=>r.id),[1]);
  const posts=sql.prepare(latestPostsSql),rows=posts.all(999,2,2) as unknown as ActivityItem[];assert.deepEqual(rows.map(r=>r.id),[1]);
- assert.match(latestActivityPage(rows,false),/href="\/latest" class="active" aria-current="page">최근글/);
- assert.match(latestActivityPage(rows,true),/href="\/latest-comments" class="active" aria-current="page">최근댓글/);
+ assert.match(latestActivityPage(rows,false),/href="\/latest" class="btn active" aria-current="page">최근글/);
+ assert.match(latestActivityPage(rows,true),/href="\/latest-comments" class="btn active" aria-current="page">최근댓글/);
+ assert.match(latestActivityPage(rows,false),/class="board-sort" aria-label="최근 활동"/);
+ assert.match(latestActivityPage(rows,false),/href="\/latest-comments" class="btn secondary">최근댓글/);
+ assert.match(latestActivityPage(rows,true),/href="\/latest" class="btn secondary">최근글/);
  assert.match(latestActivityPage(rows,false),/href="\/board\/free\/post\/1"/);
  assert.ok(!latestActivityPage(rows,false).includes('#comment-'));
  assert.match(latestActivityPage([],true),/표시할 댓글이 없습니다/);
