@@ -9,6 +9,7 @@ import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
+import {brainPalette,whiteBrainPalette} from './brand-palette.mjs';
 const req=createRequire(import.meta.url),wr=createRequire(req.resolve('wrangler/package.json')),{build}=wr('esbuild');
 const chrome=[process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/google-chrome','/usr/bin/chromium'].filter(Boolean).find(existsSync);
 assert.ok(chrome,'Chromium required');
@@ -32,6 +33,9 @@ try{
  await call('Page.navigate',{url:pathToFileURL(join(work,'render.html')).href});
  const end=Date.now()+30000;
  while(!await ev('!!window.relay')){if(Date.now()>end||errors.length)throw Error('Scene initialization failed: '+errors.join(';'));await delay(80)}
+ const palettes=await ev('Array.from([0,.25,.5,.75],p=>('+brainPalette.toString()+')(relay.draw(p)))');
+ assert.ok(palettes.every(whiteBrainPalette),'Brain is not white throughout the loop: '+JSON.stringify(palettes));
+ console.log('White brain palette at four phases: '+JSON.stringify(palettes));
  const result=await ev('(()=>{const s=relay,c=s.draw(0),p0=c.toDataURL("image/png"),moves=p0!==s.draw(.37).toDataURL(),loop=p0===s.draw(1).toDataURL();const cv=document.createElement("canvas");cv.width=c.width;cv.height=c.height;const ctx=cv.getContext("2d");ctx.drawImage(c,0,0);const p=ctx.getImageData(0,0,c.width,c.height).data;let l=c.width,r=-1,t=c.height,b=-1,opaque=0;for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){if(p[(y*c.width+x)*4+3]>16){l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);opaque++}}const original=new DOMParser().parseFromString('+JSON.stringify(svg)+',"image/svg+xml").documentElement;const groups=[...original.children].filter(n=>n.localName!=="title");const image=original.ownerDocument.createElementNS("http://www.w3.org/2000/svg","image");for(const [k,v] of Object.entries({x:14,y:8,width:193,height:179,href:p0}))image.setAttribute(k,v);original.insertBefore(image,groups[0]);groups.slice(0,3).forEach(n=>n.remove());const out=new XMLSerializer().serializeToString(original);return {svg:out,width:c.width,height:c.height,depth:s.depths[0],revision:s.revision,moves,loop,opaque,margin:Math.min(l,c.width-1-r,t,c.height-1-b)}})()');
  assert.equal(result.revision,'187');assert.equal(result.width,386);assert.equal(result.height,358);
  assert.ok(result.depth>80&&result.moves&&result.loop&&result.opaque>10000&&result.margin>=2,'Invalid rendered brain: '+JSON.stringify({...result,svg:undefined}));

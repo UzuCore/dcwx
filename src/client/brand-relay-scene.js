@@ -13,11 +13,11 @@ export async function createRelayScene(svgText,scale=2){
  // Preserve every original line, node, and chip as one continuous curved
  // face. A single closed shell avoids doubled outlines and the old seam gap.
  const seam=nodes[0].cloneNode(true);
- seam.querySelector('path[fill="#fffaf2"]').remove();
+ seam.querySelector('path:not([fill="none"])').remove();
  seam.querySelector('path[fill="none"]').setAttribute('d','M109 48V170');
  const circuitArtwork=[seam,...nodes.slice(1,3)];
 const XY=(x,y)=>[x-109,110-y],V=(x,y,z=0)=>new THREE.Vector3(...XY(x,y),z);
-const ink='#191815',cream='#fffaf2',gold='#ffda49';
+const ink='#191815',white='#ffffff',gold='#ffda49';
 const inkMat=new THREE.MeshBasicMaterial({color:ink,toneMapped:false});
 const outlineMat=new THREE.MeshBasicMaterial({color:ink,side:THREE.BackSide,toneMapped:false});
 // Controlled illustrative shading: retain the source palette instead of
@@ -30,7 +30,9 @@ function illustratedMaterial(color,amount){
   toneMapped:false
  });
 }
-const shellMat=illustratedMaterial(cream,.27);
+// The brain is white, not ivory or skin-colored. Neutral shading alone
+// reveals its curved volume; the yellow accents stay independent.
+const shellMat=illustratedMaterial(white,.18);
 const lightMat=new THREE.MeshBasicMaterial({color:gold,toneMapped:false}),warmMat=new THREE.MeshBasicMaterial({color:'#fff2aa',toneMapped:false});
 
 function shape(start,curves){

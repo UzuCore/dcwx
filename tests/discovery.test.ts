@@ -26,7 +26,7 @@ test('signed-in header embeds only the validated own avatar with stable dimensio
 
 test('selected DCWX logo preserves the site-name setting and admin layout',()=>{
  const home=layout('Home','',null,'token','DCWX',[]);
- assert.ok(home.includes('<a href="/" class="brand"><span class="brand-art" data-brand-relay data-brand-source="/dcwx-brand.svg?v=1"><img class="dcwx-brand" src="/dcwx-brand-poster.svg?v=1"'));
+ assert.ok(home.includes('<a href="/" class="brand"><span class="brand-art" data-brand-relay data-brand-source="/dcwx-brand.svg?v=2"><img class="dcwx-brand" src="/dcwx-brand-poster.svg?v=2"'));
  assert.ok(home.includes('data-brand-motion-toggle hidden')&&!home.includes('<canvas class="dcwx-relay"'));
  assert.ok(home.includes('alt="DCWX"'));
  assert.ok(!home.includes('class="header-search"')&&home.includes('href="/search"'));
