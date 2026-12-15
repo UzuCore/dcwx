@@ -17,8 +17,8 @@ check('per-board recent posts replace redundant board directory after the global
 check('recent board panel headings and more links open the correct board',/data-board-recent="free"><div class="feed-heading"><h2><a href="\/board\/free">[^<]+<\/a><\/h2><a class="board-recent-more" href="\/board\/free"/.test(home.body));
 check('guest home configuration denied',(await get('/admin/home')).status===403);
 const recent=await get('/latest'),comments=await get('/latest-comments');
-check('recent posts default tab',recent.status===200&&recent.body.includes('href="/latest" class="active" aria-current="page">최근글')&&recent.body.includes('href="/latest-comments">최근댓글'));
-check('recent comments tab and old URL',comments.status===200&&comments.body.includes('href="/latest-comments" class="active" aria-current="page">최근댓글')&&comments.body.includes('href="/latest">최근글'));
+check('recent posts default tab',recent.status===200&&recent.body.includes('href="/latest" class="btn active" aria-current="page">최근글')&&recent.body.includes('href="/latest-comments" class="btn secondary">최근댓글'));
+check('recent comments tab and old URL',comments.status===200&&comments.body.includes('href="/latest-comments" class="btn active" aria-current="page">최근댓글')&&comments.body.includes('href="/latest" class="btn secondary">최근글'));
 check('poll page',(await get('/polls')).status===200);
 const online=await get('/online');check('online activity page remains available',online.status===200);
 check('public activity response has no personal presence table',!online.body.includes('id="online-presence-title"')&&!online.body.includes('<th>IP 주소</th>'));
